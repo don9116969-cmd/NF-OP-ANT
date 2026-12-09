@@ -8,6 +8,8 @@ import json
 import datetime
 import calendar
 import urllib.request
+from typing import Dict, Optional, Tuple
+import numpy as np
 import pandas as pd
 from src.data.smartapi_client import SmartConnect
 from config import config
@@ -163,9 +165,12 @@ def _init_lookup_cache(underlying: str):
         if not os.path.exists(c_dir):
             continue
         for f in os.listdir(c_dir):
-            if not f.endswith(".csv"):
+            if f.endswith(".csv"):
+                base = f[:-4]
+            elif f.endswith(".parquet"):
+                base = f[:-8]
+            else:
                 continue
-            base = f[:-4]
             m = re.match(r"^([A-Z]+)([0-9]{2}[A-Z]{3}[0-9]{2})([0-9]+)(CE|PE)$", base)
             if not m:
                 continue
@@ -232,23 +237,25 @@ def load_cached_contract_candles(symbol: str) -> pd.DataFrame:
         if not os.path.exists(c_dir):
             continue
         p_file = os.path.join(c_dir, f"{symbol}.parquet")
+        c_file = os.path.join(c_dir, f"{symbol}.csv")
+        candidates = []
         if os.path.exists(p_file):
+            candidates.append(("parquet", os.path.getmtime(p_file), p_file))
+        if os.path.exists(c_file):
+            candidates.append(("csv", os.path.getmtime(c_file), c_file))
+        # Prefer newer cache file; on tie prefer parquet
+        candidates.sort(key=lambda item: (item[1], 1 if item[0] == "parquet" else 0), reverse=True)
+        for kind, _, path in candidates:
             try:
-                df = pd.read_parquet(p_file)
-                if not isinstance(df.index, pd.DatetimeIndex):
-                    if "timestamp" in df.columns:
+                if kind == "parquet":
+                    df = pd.read_parquet(path)
+                    if not isinstance(df.index, pd.DatetimeIndex) and "timestamp" in df.columns:
                         df["timestamp"] = pd.to_datetime(df["timestamp"]).dt.tz_localize(None)
                         df.set_index("timestamp", inplace=True)
-                return df
-            except Exception:
-                pass
-
-        c_file = os.path.join(c_dir, f"{symbol}.csv")
-        if os.path.exists(c_file):
-            try:
-                df = pd.read_csv(c_file)
-                df["timestamp"] = pd.to_datetime(df["timestamp"]).dt.tz_localize(None)
-                df.set_index("timestamp", inplace=True)
+                else:
+                    df = pd.read_csv(path)
+                    df["timestamp"] = pd.to_datetime(df["timestamp"]).dt.tz_localize(None)
+                    df.set_index("timestamp", inplace=True)
                 return df
             except Exception:
                 pass
@@ -310,8 +317,10 @@ def fetch_real_option_candles(api: SmartConnect, contract: dict, from_date: date
     if not force_api and not df_cached.empty:
         sub = df_cached[(df_cached.index >= from_date) & (df_cached.index <= effective_to)]
         is_today = (effective_to.date() == now_ist.date())
-        # For today, cache is considered fresh only if it extends to within 2 minutes of effective_to
-        cache_is_fresh = (df_cached.index.max() >= (effective_to - datetime.timedelta(minutes=2)))
+        # For today, cache is fresh if it covers up to the target minute bar (capped at 15:29 market close)
+        market_close_ts = datetime.datetime.combine(effective_to.date(), datetime.time(15, 29))
+        target_bar_ts = min(effective_to, market_close_ts).replace(second=0, microsecond=0)
+        cache_is_fresh = (df_cached.index.max() >= target_bar_ts)
 
         if len(sub) >= 5 and (cache_is_fresh or not is_today or api is None):
             return sub
@@ -493,3 +502,227 @@ def select_dynamic_affordable_strike(
                     return candidate
 
     return atm, pd.DataFrame(), "", "", 0.0, 0.0
+
+
+def get_option_contract_by_rank(
+    target_date: datetime.date,
+    strike: int,
+    opt_type: str,
+    underlying: str = "NIFTY",
+    expiry_rank: int = 1,
+) -> Optional[dict]:
+    """
+    Returns option contract for expiry_rank=1 (nearest active expiry >= target_date)
+    or expiry_rank=2 (next-week active expiry), or None if unavailable.
+    """
+    underlying_u = underlying.upper()
+    _init_lookup_cache(underlying_u)
+    exp_list = _EXP_MAP_CACHE.get(underlying_u, [])
+    if not exp_list:
+        return None
+    valid = [e for e in exp_list if 0 <= (e[1] - target_date).days <= 35]
+    idx = max(0, int(expiry_rank) - 1)
+    if len(valid) <= idx:
+        return None
+    exp_str = valid[idx][0]
+    lookup = _LOOKUP_CACHE.get(underlying_u, {})
+    return lookup.get((exp_str, opt_type.upper(), int(strike)))
+
+
+def is_liquid_real_bar(row, min_volume: int = None, min_oi: int = 10000, allow_zero_oi: bool = True) -> bool:
+    """
+    Strict real-option liquidity gate matching research_engine:
+    valid positive OHLC, volume >= LOT_SIZE (65), and OI >= 10,000 when reported
+    (or OI == 0 with tight spread only when allow_zero_oi=True for live SmartAPI historical bars).
+    """
+    if min_volume is None:
+        min_volume = config.LOT_SIZE
+    try:
+        o = float(row["open"])
+        h = float(row["high"])
+        l = float(row["low"])
+        c = float(row["close"])
+        v = float(row["volume"])
+        oi_raw = row["oi"] if "oi" in row else 0.0
+        oi = 0.0 if pd.isna(oi_raw) else float(oi_raw)
+    except Exception:
+        return False
+    if any(np.isnan(x) for x in (o, h, l, c, v)) or o <= 0.0 or l <= 0.0 or h < l or c <= 0.0:
+        return False
+    if v < float(min_volume):
+        return False
+    if oi == 0.0:
+        if not allow_zero_oi:
+            return False
+        if (h - l) > 0.25 * max(1.0, c):
+            return False
+    elif oi < float(min_oi):
+        return False
+    return True
+
+
+def compute_option_vwap_at(df_opt: pd.DataFrame, sig_ts: pd.Timestamp) -> float:
+    """Computes causal session VWAP (sum(vol * HLC3) / sum(vol)) through sig_ts."""
+    if df_opt is None or df_opt.empty:
+        return float("nan")
+    df = df_opt.copy()
+    if "timestamp" in df.columns:
+        df["timestamp"] = pd.to_datetime(df["timestamp"]).dt.tz_localize(None)
+        df = df.set_index("timestamp", drop=False)
+    else:
+        df.index = pd.to_datetime(df.index).tz_localize(None)
+    day_df = df[(df.index.date == sig_ts.date()) & (df.index <= sig_ts)].sort_index()
+    if day_df.empty:
+        return float("nan")
+    vol = pd.to_numeric(day_df["volume"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    hlc3 = (
+        pd.to_numeric(day_df["high"], errors="coerce")
+        + pd.to_numeric(day_df["low"], errors="coerce")
+        + pd.to_numeric(day_df["close"], errors="coerce")
+    ) / 3.0
+    valid = (vol > 0.0) & hlc3.notna()
+    c_vol = float(vol[valid].sum())
+    if c_vol <= 0.0:
+        return float("nan")
+    return float((vol[valid] * hlc3[valid]).sum() / c_vol)
+
+
+def get_real_only_candle_feed(
+    api: SmartConnect,
+    target_date: datetime.date,
+    strike: int,
+    opt_type: str,
+    underlying: str = "NIFTY",
+    from_ts: datetime.datetime = None,
+    to_ts: datetime.datetime = None,
+    expiry_rank: int = 1,
+    contract: Optional[dict] = None,
+    allow_cache_only: bool = False,
+):
+    """
+    Strictly real option candles from disk cache or Angel One SmartAPI.
+    NEVER invokes Black-Scholes or synthetic fallback pricing.
+    Returns (df_opt, symbol, feed_label, contract).
+    """
+    if contract is None:
+        contract = get_option_contract_by_rank(target_date, strike, opt_type, underlying=underlying, expiry_rank=expiry_rank)
+    if not contract:
+        return pd.DataFrame(), "", "NO_REAL_CONTRACT", None
+
+    if from_ts is None:
+        from_ts = datetime.datetime.combine(target_date, datetime.time(9, 15))
+    if to_ts is None:
+        to_ts = datetime.datetime.combine(target_date, datetime.time(15, 29))
+
+    if allow_cache_only and api is None:
+        df_opt = load_cached_contract_candles(contract.get("symbol", ""))
+        if not df_opt.empty:
+            df_opt = df_opt[(df_opt.index >= from_ts) & (df_opt.index <= to_ts)]
+    else:
+        df_opt = fetch_real_option_candles(api, contract, from_ts, to_ts)
+
+    if df_opt is None or df_opt.empty:
+        return pd.DataFrame(), contract.get("symbol", ""), "NO_REAL_CANDLES", contract
+    return df_opt, contract.get("symbol", ""), "Real Option Tick", contract
+
+
+def select_real_portfolio_strike(
+    api: SmartConnect,
+    target_date: datetime.date,
+    spot_sig: float,
+    sig_ts: pd.Timestamp,
+    opt_type: str,
+    expiry_rank: int = 1,
+    min_prem: float = 80.0,
+    max_budget: float = 9500.0,
+    target_prem: Optional[float] = None,
+    require_opt_vwap: bool = False,
+    underlying: str = "NIFTY",
+    candles_override: Optional[Dict[Tuple[int, str], pd.DataFrame]] = None,
+) -> Optional[dict]:
+    """
+    Selects a real liquid NIFTY option contract matching portfolio sizing criteria:
+    - target_prem is None (P1 high-delta mode): highest liquid close in [min_prem, max_budget/LOT_SIZE]
+    - target_prem is set (P2/P3/P4 mode): liquid strike closest to target_prem inside [min_prem, max_budget/LOT_SIZE]
+    Strictly ZERO BSM/synthetic fallbacks.
+    """
+    lot_size = config.LOT_SIZE
+    step = config.STRIKE_STEP
+    max_prem = float(max_budget) / float(lot_size)
+    atm = int(round(float(spot_sig) / float(step)) * step)
+    opt_u = opt_type.upper()
+    sign = 1 if opt_u == "CE" else -1
+
+    if target_prem is None:
+        if candles_override is not None:
+            strikes_to_scan = sorted(int(k) for (k, ot) in candles_override.keys() if ot == opt_u)
+        else:
+            strikes_to_scan = [atm + sign * i * step for i in range(-6, 16)]
+    else:
+        strikes_to_scan = [atm + sign * i * step for i in range(-2, 11)]
+
+    allow_zero_oi = (api is not None) and (candles_override is None)
+
+    t_start = datetime.datetime.combine(target_date, datetime.time(9, 15))
+    sig_ts = pd.Timestamp(sig_ts).tz_localize(None)
+    t_end = sig_ts.to_pydatetime()
+
+    best = None
+    best_score = None
+    for k in strikes_to_scan:
+        if candles_override is not None:
+            df_opt = candles_override.get((int(k), opt_u), pd.DataFrame())
+            contract = get_option_contract_by_rank(target_date, int(k), opt_u, underlying=underlying, expiry_rank=expiry_rank)
+            sym = contract["symbol"] if contract else f"{underlying}_{k}_{opt_u}"
+            feed_lbl = "Real Option Tick"
+        else:
+            df_opt, sym, feed_lbl, contract = get_real_only_candle_feed(
+                api, target_date, int(k), opt_u, underlying=underlying,
+                from_ts=t_start, to_ts=t_end + datetime.timedelta(minutes=5), expiry_rank=expiry_rank
+            )
+        if df_opt is None or df_opt.empty:
+            continue
+        df_idx = df_opt.copy()
+        if "timestamp" in df_idx.columns and df_idx.index.name != "timestamp":
+            df_idx["timestamp"] = pd.to_datetime(df_idx["timestamp"]).dt.tz_localize(None)
+            df_idx = df_idx.set_index("timestamp", drop=False)
+        else:
+            df_idx.index = pd.to_datetime(df_idx.index).tz_localize(None)
+
+        if sig_ts not in df_idx.index:
+            continue
+        row = df_idx.loc[sig_ts]
+        if isinstance(row, pd.DataFrame):
+            row = row.iloc[-1]
+        if not is_liquid_real_bar(row, min_volume=lot_size, allow_zero_oi=allow_zero_oi):
+            continue
+        close_p = float(row["close"])
+        if not (min_prem <= close_p <= max_prem):
+            continue
+
+        cand = {
+            "strike": int(k),
+            "opt_type": opt_u,
+            "symbol": sym,
+            "contract": contract,
+            "df_opt": df_idx,
+            "feed": feed_lbl,
+            "sig_close": close_p,
+        }
+        if target_prem is None:
+            score = close_p  # Highest premium (highest delta <= max_budget)
+            if best_score is None or score > best_score:
+                best_score = score
+                best = cand
+        else:
+            score = abs(close_p - float(target_prem))
+            if best_score is None or score < best_score:
+                best_score = score
+                best = cand
+
+    if best is not None and require_opt_vwap:
+        ov = compute_option_vwap_at(best["df_opt"], sig_ts)
+        if not np.isfinite(ov) or best["sig_close"] <= ov:
+            return None
+
+    return best

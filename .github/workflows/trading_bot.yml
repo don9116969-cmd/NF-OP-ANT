@@ -2,9 +2,10 @@ name: Nifty Intraday Trading Bot
 
 on:
   schedule:
-    # 03:44 UTC is 09:14 AM Indian Standard Time (IST) - Pre-market startup
-    # 09:14 AM IST allows runner 1 min to boot and standby for 09:15 AM market opening bell
+    # 03:44 UTC is 09:14 AM IST (morning session with 15:08 IST safe CI handoff)
+    # 09:40 UTC is 15:10 PM IST (final EOD close-out, 15:15 exits & accounting)
     - cron: '44 3 * * 1-5'
+    - cron: '40 9 * * 1-5'
   workflow_dispatch:
     # Allows manual trigger anytime from GitHub Actions tab OR automated HTTP webhook call
 
@@ -55,7 +56,11 @@ jobs:
           git config --global user.name "Nifty Bot Cloud Runner"
           git config --global user.email "bot@github-actions.internal"
           git fetch origin main && git checkout -B main origin/main || true
-          python -u live_paper_trader.py --strategy all
+          if [ "${{ github.event.schedule }}" = "44 3 * * 1-5" ]; then
+            python -u live_paper_trader.py --strategy portfolio --handoff-time 15:08
+          else
+            python -u live_paper_trader.py --strategy portfolio
+          fi
 
       - name: Commit and Push Journal Updates
         if: always()

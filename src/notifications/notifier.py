@@ -46,8 +46,16 @@ def normalize_date_str(d) -> str:
     return d_str[:10]
 
 def normalize_strategy_code(strategy: str) -> str:
-    """Normalizes any strategy name variant to a short canonical code (S1..S2, F1, plus archived codes)."""
+    """Normalizes any strategy name variant to a short canonical code (P1..P4, S1..S2, F1, plus archived codes)."""
     s = str(strategy).lower()
+    if "portfolio p1" in s or "afternoon supertrend" in s or re.search(r"\bp1\b", s):
+        return "P1"
+    if "portfolio p2" in s or "ema20 swing" in s or re.search(r"\bp2\b", s):
+        return "P2"
+    if "portfolio p3" in s or "ibs swing" in s or re.search(r"\bp3\b", s):
+        return "P3"
+    if "portfolio p4" in s or "pullback-reclaim" in s or re.search(r"\bp4\b", s):
+        return "P4"
     if "futures" in s or "f1" in s or "sma 10/30" in s:
         return "F1"
     if "das" in s or "strangle" in s:
@@ -281,7 +289,13 @@ def send_trade_entry_alert(
     qty: int = 65,
     date_str: str = "",
     alert_key: str = None,
-    force: bool = False
+    force: bool = False,
+    sl_p: float = 0.0,
+    tp_p: float = 0.0,
+    capital_used: float = 0.0,
+    data_feed: str = "",
+    signal_time: str = "",
+    max_hold_days: int = 0,
 ) -> bool:
     """Formats and sends an instant Trade Entry alert with deduplication protection."""
     if not time_str:
@@ -318,10 +332,13 @@ def send_trade_entry_alert(
         p_val = entry_p if entry_p > 0 else (ce_p if leg_type == "CE" else pe_p)
         raw_sym = strike or (ce_str if leg_type == "CE" else pe_str) or f"OPTION {leg_type}"
         sym_val = f"{raw_sym} {leg_type}" if leg_type not in str(raw_sym) and not any(x in str(raw_sym) for x in ["CE", "PE"]) else str(raw_sym)
-        cost_val = tot_cost if tot_cost > 0 else (p_val * qty)
-        tgt_val = p_val * (1.0 + win_target_pct)
-        sl_val = p_val * (1.0 - lose_stop_pct)
+        cost_val = capital_used if capital_used > 0 else (tot_cost if tot_cost > 0 else (p_val * qty))
+        tgt_val = tp_p if tp_p > 0 else p_val * (1.0 + win_target_pct)
+        sl_val = sl_p if sl_p > 0 else p_val * (1.0 - lose_stop_pct)
         emoji = "🟢" if leg_type == "CE" else "🔴"
+        is_paper_only = ("Scalper" in strategy or "Strategy 2" in strategy)
+        hold_str = f"{max_hold_days}D Overnight (15:15 IST)" if max_hold_days and int(max_hold_days) > 0 else f"EOD {config.SQUARE_OFF_TIME} IST"
+        feed_line = f"📡 *Feed:* `{data_feed}`\n" if data_feed else ""
 
         msg = (
             f"🚨 *TRADE ENTRY TRIGGERED*\n"
@@ -329,11 +346,12 @@ def send_trade_entry_alert(
             f"⏰ *Time:* {time_str} | Spot: `{spot:.2f}`\n"
             f"📊 *Strategy:* `{strategy}`\n"
             f"━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"{emoji} *{leg_type} Option Leg:* BUY 1 Lot ({qty} Qty){' (Paper Only)' if 'Pullback' in strategy else ''}\n"
+            f"{emoji} *{leg_type} Option Leg:* BUY 1 Lot ({qty} Qty){' (Paper Only)' if is_paper_only else ''}\n"
             f"   • `{sym_val}` @ *₹{p_val:.2f}*\n"
             f"   • Profit Target (+{win_target_pct*100:.0f}%): *₹{tgt_val:.2f}*\n"
             f"   • Stop Loss (-{lose_stop_pct*100:.1f}%): *₹{sl_val:.2f}*\n"
-            f"   • Time Stop: EOD {config.SQUARE_OFF_TIME} IST\n"
+            f"   • Time Stop: {hold_str}\n"
+            f"{feed_line}"
             f"━━━━━━━━━━━━━━━━━━━━━━\n"
             f"💰 *Capital Used:* *₹{cost_val:,.2f}* (<= ₹{config.MAX_CAPITAL_PER_TRADE:,.0f} budget)\n"
         )
@@ -386,6 +404,7 @@ def send_trade_exit_alert(
     date_str: str = "",
     entry_time: str = "",
     strike: str = "",
+    opt_type: str = "",
     alert_key: str = None,
     force: bool = False
 ) -> bool:
@@ -418,7 +437,7 @@ def send_trade_exit_alert(
     )
 
     if not alert_key:
-        contract_k = normalize_contract_key(strike=strike) if strike else ""
+        contract_k = normalize_contract_key(strike=strike, opt_type=opt_type) if strike else ""
         if not contract_k and details:
             # Extract strike tokens from details
             found_contracts = re.findall(r'[A-Za-z0-9]+[CP]E', details)

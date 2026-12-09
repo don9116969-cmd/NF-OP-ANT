@@ -201,8 +201,16 @@ def log_trade_to_journal(target_date, strategy_name: str, trade_res: Dict[str, A
             strat_mask = (df_j["strategy"] == strategy_name)
         sub = df_j[(df_j["date"].astype(str) == str(target_date)) & strat_mask]
         if not sub.empty:
-            # Single-trade per day strategies (BankNIFTY 15M Breakout, plus archived Nifty 15M / DAS)
-            single_strats = ["BankNIFTY 15M", "Nifty 15M Directional Breakout", "Decoupled Asymmetric Strangle"]
+            # Single-trade per day strategies (Portfolio P1-P4 + BankNIFTY 15M Breakout + legacy aliases)
+            single_strats = [
+                "Portfolio P1",
+                "Portfolio P2",
+                "Portfolio P3",
+                "Portfolio P4",
+                "BankNIFTY 15M",
+                "Nifty 15M Directional Breakout",
+                "Decoupled Asymmetric Strangle",
+            ]
             if any(s in strategy_name for s in single_strats):
                 # Already logged today!
                 return
@@ -223,8 +231,10 @@ def log_trade_to_journal(target_date, strategy_name: str, trade_res: Dict[str, A
                         if new_e_sec < old_x_sec and new_x_sec > old_e_sec:
                             return
 
+    entry_d = str(trade_res.get("entry_date") or str(target_date))
     row = {
         "date": str(target_date),
+        "entry_date": entry_d,
         "strategy": strategy_name,
         "quoted_net_pnl": trade_res.get("quoted_net_pnl"),
         "entry_depth": json.dumps(trade_res.get("entry_depth")),
@@ -378,7 +388,7 @@ def refresh_markdown_journal():
             entry_p = pos.get("entry_p", 0.0)
             cost = pos.get("cost", 0.0)
 
-            tgt = pos.get("target_p", 0.0)
+            tgt = pos.get("tp_p", pos.get("target_p", 0.0))
             tgt_str = "Opposite SMA 10/30 Reversal" if is_fut or not tgt else f"₹{float(tgt):.2f}"
             sl = pos.get("stop_p", pos.get("sl_p", 0.0))
             sl_str = f"₹{float(sl):.2f}" if sl else "N/A"
@@ -437,7 +447,7 @@ def refresh_markdown_journal():
         f.write("---\n\n")
 
         # 2. Options Core Performance Summary
-        f.write("## 📊 Options Core Performance Summary (S1, S2 Paper-Only)\n\n")
+        f.write("## 📊 Options Portfolio Summary (P1–P4 · ₹38,000 Pool)\n\n")
         tot = len(df_j) if not df_j.empty else 0
         wins = len(df_j[df_j["net_pnl"] > 0]) if not df_j.empty and "net_pnl" in df_j.columns else 0
         losses = len(df_j[df_j["net_pnl"] <= 0]) if not df_j.empty and "net_pnl" in df_j.columns else 0

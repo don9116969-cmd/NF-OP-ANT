@@ -106,7 +106,78 @@ class TradingConfig:
     MAX_DAILY_LOSS: float = 2500.0  # Max option account daily loss limit
     MAX_TRADES_PER_DAY: int = 4  # Max trades across option portfolio per day
 
+    # =========================================================================
+    # VALIDATED 4-PILLAR NIFTY OPTIONS PORTFOLIO (P1-P4, INR 38,000 SHARED POOL)
+    # =========================================================================
+    PORTFOLIO_ENABLED: bool = True
+    PORTFOLIO_MAX_SLOTS: int = 4
+    LEGACY_OPTIONS_ENABLED_IN_ALL: bool = False  # Run P1-P4 (+ F1) in --strategy all by default
+    PORTFOLIO_ALLOW_SYNTHETIC_FALLBACK: bool = False  # Strictly 0 BSM / synthetic fallbacks
+
+    # Pillar 1: 15M Afternoon SuperTrend(14, 2.0) + Spot VWAP + Opt VWAP (Nearest Expiry, Intraday)
+    P1_ENABLED: bool = True
+    P1_STRATEGY_NAME: str = "Portfolio P1: Nifty 15M Afternoon SuperTrend+VWAP"
+    P1_START_MIN: int = 180   # 12:15 IST (m=180)
+    P1_END_MIN: int = 315     # 14:30 IST (m=315)
+    P1_MIN_DAY_RANGE_PCT: float = 0.004
+    P1_MIN_PREMIUM: float = 80.0
+    P1_MAX_BUDGET: float = 9500.0
+    P1_SL_PCT: float = 0.24
+    P1_TARGET_PCT: float = 0.65
+    P1_MAX_HOLD_MINS: int = 180
+
+    # Pillar 2: Disjoint EOD EMA20 + Open-Aligned 1-Day Next-Week Swing (Only when P3 inactive)
+    P2_ENABLED: bool = True
+    P2_STRATEGY_NAME: str = "Portfolio P2: Nifty Disjoint EOD EMA20 Swing"
+    P2_SIGNAL_MIN: int = 344  # 14:59 completed bar close -> 15:00 entry
+    P2_TARGET_PREMIUM: float = 80.0
+    P2_MAX_BUDGET: float = 6000.0
+    P2_SL_PCT: float = 0.24
+    P2_TARGET_PCT: float = 0.60
+    P2_TRAIL_TRIGGER_PCT: float = 0.32
+    P2_TRAIL_FLOOR_PCT: float = 0.16
+    P2_TRAIL_GIVEBACK_PCT: float = 0.20
+    P2_MAX_HOLD_DAYS: int = 1
+
+    # Pillar 3: Daily IBS (>0.75 / <0.25) 3-Day Next-Week Overnight Swing
+    P3_ENABLED: bool = True
+    P3_STRATEGY_NAME: str = "Portfolio P3: Nifty Daily IBS Swing"
+    P3_SIGNAL_MIN: int = 344  # 14:59 completed bar close -> 15:00 entry
+    P3_MIN_DAY_RANGE_PCT: float = 0.003
+    P3_IBS_HIGH: float = 0.75
+    P3_IBS_LOW: float = 0.25
+    P3_TARGET_PREMIUM: float = 80.0
+    P3_MAX_BUDGET: float = 6000.0
+    P3_SL_PCT: float = 0.24
+    P3_TARGET_PCT: float = 0.75
+    P3_TRAIL_TRIGGER_PCT: float = 0.35
+    P3_TRAIL_FLOOR_PCT: float = 0.20
+    P3_TRAIL_GIVEBACK_PCT: float = 0.22
+    P3_MAX_HOLD_DAYS: int = 3
+
+    # Pillar 4: 10M Morning Trend Pullback-Reclaim (Next-Week Expiry, Intraday)
+    P4_ENABLED: bool = True
+    P4_STRATEGY_NAME: str = "Portfolio P4: Nifty 10M Morning Pullback-Reclaim"
+    P4_START_MIN: int = 45    # 10:00 IST (m=45)
+    P4_END_MIN: int = 180     # 12:15 IST (m=180)
+    P4_RSI_LONG_LO: float = 48.0
+    P4_RSI_LONG_HI: float = 68.0
+    P4_RSI_SHORT_LO: float = 32.0
+    P4_RSI_SHORT_HI: float = 52.0
+    P4_TARGET_PREMIUM: float = 85.0
+    P4_MIN_PREMIUM: float = 65.0
+    P4_MAX_BUDGET: float = 6000.0
+    P4_SL_PCT: float = 0.22
+    P4_TARGET_PCT: float = 0.65
+    P4_MAX_HOLD_MINS: int = 210
+
     ACTIVE_STRATEGIES: List[str] = field(default_factory=lambda: [
+        "Portfolio P1: Nifty 15M Afternoon SuperTrend+VWAP",
+        "Portfolio P2: Nifty Disjoint EOD EMA20 Swing",
+        "Portfolio P3: Nifty Daily IBS Swing",
+        "Portfolio P4: Nifty 10M Morning Pullback-Reclaim",
+    ])
+    LEGACY_STRATEGIES: List[str] = field(default_factory=lambda: [
         "Strategy 1: BankNIFTY 15M Directional Breakout",
         "Strategy 2: Nifty 1M Pullback Scalper",
     ])

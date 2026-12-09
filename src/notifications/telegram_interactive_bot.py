@@ -163,9 +163,11 @@ def format_live_status_card(api=None) -> tuple[str, dict]:
             f"{today_perf_str}"
             f"━━━━━━━━━━━━━━━━━━━━━━\n"
             f"Active Strategies Monitored:\n"
-            f"• Strategy 1: BankNIFTY 15M Directional Breakout (OTM, SL -{int(config.S1_SL_PCT*100)}%, TP +{int(config.S1_TARGET_PCT*100)}%)\n"
-            f"• Strategy 2: Nifty 1M Pullback Scalper (Paper Only, SL -{config.S2_SL_PCT*100:.1f}%, TP +{int(config.S2_TARGET_PCT*100)}%)\n"
-            f"• Futures F1: Nifty 15M SMA 10/30 Trend (2.0x ATR SL, Overnight ON)\n\n"
+            f"• P1: {config.P1_STRATEGY_NAME} (SL -{int(config.P1_SL_PCT*100)}%, TP +{int(config.P1_TARGET_PCT*100)}%)\n"
+            f"• P2: {config.P2_STRATEGY_NAME} (1D Swing, SL -{int(config.P2_SL_PCT*100)}%, TP +{int(config.P2_TARGET_PCT*100)}%)\n"
+            f"• P3: {config.P3_STRATEGY_NAME} (3D Swing, SL -{int(config.P3_SL_PCT*100)}%, TP +{int(config.P3_TARGET_PCT*100)}%)\n"
+            f"• P4: {config.P4_STRATEGY_NAME} (SL -{int(config.P4_SL_PCT*100)}%, TP +{int(config.P4_TARGET_PCT*100)}%)\n"
+            f"• Futures F1: {config.F1_STRATEGY_NAME} (2.0x ATR SL, Overnight ON)\n\n"
             f"🔔 *Instant alert will fire the exact second a trade enters!*"
         )
         return msg, inline_kb
@@ -248,7 +250,7 @@ def format_live_status_card(api=None) -> tuple[str, dict]:
         leg_type = str(pos.get("opt_type", "CE")).upper()
         default_tp = 1.0 + config.S1_TARGET_PCT if is_banknifty else 1.0 + config.S2_TARGET_PCT
         default_sl = 1.0 - config.S1_SL_PCT if is_banknifty else 1.0 - config.S2_SL_PCT
-        tgt_p = float(pos.get("target_p", p_val * default_tp))
+        tgt_p = float(pos.get("tp_p", pos.get("target_p", p_val * default_tp)))
         sl_p = float(pos.get("sl_p", pos.get("stop_p", p_val * default_sl)))
 
         cur_p = None
@@ -270,7 +272,7 @@ def format_live_status_card(api=None) -> tuple[str, dict]:
         p_emoji = "🟢" if unrealized_pnl >= 0 else "🔴"
         pnl_str = f"+₹{unrealized_pnl:,.2f}" if unrealized_pnl >= 0 else f"-₹{abs(unrealized_pnl):,.2f}"
         pct_str = f"+{unrealized_pct:.1f}%" if unrealized_pct >= 0 else f"{unrealized_pct:.1f}%"
-        paper_badge = " *(Paper Only)*" if (s_key == "s2" or "pullback" in s_name.lower() or "scalp" in s_name.lower()) else ""
+        paper_badge = " *(Paper Only)*" if (s_key == "s2" or "scalper" in s_name.lower()) else ""
 
         msg += (
             f"📊 *Strategy:* `{s_name}`{paper_badge}\n"
