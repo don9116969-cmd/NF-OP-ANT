@@ -1215,18 +1215,19 @@ class LivePaperTrader:
         """Runs end-of-day audit: closes intraday Options (S1-S2), updates Futures (without EOD force-close), and notifies Telegram."""
         df_fut = pd.DataFrame()
         fut_contract = None
+        run_f1 = config.F1_ENABLED and self.target_strategy in ["all", "futures", "f1"]
         if self.smart_api:
             try:
                 print("[EOD] Syncing final candles from Angel One before audit...")
                 sync_and_update_candles(self.smart_api, CANDLE_FILE, "99926000")
                 time.sleep(1.5)
                 sync_and_update_candles(self.smart_api, BANKNIFTY_CANDLE_FILE, "99926009")
-                if config.F1_ENABLED:
+                if run_f1:
                     time.sleep(1.5)
                     df_fut, fut_contract = sync_futures_candles(self.smart_api)
             except Exception as e:
                 print(f"[WARN] EOD candle sync error: {e}")
-        else:
+        elif run_f1:
             df_fut, fut_contract = sync_futures_candles(None)
 
         df_all = pd.read_csv(CANDLE_FILE) if os.path.exists(CANDLE_FILE) else pd.DataFrame()
@@ -1251,7 +1252,7 @@ class LivePaperTrader:
                 except Exception as e:
                     print(f"[WARN] EOD Portfolio {p_key.upper()} check error: {e}")
 
-        if config.F1_ENABLED and not df_fut.empty:
+        if run_f1 and not df_fut.empty:
             try:
                 self.process_live_futures_f1(df_fut, today, close_time, contract=fut_contract)
             except Exception as e:
