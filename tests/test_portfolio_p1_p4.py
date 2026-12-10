@@ -12,7 +12,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import duckdb
 import numpy as np
 import pandas as pd
 
@@ -354,6 +353,7 @@ class PortfolioP1P4Tests(unittest.TestCase):
         Verifies live modules P1-P4 + step_option_position_on_bars produce identical entries,
         strikes, entry prices, exit reasons, and net PnLs to research_engine.simulate_long_option.
         """
+        import duckdb
         sys.path.insert(0, str(ROOT / "scratch"))
         import research_engine as re_eng
         import scratch.phase4_final_audit as p4_aud
