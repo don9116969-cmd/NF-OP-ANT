@@ -104,9 +104,11 @@ class LivePaperTrader:
     PORTFOLIO_OPTION_KEYS = ("p1", "p2", "p3", "p4")
     OPTION_KEYS = ("s1", "s2", "p1", "p2", "p3", "p4")
 
-    def __init__(self, target_strategy: str = "all", handoff_time: Optional[dtime] = None):
+    def __init__(self, target_strategy: str = "all", handoff_time: Optional[dtime] = None, max_runtime_mins: Optional[int] = None):
         self.target_strategy = target_strategy.lower()
         self.handoff_time = handoff_time
+        self.max_runtime_mins = max_runtime_mins
+        self.loop_start_mono = None
         self.lot_size = config.LOT_SIZE
         self.bn_lot_size = config.BANKNIFTY_LOT_SIZE
         self.capital = config.INITIAL_CAPITAL
@@ -1107,9 +1109,14 @@ class LivePaperTrader:
 
         next_retry = time.monotonic() + 300
         eod_cutoff = dtime(15, 16) if config.PORTFOLIO_ENABLED else dtime(15, 5)
+        self.loop_start_mono = time.monotonic()
         while get_ist_now().time() < eod_cutoff:
             if self.handoff_time is not None and get_ist_now().time() >= self.handoff_time:
                 print(f"[CI HANDOFF] Reached {self.handoff_time.strftime('%H:%M')} IST; saving state before runner timeout.")
+                self.save_active_positions()
+                return
+            if self.max_runtime_mins is not None and (time.monotonic() - self.loop_start_mono) >= (self.max_runtime_mins * 60.0):
+                print(f"[CI HANDOFF] Reached {self.max_runtime_mins}m runtime cap; saving state before runner timeout.")
                 self.save_active_positions()
                 return
             ist_now = get_ist_now()
@@ -1129,16 +1136,19 @@ class LivePaperTrader:
                 print(f"[WARN] Nifty candle sync error: {e}")
                 df_all = pd.read_csv(CANDLE_FILE) if os.path.exists(CANDLE_FILE) else pd.DataFrame()
 
-            time.sleep(2.0)  # Enforce SmartAPI rate limit pause between instruments
-
-            try:
-                if self.smart_api:
-                    df_bn = sync_and_update_candles(self.smart_api, BANKNIFTY_CANDLE_FILE, "99926009")
-                else:
+            need_bn = (self.target_strategy in ["s1", "directional"]) or (config.LEGACY_OPTIONS_ENABLED_IN_ALL and self.target_strategy in ["all", "options"])
+            if need_bn:
+                time.sleep(2.0)  # Enforce SmartAPI rate limit pause between instruments
+                try:
+                    if self.smart_api:
+                        df_bn = sync_and_update_candles(self.smart_api, BANKNIFTY_CANDLE_FILE, "99926009")
+                    else:
+                        df_bn = pd.read_csv(BANKNIFTY_CANDLE_FILE) if os.path.exists(BANKNIFTY_CANDLE_FILE) else pd.DataFrame()
+                except Exception as e:
+                    print(f"[WARN] BankNifty candle sync error: {e}")
                     df_bn = pd.read_csv(BANKNIFTY_CANDLE_FILE) if os.path.exists(BANKNIFTY_CANDLE_FILE) else pd.DataFrame()
-            except Exception as e:
-                print(f"[WARN] BankNifty candle sync error: {e}")
-                df_bn = pd.read_csv(BANKNIFTY_CANDLE_FILE) if os.path.exists(BANKNIFTY_CANDLE_FILE) else pd.DataFrame()
+            else:
+                df_bn = pd.DataFrame()
 
             df_fut = pd.DataFrame()
             fut_contract = None
@@ -1893,6 +1903,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--replay", action="store_true", help="Run offline replay on latest recorded day instead of live loop")
     parser.add_argument("--handoff-time", type=str, default=None, help="Optional HH:MM IST graceful exit before CI timeout (skips premature EOD)")
+    parser.add_argument("--max-runtime-mins", type=int, default=None, help="Optional max runtime in minutes before graceful CI handoff")
     args = parser.parse_args()
 
     handoff_dt = None
@@ -1900,7 +1911,7 @@ if __name__ == "__main__":
         hh, mm = map(int, args.handoff_time.split(":"))
         handoff_dt = dtime(hh, mm)
 
-    trader = LivePaperTrader(target_strategy=args.strategy, handoff_time=handoff_dt)
+    trader = LivePaperTrader(target_strategy=args.strategy, handoff_time=handoff_dt, max_runtime_mins=args.max_runtime_mins)
     if args.replay:
         trader.replay_mode = True
     trader.run()
