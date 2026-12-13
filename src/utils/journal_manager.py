@@ -211,7 +211,11 @@ def log_trade_to_journal(target_date, strategy_name: str, trade_res: Dict[str, A
                 "Nifty 15M Directional Breakout",
                 "Decoupled Asymmetric Strangle",
             ]
-            if any(s in strategy_name for s in single_strats):
+            if trade_res.get("order_id"):
+                if "order_id" in sub and sub["order_id"].eq(trade_res["order_id"]).any():
+                    return
+                sub = sub.iloc[0:0]
+            elif any(s in strategy_name for s in single_strats):
                 # Already logged today!
                 return
             # Multi-trade strategies (Strategy 2 Nifty 1M Pullback Scalper):
@@ -257,6 +261,13 @@ def log_trade_to_journal(target_date, strategy_name: str, trade_res: Dict[str, A
         "data_feed": str(trade_res.get("data_feed", "Angel One Real Traded"))
     }
 
+    if trade_res.get("order_id"):
+        for field in ("order_id", "exit_order_id", "model_net_pnl", "pessimistic_net_pnl", "lot_size", "symbol"):
+            row[field] = trade_res.get(field)
+        for side in ("entry", "exit"):
+            execution = trade_res[side + "_depth"]["execution"]
+            for field in ("latency_ms", "adverse_bps", "quote_age_ms", "signal_to_submit_ms", "signal_to_fill_ms"):
+                row[side + "_" + field] = execution.get(field)
     df_j = pd.concat([df_j, pd.DataFrame([row])], ignore_index=True)
     df_j.sort_values(by=["date", "entry_time"], inplace=True)
     df_j.to_csv(TRADE_JOURNAL_CSV + ".tmp", index=False)

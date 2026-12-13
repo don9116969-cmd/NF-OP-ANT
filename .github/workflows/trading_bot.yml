@@ -7,7 +7,11 @@ on:
     - cron: '44 3 * * 1-5'
     - cron: '15 9 * * 1-5'
   workflow_dispatch:
-    # Allows manual trigger anytime from GitHub Actions tab OR automated HTTP webhook call
+    inputs:
+      verify_only:
+        description: Run tests, replay and market data checks only
+        type: boolean
+        default: false
 
 concurrency:
   group: nifty-trading-bot
@@ -20,6 +24,9 @@ jobs:
   trade:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      TRADING_MODE: PAPER
+      ALLOW_REAL_ORDERS: '0'
     timeout-minutes: 360 # Full trading day coverage (09:14 AM to 15:06 PM IST, safe within GitHub 360-min cap)
 
     steps:
@@ -40,9 +47,42 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run offline regression checks
-        run: python -m unittest discover -s tests
+        run: |
+          python -m unittest discover -s tests -v
+          python -c "from src.paper_execution import paper_only; paper_only(); print('PAPER guard passed. Real orders disabled.')"
+
+      - name: Verify offline P1-P4 replay
+        if: inputs.verify_only
+        run: |
+          python live_paper_trader.py --strategy portfolio --replay | tee replay.log
+          grep -F 'PORTFOLIO EVALUATION RESULTS' replay.log
+
+      - name: Verify Angel One market data connection only
+        if: inputs.verify_only
+        timeout-minutes: 3
+        env:
+          ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+          ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
+          ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD || secrets.ANGEI_PASSWORD }}
+          ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+        run: |
+          python - <<'PY'
+          from live_paper_trader import LivePaperTrader
+          trader = LivePaperTrader("portfolio")
+          try:
+              if not trader.connect_angel_one() or not trader.broker:
+                  raise SystemExit("Market data login failed")
+              if not trader.broker.depth.connected.wait(25):
+                  raise SystemExit("WebSocket handshake failed")
+              print("Market data login and WebSocket handshake passed. No orders or alerts.")
+          finally:
+              if trader.broker:
+                  trader.broker.depth.close()
+          PY
 
       - name: Run Nifty Trading Bot
+        id: bot
+        if: inputs.verify_only != true
         env:
           TZ: 'Asia/Kolkata'
           ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
@@ -55,15 +95,24 @@ jobs:
         run: |
           git config --global user.name "Nifty Bot Cloud Runner"
           git config --global user.email "bot@github-actions.internal"
-          git fetch origin main && git checkout -B main origin/main || true
+          git pull --ff-only origin main
           if [ "${{ github.event.schedule }}" = "44 3 * * 1-5" ]; then
             python -u live_paper_trader.py --strategy portfolio --handoff-time 15:08 --max-runtime-mins 340
           else
             python -u live_paper_trader.py --strategy portfolio
           fi
 
+      - name: Archive paper execution events
+        if: always() && steps.bot.outcome != 'skipped' && inputs.verify_only != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-orders-${{ github.run_id }}-${{ github.run_attempt }}
+          path: data/paper_orders.jsonl
+          if-no-files-found: ignore
+          retention-days: 60
+
       - name: Commit and Push Journal Updates
-        if: always()
+        if: always() && steps.bot.outcome != 'skipped' && inputs.verify_only != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

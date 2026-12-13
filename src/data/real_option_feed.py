@@ -150,7 +150,7 @@ def _init_lookup_cache(underlying: str):
                     "strike": strike_pt,
                     "opt_type": opt_type,
                     "exch_seg": d.get("exch_seg", "NFO"),
-                    "lotsize": int(d.get("lotsize", 65 if underlying == "NIFTY" else 30))
+                    "lotsize": int(d.get("lotsize") or 0)
                 }
                 lookup[(exp_str, opt_type, strike_pt)] = contract_info
 
@@ -639,6 +639,7 @@ def select_real_portfolio_strike(
     require_opt_vwap: bool = False,
     underlying: str = "NIFTY",
     candles_override: Optional[Dict[Tuple[int, str], pd.DataFrame]] = None,
+    require_live_contract: bool = False,
 ) -> Optional[dict]:
     """
     Selects a real liquid NIFTY option contract matching portfolio sizing criteria:
@@ -694,6 +695,13 @@ def select_real_portfolio_strike(
         row = df_idx.loc[sig_ts]
         if isinstance(row, pd.DataFrame):
             row = row.iloc[-1]
+        if require_live_contract:
+            if not contract or not str(contract.get("token", "")).isdigit():
+                continue
+            lot_size = int(contract.get("lotsize") or 0)
+            if lot_size <= 0:
+                continue
+            max_prem = float(max_budget) / lot_size
         if not is_liquid_real_bar(row, min_volume=lot_size, allow_zero_oi=allow_zero_oi):
             continue
         close_p = float(row["close"])

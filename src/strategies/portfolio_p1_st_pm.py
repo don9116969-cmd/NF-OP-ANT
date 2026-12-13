@@ -22,6 +22,7 @@ def evaluate_p1_entry(
     now_ts: dt.datetime,
     candles_override: Optional[Dict[Tuple[int, str], pd.DataFrame]] = None,
     max_entry_lag_mins: Optional[int] = None,
+    signal_only: bool = False,
 ) -> Optional[dict]:
     """
     Checks completed 15m bars on target_date in [12:15, 14:30] for a SuperTrend(14, 2.0) flip
@@ -53,7 +54,7 @@ def evaluate_p1_entry(
         exec_ts = pd.Timestamp(row.exec_ts)
         if config.P1_START_MIN <= em <= config.P1_END_MIN and float(row.day_rng_pct) >= config.P1_MIN_DAY_RANGE_PCT:
             lag_ok = (max_entry_lag_mins is None) or ((now_pd - exec_ts) <= pd.Timedelta(minutes=max_entry_lag_mins))
-            bar_closed = (candles_override is not None) or (api is None) or (now_pd >= exec_ts + pd.Timedelta(minutes=1))
+            bar_closed = signal_only or (candles_override is not None) or (api is None) or (now_pd >= exec_ts + pd.Timedelta(minutes=1))
             if exec_ts <= now_pd and lag_ok and bar_closed and np.isfinite(row.spot_vwap):
                 dir_ = 0
                 if int(row.st_20) == 1 and prev_st == -1 and float(row.close) > float(row.spot_vwap):
@@ -76,15 +77,16 @@ def evaluate_p1_entry(
                         require_opt_vwap=True,
                         underlying="NIFTY",
                         candles_override=candles_override,
+                        require_live_contract=signal_only,
                     )
                     if sel is not None:
-                        fill = resolve_execution_open(
+                        fill = (exec_ts, sel["sig_close"]) if signal_only else resolve_execution_open(
                             sel["df_opt"], exec_ts,
                             allow_zero_oi=(api is not None and candles_override is None),
                         )
                         if fill is not None:
                             fill_ts, entry_p = fill
-                            cost = round(entry_p * config.LOT_SIZE, 2)
+                            cost = 0.0 if signal_only else round(entry_p * config.LOT_SIZE, 2)
                             if cost <= config.P1_MAX_BUDGET:
                                 exp_d = sel["contract"]["expiry_date"].strftime("%Y-%m-%d") if sel.get("contract") and sel["contract"].get("expiry_date") else date_str
                                 return {

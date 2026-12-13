@@ -27,6 +27,7 @@ def evaluate_p2_entry(
     p3_entered_today: bool = False,
     candles_override: Optional[Dict[Tuple[int, str], pd.DataFrame]] = None,
     max_entry_lag_mins: Optional[int] = None,
+    signal_only: bool = False,
 ) -> Optional[dict]:
     """
     Evaluates P2 at 14:59 IST completed bar (m=344) ONLY when p3_entered_today is False.
@@ -44,7 +45,7 @@ def evaluate_p2_entry(
         return None
     if max_entry_lag_mins is not None and (now_pd - exec_ts) > pd.Timedelta(minutes=max_entry_lag_mins):
         return None
-    if candles_override is None and api is not None and now_pd < exec_ts + pd.Timedelta(minutes=1):
+    if not signal_only and candles_override is None and api is not None and now_pd < exec_ts + pd.Timedelta(minutes=1):
         return None
 
     reg = prepare_regular_spot(spot_1m_df)
@@ -82,18 +83,19 @@ def evaluate_p2_entry(
         require_opt_vwap=False,
         underlying="NIFTY",
         candles_override=candles_override,
+        require_live_contract=signal_only,
     )
     if sel is None:
         return None
 
-    fill = resolve_execution_open(
+    fill = (exec_ts, sel["sig_close"]) if signal_only else resolve_execution_open(
         sel["df_opt"], exec_ts,
         allow_zero_oi=(api is not None and candles_override is None),
     )
     if fill is None:
         return None
     fill_ts, entry_p = fill
-    cost = round(entry_p * config.LOT_SIZE, 2)
+    cost = 0.0 if signal_only else round(entry_p * config.LOT_SIZE, 2)
     if cost > config.P2_MAX_BUDGET:
         return None
 

@@ -22,6 +22,7 @@ def evaluate_p4_entry(
     now_ts: dt.datetime,
     candles_override: Optional[Dict[Tuple[int, str], pd.DataFrame]] = None,
     max_entry_lag_mins: Optional[int] = None,
+    signal_only: bool = False,
 ) -> Optional[dict]:
     """
     Evaluates completed 10m bars on target_date inside [10:00, 12:15] IST (exec_m 45..180).
@@ -51,7 +52,7 @@ def evaluate_p4_entry(
         em = int(row.exec_m)
         exec_ts = pd.Timestamp(row.exec_ts)
         lag_ok = (max_entry_lag_mins is None) or ((now_pd - exec_ts) <= pd.Timedelta(minutes=max_entry_lag_mins))
-        bar_closed = (candles_override is not None) or (api is None) or (now_pd >= exec_ts + pd.Timedelta(minutes=1))
+        bar_closed = signal_only or (candles_override is not None) or (api is None) or (now_pd >= exec_ts + pd.Timedelta(minutes=1))
         if not (config.P4_START_MIN <= em <= config.P4_END_MIN) or exec_ts > now_pd or not lag_ok or not bar_closed:
             continue
         if not (np.isfinite(row.rsi_14) and np.isfinite(row.prev_close) and np.isfinite(row.prev_ema9) and np.isfinite(row.spot_vwap)):
@@ -94,18 +95,19 @@ def evaluate_p4_entry(
             require_opt_vwap=True,
             underlying="NIFTY",
             candles_override=candles_override,
+            require_live_contract=signal_only,
         )
         if sel is None:
             continue
 
-        fill = resolve_execution_open(
+        fill = (exec_ts, sel["sig_close"]) if signal_only else resolve_execution_open(
             sel["df_opt"], exec_ts,
             allow_zero_oi=(api is not None and candles_override is None),
         )
         if fill is None:
             continue
         fill_ts, entry_p = fill
-        cost = round(entry_p * config.LOT_SIZE, 2)
+        cost = 0.0 if signal_only else round(entry_p * config.LOT_SIZE, 2)
         if cost > config.P4_MAX_BUDGET:
             continue
 

@@ -1,0 +1,178 @@
+"""One-lot paper orders. Only a market data reader is injected here."""
+from datetime import datetime, timedelta, time
+import json
+import math
+import os
+from pathlib import Path
+import time as clock
+from uuid import uuid4
+
+from config import config, option_charges
+from src.data.paper_depth import ist_now
+from src.utils.market_calendar import get_next_trading_day
+
+
+def paper_only():
+    if (config.TRADING_MODE != "PAPER" or config.ALLOW_REAL_ORDERS
+            or os.getenv("TRADING_MODE", "PAPER").upper() != "PAPER"
+            or os.getenv("ALLOW_REAL_ORDERS", "0").lower() not in ("0", "false", "no", "")):
+        raise RuntimeError("Real orders are disabled. This runtime supports PAPER only.")
+
+
+def paused():
+    return Path("data/STOP_PAPER").exists() or os.getenv("STOP_PAPER") == "1"
+
+
+def sweep(levels, quantity):
+    """A single exchange lot cannot be split into smaller orders."""
+    remaining = quantity
+    value = 0.
+    fills = []
+    for price, size in levels:
+        used = min(size, remaining)
+        fills.append((price, used))
+        value += price * used
+        remaining -= used
+        if not remaining:
+            return value / quantity, fills
+    raise ValueError("insufficient displayed quantity")
+
+
+def audit(order):
+    path = Path("data/paper_orders.jsonl")
+    path.parent.mkdir(exist_ok=True)
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(order, allow_nan=False) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+class PaperBroker:
+    def __init__(self, depth, now=ist_now, sleep=clock.sleep):
+        paper_only()
+        self.depth = depth
+        self.now = now
+        self.sleep = sleep
+        self.used = {}
+
+    def execute(self, pos, side, reference, *, free_cash=None):
+        paper_only()
+        contract = pos.get("contract") or {}
+        token = str(contract.get("token", ""))
+        start = self.now()
+        slot = pos["slot_key"]
+        buying = side == "BUY"
+        order = dict(order_id=uuid4().hex, slot=slot, side=side, symbol=pos["symbol"],
+                     token=token, submitted=start.isoformat(), status="SUBMITTED",
+                     reference=reference, filled_qty=0, paper=True)
+        if not isinstance(reference, (int, float)) or not math.isfinite(reference):
+            reference = order["reference"] = None
+        if not buying:
+            pending = pos.get("pending_exit") or {}
+            order.update(triggered_at=pending.get("triggered_at"), trigger_reason=pending.get("reason"))
+        audit(order)
+        try:
+            if side not in ("BUY", "SELL") or not token.isdigit() or contract.get("exch_seg","NFO") != "NFO":
+                raise ValueError("invalid instrument")
+            if (buying and reference is None) or (reference is not None and reference <= 0):
+                raise ValueError("invalid reference")
+            qty = int(contract["lotsize"] if buying else pos["lot_size"])
+            if qty <= 0 or contract.get("symbol") != pos["symbol"] or pos["expiry_date"] < str(start.date()):
+                raise ValueError("invalid lot, symbol or expiry")
+            order["quantity"] = qty
+            if buying and paused():
+                raise ValueError("entry kill switch")
+            arrival = start + timedelta(milliseconds=config.PAPER_LATENCY_MS)
+            self.sleep(config.PAPER_LATENCY_MS / 1000)
+            quote = self.depth.snapshot(token, arrival)
+            now = self.now()
+            if not quote or quote.token != token or quote.timestamp < arrival:
+                raise ValueError("missing post-submission depth")
+            quote.validate(now)
+            if not time(9,15) <= now.time() < time(15,30) or (buying and now.time() >= time(15,15)):
+                raise ValueError("outside execution window")
+            if (now-start).total_seconds() > config.PAPER_TIMEOUT_SECONDS:
+                raise ValueError("order timeout")
+            if self.used.get((token,side), datetime.min) >= quote.timestamp:
+                raise ValueError("depth already consumed")
+            order.update(exchange_time=quote.timestamp.isoformat(), source=quote.source,
+                         quote_age_ms=round((now-quote.timestamp).total_seconds()*1000),
+                         bid=quote.bids[0][0], ask=quote.asks[0][0])
+            price, levels = sweep(quote.asks if buying else quote.bids, qty)
+            if buying:
+                decision = datetime.fromisoformat(str(pos["entry_time"]))
+                lag = (now-decision).total_seconds()
+                order["signal_to_fill_ms"] = round(lag*1000)
+                order["signal_to_submit_ms"] = round((start-decision).total_seconds()*1000)
+                if not 0 <= lag <= config.PAPER_MAX_ENTRY_SECONDS or paused():
+                    raise ValueError("expired or paused entry")
+                cost = price*qty
+                reserve = cost+option_charges(cost,0,str(now.date()))
+                if price < config.DYNAMIC_MIN_PREMIUM or cost > getattr(config, slot.upper()+"_MAX_BUDGET"):
+                    raise ValueError("premium outside budget")
+                if free_cash is None or not math.isfinite(free_cash) or reserve > free_cash:
+                    raise ValueError("insufficient cash")
+            elif order.get("triggered_at"):
+                trigger = datetime.fromisoformat(order["triggered_at"])
+                order["signal_to_submit_ms"] = round((start-trigger).total_seconds()*1000)
+                order["signal_to_fill_ms"] = round((now-trigger).total_seconds()*1000)
+            self.used[token,side] = quote.timestamp
+            order.update(status="FILLED", filled_qty=qty, price=price, levels=levels,
+                         filled_at=now.isoformat(), latency_ms=round((now-start).total_seconds()*1000),
+                         adverse_bps=round((price/reference-1)*10000*(1 if buying else -1),2) if reference else None)
+        except Exception as exc:
+            reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+            order.update(status="REJECTED", reason=reason, ended=self.now().isoformat())
+            print(f"[PAPER] {slot} {side} rejected: {reason}")
+        audit(order)
+        return order if order["status"] == "FILLED" else None
+
+
+def snapshot(order):
+    return {"observed_at": order["filled_at"], "side": "ask" if order["side"]=="BUY" else "bid",
+            "quotes": {order["token"]: order["price"]}, "execution": order}
+
+
+def apply_entry(pos, order):
+    price = order["price"]
+    slot = pos["slot_key"].upper()
+    moment = datetime.fromisoformat(order["filled_at"])
+    qty = order["filled_qty"]
+    cost = round(price*qty,2)
+    pos.update(entry_order=order, entry_depth=snapshot(order), model_time=pos["entry_time"],
+               entry_time=moment.isoformat(sep=" "), last_checked_ts=moment.isoformat(sep=" "),
+               entry_bar_evaluated=True, lot_size=qty, entry_p=price, cost=cost, peak_p=price,
+               reserve=round(cost+option_charges(cost,0,str(moment.date())),2),
+               sl_p=round(price*(1-getattr(config,slot+"_SL_PCT")),2),
+               tp_p=round(price*(1+getattr(config,slot+"_TARGET_PCT")),2),
+               feed="PAPER NFO depth "+order["source"])
+    final = moment.date()
+    for _ in range(pos.get("max_hold_days",0)):
+        final = get_next_trading_day(final)
+    deadline = datetime.combine(min(final,datetime.fromisoformat(pos["expiry_date"]).date()),time(15,15))
+    if pos.get("max_hold_mins"):
+        deadline = min(deadline,moment+timedelta(minutes=pos["max_hold_mins"]))
+    pos["deadline"] = deadline.isoformat()
+
+
+def close_record(pos, order):
+    entry = pos["entry_order"]
+    buy = pos["cost"]
+    qty = pos["lot_size"]
+    sell = order["price"]*qty
+    date = order["filled_at"][:10]
+    fees = option_charges(buy,sell,date)
+    def net(b,s):
+        return round(s-b-option_charges(b,s,date),2)
+    slip = config.SLIPPAGE_PCT
+    model_buy = entry["reference"]*qty*(1+slip)
+    model_sell = order["reference"]*qty*(1-slip) if order["reference"] else None
+    return dict(date=date, entry_date=entry["filled_at"][:10], strategy=pos["strategy_name"],
+                leg=pos["opt_type"], strike=str(pos["strike"]), entry_time=entry["filled_at"][11:19],
+                exit_time=order["filled_at"][11:19], entry_p=entry["price"], exit_p=order["price"],
+                capital_used=buy, gross_pnl=round(sell-buy,2), charges=fees, net_pnl=net(buy,sell),
+                quoted_net_pnl=net(buy,sell), model_net_pnl=net(model_buy,model_sell) if model_sell else None,
+                pessimistic_net_pnl=net(buy*1.01,sell*.99), entry_depth=pos["entry_depth"],
+                exit_depth=snapshot(order), exit_reason=pos["pending_exit"]["reason"],
+                data_feed=pos["feed"], order_id=entry["order_id"], exit_order_id=order["order_id"],
+                lot_size=qty, symbol=pos["symbol"], signal_time=pos["signal_time"])

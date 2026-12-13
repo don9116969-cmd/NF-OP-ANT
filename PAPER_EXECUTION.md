@@ -1,0 +1,31 @@
+# P1–P4 forward paper execution
+
+Run one instance from the repository root with the existing Angel One credentials and dependencies.
+
+    python live_paper_trader.py --strategy portfolio
+
+The normal runner can send configured Telegram notifications and sync its existing journal files. It has no real order route. A non-paper trading mode or enabled real-order flag stops startup. To pause new P1–P4 entries while managing existing positions, create data/STOP_PAPER in the running checkout or set STOP_PAPER=1 before startup. Remove the file or restart with the variable unset to resume. A local file does not pause a cloud runner.
+
+## What is simulated
+
+- Original signal rules and budgets apply. P3 gets priority over P2. The selected signal close is a reference only. A BUY requires a fresh ask after submission and a SELL requires a fresh bid. Time is IST. Portfolio replay keeps its historical candle model.
+- The runner subscribes to SmartAPI NFO Snap Quote depth near spot and on demand. A rate-limited FULL request can supply missing execution depth. The defaults in config.py assume 200 ms transit, at most 2 seconds of quote age, a 4 second elapsed fill limit and a 60 second limit from the scheduled entry. A network call can take longer, in which case its late result is rejected.
+- One contract lot must fit displayed depth, the slot budget and available cash including estimated entry charges. Prices use the quantity-weighted levels consumed. Insufficient depth rejects the paper order. A missed exit remains pending and is retried. Never treat a pending or expired position as flat. Review unresolved positions manually after an outage.
+- Stops and targets use the simulated fill price. The runner checks bids between candle polls and retains completed-bar checks for exits and trailing updates. No target on the entry minute. A triggered exit still needs a subsequent executable bid. Candle scans, notifications, network calls and runner handoffs can delay checks. Short-lived quotes can disappear before an actual order reaches the exchange.
+- Telegram follows paper execution. The journal measures automated execution timing. It does not measure phone receipt or manual trading latency.
+
+## Audit
+
+- data/paper_orders.jsonl records submissions, fills and rejections by ID. Inspect source, exchange_time, bid, ask, levels, quote_age_ms, signal_to_submit_ms, latency_ms, signal_to_fill_ms and adverse_bps. Positive adverse basis points mean a worse fill than the reference. GitHub Actions archives this file separately for each run when present.
+- data/active_positions.json holds open positions and pending exits. After an interrupted write, reconcile filled order IDs against this file and the journal before restarting. These files are separate writes.
+- In data/trade_journal.csv filter to forward_paper rows with an order_id. net_pnl and quoted_net_pnl are the same after-fee displayed-depth estimate. model_net_pnl applies configured slippage to the signal close and exit reference for the same trade. It is blank when the reference is unavailable. pessimistic_net_pnl applies an extra 1% adverse price change on each side to the depth fills and recalculates charges. None is a broker confirmation.
+- Check the first live session against the broker's instrument, lot, timestamps and bid/ask. Inspect rejections, missing depth and latency before evaluating returns. An offline replay cannot verify the live feed, exchange queue, market impact, order acceptance or settlement.
+
+## Cloud verification
+
+Select Run workflow on main and enable verify_only to run regression tests, offline replay, market data login and a WebSocket handshake. This mode skips the bot loop, Telegram and journal publishing. The handshake does not verify live quotes. Scheduled sessions run the portfolio with real orders disabled and stop on a failed market data login.
+
+## Offline checks
+
+    python -m unittest discover -s tests -v
+    python live_paper_trader.py --replay

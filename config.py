@@ -110,6 +110,12 @@ class TradingConfig:
     # VALIDATED 4-PILLAR NIFTY OPTIONS PORTFOLIO (P1-P4, INR 38,000 SHARED POOL)
     # =========================================================================
     PORTFOLIO_ENABLED: bool = True
+    TRADING_MODE: str = "PAPER"
+    ALLOW_REAL_ORDERS: bool = False
+    PAPER_LATENCY_MS: int = 200
+    PAPER_QUOTE_MAX_SECONDS: float = 2.0
+    PAPER_TIMEOUT_SECONDS: float = 4.0
+    PAPER_MAX_ENTRY_SECONDS: int = 60
     PORTFOLIO_MAX_SLOTS: int = 4
     LEGACY_OPTIONS_ENABLED_IN_ALL: bool = False  # Run P1-P4 (+ F1) in --strategy all by default
     PORTFOLIO_ALLOW_SYNTHETIC_FALLBACK: bool = False  # Strictly 0 BSM / synthetic fallbacks

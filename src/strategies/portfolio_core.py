@@ -267,7 +267,7 @@ def step_option_position_on_bars(
             pos["hold_days_elapsed"] = hold_days_elapsed
         pos["last_session_day"] = cur_day_str
 
-        if not is_liquid_real_bar(row):
+        if not is_liquid_real_bar(row, min_volume=lot if pos.get("entry_order") else None):
             continue
         is_entry_bar = (ts_idx == entry_ts) and (not pos.get("entry_bar_evaluated", False))
         pos["entry_bar_evaluated"] = True

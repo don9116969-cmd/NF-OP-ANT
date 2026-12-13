@@ -32,6 +32,8 @@ except ImportError:
 
 from src.features.greeks import black_scholes_price, compute_calendar_dte
 from config import config, option_charges, futures_charges
+from src.data.paper_depth import MarketDepth
+from src.paper_execution import PaperBroker, apply_entry, close_record, paper_only, paused
 from src.strategies.nifty_1m_scalper import evaluate_strategy_2
 from src.strategies.nifty_futures_trend import step_futures_bars, _build_closed_trade_record
 from src.strategies.portfolio_core import step_option_position_on_bars
@@ -112,6 +114,8 @@ class LivePaperTrader:
         self.lot_size = config.LOT_SIZE
         self.bn_lot_size = config.BANKNIFTY_LOT_SIZE
         self.capital = config.INITIAL_CAPITAL
+        paper_only()
+        self.broker = None
         self.replay_mode = False
         self.p3_entered_today_date = None
 
@@ -163,9 +167,15 @@ class LivePaperTrader:
                 df_j = pd.read_csv("data/trade_journal.csv")
                 if not df_j.empty and "strategy" in df_j.columns and "net_pnl" in df_j.columns:
                     p_mask = df_j["strategy"].astype(str).str.startswith("Portfolio P")
-                    equity += float(pd.to_numeric(df_j.loc[p_mask, "net_pnl"], errors="coerce").fillna(0.0).sum())
+                    if "record_type" in df_j:
+                        p_mask &= df_j["record_type"].eq("forward_paper")
+                    profits = pd.to_numeric(df_j.loc[p_mask, "net_pnl"], errors="raise")
+                    if not np.isfinite(profits).all():
+                        raise ValueError("Invalid portfolio P&L")
+                    equity += float(profits.sum())
             except Exception:
-                pass
+                if self.broker:
+                    raise RuntimeError("Cannot reconcile option equity")
         return equity
 
     def connect_angel_one(self) -> bool:
@@ -185,7 +195,11 @@ class LivePaperTrader:
                 totp = pyotp.TOTP(totp_secret).now()
                 data = self.smart_api.generateSession(client_code, pin, totp)
                 if data and data.get("status"):
-                    print(f"[SUCCESS] Connected to Angel One SmartAPI for Multi-Index Live Trading. (Client: {client_code})")
+                    if self.target_strategy in ("all","options","portfolio","p1","p2","p3","p4"):
+                        depth = MarketDepth(self.smart_api)
+                        self.broker = PaperBroker(depth, now=get_ist_now)
+                        depth.start(api_key, client_code, data["data"]["jwtToken"], data["data"]["feedToken"])
+                    print("[SUCCESS] Connected to Angel One market data. PAPER only.")
                     return True
                 elif data and "exceeding access rate" in str(data):
                     time_lib.sleep(1.5)
@@ -196,7 +210,7 @@ class LivePaperTrader:
                 if attempt < 2:
                     time_lib.sleep(1.5)
                 else:
-                    print(f"[ERROR] Angel One connection error: {e}")
+                    print("[ERROR] Angel One connection error:", type(e).__name__)
         return False
 
     def get_nifty_spot_price(self) -> float:
@@ -280,6 +294,8 @@ class LivePaperTrader:
                 json.dump(data_to_save, f, indent=2, default=str)
             os.replace("data/active_positions.json.tmp", "data/active_positions.json")
         except Exception as e:
+            if self.broker:
+                raise RuntimeError("Cannot persist paper order state") from e
             print(f"[WARN] Failed to save active positions: {e}")
 
     def capture_depth(self, pos, side):
@@ -300,10 +316,12 @@ class LivePaperTrader:
 
     def on_trade_entry(self, s_key: str, s_name: str, pos: dict):
         """Called immediately upon trade entry: updates active positions, journal, and pushes to git."""
-        pos["entry_depth"] = self.capture_depth(pos, "ask")
+        if not pos.get("entry_order"):
+            pos["entry_depth"] = self.capture_depth(pos, "ask")
         pos["strategy_name"] = s_name
         self.active_positions[s_key] = pos
-        self.daily_trade_count[s_key] += 1
+        if s_key not in ("p1", "p2", "p3", "p4"):
+            self.daily_trade_count[s_key] += 1
         self.save_active_positions()
         try:
             refresh_markdown_journal()
@@ -322,7 +340,8 @@ class LivePaperTrader:
         tr_log["signal_time"] = pos.get("signal_time", pos.get("entry_time", ""))
         tr_log["entry_alert_accepted"] = pos.get("entry_alert_accepted")
         tr_log["entry_depth"] = pos.get("entry_depth")
-        tr_log["exit_depth"] = self.capture_depth(pos, "bid")
+        if not tr_log.get("exit_depth"):
+            tr_log["exit_depth"] = self.capture_depth(pos, "bid")
         # Compare a single-leg alert pair only when both API sends succeeded and
         # the same instrument has visible quotes on both sides. Depth is a
         # sampled price and does not establish a broker fill.
@@ -330,7 +349,7 @@ class LivePaperTrader:
         token = str(contract.get("token", ""))
         ask = (pos.get("entry_depth") or {}).get("quotes", {}).get(token)
         bid = tr_log["exit_depth"]["quotes"].get(token)
-        if ask and bid and pos.get("entry_alert_accepted") and tr_log.get("exit_alert_accepted"):
+        if not pos.get("entry_order") and ask and bid and pos.get("entry_alert_accepted") and tr_log.get("exit_alert_accepted"):
             qty = self.bn_lot_size if s_key == "s1" else self.lot_size
             buy_value, sell_value = float(ask) * qty, float(bid) * qty
             tr_log["quoted_net_pnl"] = round(sell_value - buy_value
@@ -421,13 +440,15 @@ class LivePaperTrader:
                             p["entry_time"] = p["entry_time"].replace(tzinfo=None)
                         is_fut = (s_key == "f1") or (p.get("instrument_type") == "FUTURES")
                         is_opt_swing = p.get("instrument_type") == "OPT_SWING"
-                        if is_fut or is_opt_swing or (p.get("entry_time") and p["entry_time"].date() == today_date):
+                        if is_fut or is_opt_swing or p.get("entry_order") or (p.get("entry_time") and p["entry_time"].date() == today_date):
                             self.active_positions[s_key] = p
                             if s_key == "p3" and p.get("entry_time") and p["entry_time"].date() == today_date:
                                 self.p3_entered_today_date = today_date
                             tag = "OVERNIGHT Futures" if is_fut else ("OVERNIGHT Option Swing" if is_opt_swing else "in-flight")
                             print(f"[RECOVERY] Restored {tag} position for {s_key} entered at {p.get('entry_time')}")
             except Exception as e:
+                if self.broker:
+                    raise RuntimeError("Cannot restore paper positions") from e
                 print(f"[WARN] Failed to load active positions: {e}")
 
     def init_today_state(self, today_date):
@@ -482,6 +503,8 @@ class LivePaperTrader:
                             strategy_key = "s1"
 
                         if strategy_key:
+                            if (pd.notna(row.get("order_id")) and str(row.get("entry_date")) != str(today_date)):
+                                continue
                             if strategy_key == "p3":
                                 e_date_s = str(row.get("entry_date", "") or "").strip()
                                 if e_date_s and e_date_s != "nan":
@@ -506,6 +529,8 @@ class LivePaperTrader:
         self.load_active_positions(today_date)
         for key, position in self.active_positions.items():
             if position and key in self.daily_trade_count:
+                if position.get("entry_order") and position["entry_time"].date() != today_date:
+                    continue
                 self.daily_trade_count[key] += 1
 
     def process_live_strategy_1(self, df_bn: pd.DataFrame, today_date, ist_now, bn_spot: float):
@@ -1080,6 +1105,8 @@ class LivePaperTrader:
         except Exception:
             pass
         self.init_today_state(today_date)
+        if self.broker:
+            self._warm_depth(today_date)
 
         f1_open = self.active_positions.get("f1")
         f1_wake_line = (
@@ -1161,7 +1188,7 @@ class LivePaperTrader:
                     df_fut = pd.DataFrame()
 
             if df_all.empty and df_bn.empty and df_fut.empty:
-                time.sleep(30)
+                self._paper_wait(30)
                 continue
 
             eval_now = get_ist_now()
@@ -1215,10 +1242,17 @@ class LivePaperTrader:
             sleep_secs = (60 - wake_now.second) + 5 - (wake_now.microsecond / 1_000_000.0)
             if sleep_secs <= 1.0:
                 sleep_secs += 60.0
-            time.sleep(max(2.0, min(65.0, sleep_secs)))
+            self._paper_wait(max(2.0, min(65.0, sleep_secs)))
 
-        # Market Close Procedure at 15:05 IST
-        print("[MARKET CLOSE] Squareoff time reached (15:05 IST). Closing Options & auditing EOD...")
+        # Keep trying overdue exits if the depth feed was down at square-off.
+        while self.broker and get_ist_now().time() < dtime(15, 30):
+            now = get_ist_now()
+            if not any(p and p.get("entry_order") and
+                       (p.get("pending_exit") or now >= datetime.fromisoformat(p["deadline"]))
+                       for p in self.active_positions.values()):
+                break
+            self._paper_wait(5)
+        print("[MARKET CLOSE] Auditing EOD...")
         self.run_eod_accounting()
 
     def run_eod_accounting(self):
@@ -1416,6 +1450,115 @@ class LivePaperTrader:
             print(f"[EOD] Daily summary for {today} was already sent. Skipping duplicate.")
         mark_day_as_audited(str(today))
 
+    def _warm_depth(self, today):
+        """Subscribe to both active ranks around spot plus exact restored contracts."""
+        from src.data.real_option_feed import get_option_contract_by_rank
+        tokens = [(p.get("contract") or {}).get("token") for p in self.active_positions.values() if p]
+        self.broker.depth.subscribe(tokens)
+        try:
+            spot = self.get_nifty_spot_price()
+            if not spot or spot <= 0:
+                return
+            atm = round(spot/config.STRIKE_STEP)*config.STRIKE_STEP
+            for rank in (1, 2):
+                for offset in range(-16, 17):
+                    for side in ("CE", "PE"):
+                        contract = get_option_contract_by_rank(today, atm+offset*config.STRIKE_STEP,
+                                                               side, expiry_rank=rank)
+                        if contract:
+                            tokens.append(contract["token"])
+            self.broker.depth.subscribe(tokens)
+        except Exception as exc:
+            print("[PAPER] On-demand subscriptions only:", type(exc).__name__)
+
+    def _paper_wait(self, seconds):
+        """Keep managing exits between candle polls. Only this loop mutates positions."""
+        until = time.monotonic()+seconds
+        while time.monotonic()<until:
+            watching = False
+            for slot in ("p1", "p2", "p3", "p4"):
+                pos = self.active_positions.get(slot)
+                if not self.broker or not pos or not pos.get("entry_order"):
+                    continue
+                watching = True
+                try:
+                    self._check_depth_exit(slot, pos, get_ist_now())
+                except Exception as exc:
+                    print("[PAPER] Exit monitor:", slot, type(exc).__name__)
+            remaining = max(0, until-time.monotonic())
+            time.sleep(min(.25, remaining) if watching else remaining)
+            if not watching:
+                return
+
+    def _check_depth_exit(self, slot, pos, now):
+        """Trigger on executable bids and retain unfilled exit intent across restarts."""
+        if pos.get("closed_record"):
+            self._finish_portfolio_exit(slot, pos, pos["closed_record"])
+            return True
+        if not pos.get("pending_exit"):
+            token = str(pos["contract"]["token"])
+            quote = self.broker.depth.snapshot(token, now-timedelta(seconds=config.PAPER_QUOTE_MAX_SECONDS),
+                                               fallback=False)
+            bid = None
+            if (quote is not None and quote.token == token
+                    and quote.timestamp >= pd.Timestamp(pos["entry_time"])):
+                try:
+                    quote.validate(now)
+                    bid = quote.bids[0][0]
+                except ValueError:
+                    pass
+            stop = pos["sl_p"]
+            if pos.get("trail_armed"):
+                stop = max(stop, round(pos["entry_p"]*(1+pos["trail_floor_pct"]),2),
+                           round(pos["peak_p"]*(1-pos["trail_giveback_pct"]),2))
+            if bid and bid <= stop:
+                reason = "Trail Stop Hit" if pos.get("trail_armed") else "SL Hit"
+            elif bid and bid >= pos["tp_p"] and now.replace(second=0,microsecond=0) > pd.Timestamp(pos["entry_time"]).floor("min"):
+                reason = "TP Hit"
+            elif now >= datetime.fromisoformat(pos["deadline"]):
+                reason = "Time/Expiry Exit"
+            else:
+                return False
+            pos["pending_exit"] = {"reason": reason, "reference": bid,
+                                   "triggered_at": now.isoformat()}
+            self.save_active_positions()
+        if now < datetime.fromisoformat(pos.get("retry_at", "2000-01-01")):
+            return True
+        pending = pos["pending_exit"]
+        pos["retry_at"] = (now+timedelta(seconds=5)).isoformat()
+        order = self.broker.execute(pos, "SELL", pending["reference"])
+        if order is None:
+            self.save_active_positions()
+            return True
+        closed = close_record(pos, order)
+        pos["closed_record"] = closed
+        self.save_active_positions()
+        self._finish_portfolio_exit(slot, pos, closed)
+        return True
+
+
+    def _finish_portfolio_exit(self, slot, pos, closed):
+        try:
+            closed["exit_alert_accepted"] = send_trade_exit_alert(
+                strategy=pos["strategy_name"],
+                exit_reason=closed["exit_reason"],
+                gross_pnl=closed["gross_pnl"],
+                charges=closed["charges"],
+                net_pnl=closed["net_pnl"],
+                details=(
+                    f"{pos['symbol']} | Entry: ₹{closed['entry_p']:.2f} ({closed['entry_time']})"
+                    f" -> Exit: ₹{closed['exit_p']:.2f} ({closed['exit_time']})"
+                ),
+                time_str=closed["exit_time"],
+                date_str=closed["date"],
+                entry_time=closed["entry_time"],
+                strike=closed["strike"],
+                opt_type=closed["leg"],
+            )
+        except Exception as e:
+            print(f"[WARN] Failed to send {slot.upper()} exit alert: {e}")
+        self.on_trade_exit(slot, pos["strategy_name"], closed)
+
     def process_live_portfolio_pillar(
         self,
         slot_key: str,
@@ -1434,6 +1577,12 @@ class LivePaperTrader:
         - Manages intraday exits (P1, P4) and multi-day overnight swings (P2, P3) cleanly.
         """
         pos = self.active_positions.get(slot_key)
+        live = candles_override is None and not self.replay_mode
+        if live and pos and pos.get("entry_order"):
+            if not self.broker:
+                return
+            if self._check_depth_exit(slot_key, pos, get_ist_now()):
+                return
         if pos is not None:
             k_str = int(pos["strike"])
             o_type = pos["opt_type"]
@@ -1467,30 +1616,17 @@ class LivePaperTrader:
                 if df_opt.empty:
                     return
             closed = step_option_position_on_bars(pos, df_opt, today_date, force_eod=force_eod)
+            if closed and pos.get("entry_order"):
+                pos["pending_exit"] = {"reason": closed["exit_reason"], "reference": closed["exit_p"] / (1-config.SLIPPAGE_PCT),
+                                       "triggered_at": get_ist_now().isoformat()}
+                self.save_active_positions()
+                self._check_depth_exit(slot_key, pos, get_ist_now())
+                return
             if closed is None:
                 self.save_active_positions()
                 return
 
-            try:
-                closed["exit_alert_accepted"] = send_trade_exit_alert(
-                    strategy=pos["strategy_name"],
-                    exit_reason=closed["exit_reason"],
-                    gross_pnl=closed["gross_pnl"],
-                    charges=closed["charges"],
-                    net_pnl=closed["net_pnl"],
-                    details=(
-                        f"{pos['symbol']} | Entry: ₹{closed['entry_p']:.2f} ({closed['entry_time']})"
-                        f" -> Exit: ₹{closed['exit_p']:.2f} ({closed['exit_time']})"
-                    ),
-                    time_str=closed["exit_time"],
-                    date_str=closed["date"],
-                    entry_time=closed["entry_time"],
-                    strike=closed["strike"],
-                    opt_type=closed["leg"],
-                )
-            except Exception as e:
-                print(f"[WARN] Failed to send {slot_key.upper()} exit alert: {e}")
-            self.on_trade_exit(slot_key, pos["strategy_name"], closed)
+            self._finish_portfolio_exit(slot_key, pos, closed)
             return
 
         if force_eod or df_nifty is None or df_nifty.empty:
@@ -1500,20 +1636,25 @@ class LivePaperTrader:
         if self._active_option_count() >= config.PORTFOLIO_MAX_SLOTS:
             return
 
-        eff_lag = None if getattr(self, "replay_mode", False) else max_entry_lag_mins
+        if live and (not self.broker or paused() or force_eod):
+            return
+        eff_lag = None if self.replay_mode else max_entry_lag_mins
+        if live:
+            eff_lag = config.PAPER_MAX_ENTRY_SECONDS / 60
+            ist_now = get_ist_now()
         if slot_key == "p1":
-            new_pos = evaluate_p1_entry(self.smart_api, df_nifty, today_date, ist_now, candles_override=candles_override, max_entry_lag_mins=eff_lag)
+            new_pos = evaluate_p1_entry(self.smart_api, df_nifty, today_date, ist_now, candles_override=candles_override, signal_only=live, max_entry_lag_mins=eff_lag)
         elif slot_key == "p3":
-            new_pos = evaluate_p3_entry(self.smart_api, df_nifty, today_date, ist_now, candles_override=candles_override, max_entry_lag_mins=eff_lag)
+            new_pos = evaluate_p3_entry(self.smart_api, df_nifty, today_date, ist_now, candles_override=candles_override, signal_only=live, max_entry_lag_mins=eff_lag)
         elif slot_key == "p2":
             new_pos = evaluate_p2_entry(
                 self.smart_api, df_nifty, today_date, ist_now,
                 p3_entered_today=(self.p3_entered_today_date == today_date),
                 candles_override=candles_override,
-                max_entry_lag_mins=eff_lag,
+                signal_only=live, max_entry_lag_mins=eff_lag,
             )
         elif slot_key == "p4":
-            new_pos = evaluate_p4_entry(self.smart_api, df_nifty, today_date, ist_now, candles_override=candles_override, max_entry_lag_mins=eff_lag)
+            new_pos = evaluate_p4_entry(self.smart_api, df_nifty, today_date, ist_now, candles_override=candles_override, signal_only=live, max_entry_lag_mins=eff_lag)
         else:
             new_pos = None
 
@@ -1525,10 +1666,19 @@ class LivePaperTrader:
             if lag > timedelta(minutes=eff_lag):
                 return
 
+        if live:
+            new_pos["slot_key"] = slot_key
+            free = self._available_option_equity() - self._deployed_option_capital()
+            order = self.broker.execute(new_pos, "BUY", new_pos["entry_p"], free_cash=free)
+            if order is None:
+                return
+            apply_entry(new_pos, order)
+            self.active_positions[slot_key] = new_pos
+            self.save_active_positions()
         from config import option_charges
         entry_chg_est = option_charges(float(new_pos["cost"]), 0.0, today_date.strftime("%Y-%m-%d"), legs=1)
         new_pos["reserve"] = round(float(new_pos["cost"]) + float(entry_chg_est), 2)
-        if self._deployed_option_capital() + float(new_pos["reserve"]) > self._available_option_equity():
+        if not live and self._deployed_option_capital() + float(new_pos["reserve"]) > self._available_option_equity():
             print(f"[BUDGET] Skipping {slot_key.upper()}: reserve INR {new_pos['reserve']:.0f} exceeds free option pool.")
             return
 
@@ -1842,7 +1992,9 @@ class LivePaperTrader:
             return
 
         print(f"\n[STARTUP] Option Trading Engine Initialized at {now.strftime('%Y-%m-%d %H:%M:%S')} IST.")
-        self.connect_angel_one()
+        authenticated = self.connect_angel_one()
+        if self.target_strategy == "portfolio" and (not authenticated or not self.broker):
+            raise RuntimeError("Paper portfolio requires authenticated Angel One market data")
         retry_pending_alerts()
 
         # Start interactive Telegram listener daemon in background
@@ -1914,7 +2066,11 @@ if __name__ == "__main__":
     trader = LivePaperTrader(target_strategy=args.strategy, handoff_time=handoff_dt, max_runtime_mins=args.max_runtime_mins)
     if args.replay:
         trader.replay_mode = True
-    trader.run()
+    try:
+        trader.run()
+    finally:
+        if trader.broker:
+            trader.broker.depth.close()
 
 
 # Backwards-compatible class aliases
