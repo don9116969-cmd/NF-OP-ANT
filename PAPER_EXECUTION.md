@@ -25,6 +25,10 @@ The normal runner can send configured Telegram notifications and sync its existi
 
 Select Run workflow on main and enable verify_only to run regression tests, offline replay, market data login and a WebSocket handshake. This mode skips the bot loop, Telegram and journal publishing. The handshake does not verify live quotes. Scheduled sessions run the portfolio with real orders disabled and stop on a failed market data login.
 
+## 14 December 2026 cloud checks
+
+Only scheduled runs on this IST date sample two-sided WebSocket depth every 20 seconds. Telegram receives morning and midday snapshots, an afternoon snapshot near square-off, a handoff check and an after-close audit. Missing evidence stays unverified. The independent paper_health workflow inspects scheduled runs and reconciles their artifacts against main. Its manual dispatch checks API access with getChat without sending messages. Neither report path submits orders. Cron times are nominal and GitHub may delay or skip jobs. The calendar date guard prevents future years from sending reports.
+
 ## Offline checks
 
     python -m unittest discover -s tests -v

@@ -1,0 +1,34 @@
+name: Check NF-OP-ANT paper trading on 14 December 2026
+on:
+  schedule:
+    - cron: '50 3 14 12 *'
+    - cron: '50 6 14 12 *'
+    - cron: '50 9 14 12 *'
+    - cron: '50 10 14 12 *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests
+      - name: Check runner and report on the requested date only
+        env:
+          CHECK_TIME: ${{ github.event.schedule }}
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -m src.cloud_health

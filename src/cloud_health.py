@@ -1,0 +1,319 @@
+"""One-session, read-only monitoring of NF-OP-ANT. No broker or trading imports."""
+from collections import Counter
+import csv
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
+import json
+import math
+import os
+from pathlib import Path
+import threading
+from zipfile import ZipFile
+
+import requests
+
+DAY = "2026-12-14"
+IST = timezone(timedelta(hours=5, minutes=30))
+DATA = Path("data")
+SLOTS = ("p1", "p2", "p3", "p4")
+
+
+def now_ist():
+    return datetime.now(IST).replace(tzinfo=None)
+
+
+def telegram(message=None):
+    # Never print Telegram URLs, responses or exception strings containing credentials.
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    chat = os.environ.get("TELEGRAM_CHAT_ID")
+    if not token or not chat:
+        raise RuntimeError("Missing Telegram configuration")
+    method = "getChat" if message is None else "sendMessage"
+    payload = {"chat_id": chat}
+    if message is not None:
+        payload["text"] = message[:4000]
+    try:
+        response = requests.post(f"https://api.telegram.org/bot{token}/{method}", json=payload, timeout=12)
+        body = response.json()
+        if response.ok and body.get("ok") and body.get("result", {}).get("id" if message is None else "message_id"):
+            return
+    except (requests.RequestException, ValueError):
+        pass
+    raise RuntimeError("Telegram did not confirm " + method)
+
+
+def journal():
+    with (DATA/"trade_journal.csv").open(encoding="utf-8-sig", newline="") as f:
+        rows = [r for r in csv.DictReader(f) if r.get("date") == DAY
+                and r.get("record_type") == "forward_paper" and r["strategy"].startswith("Portfolio P")]
+    active = json.loads((DATA/"active_positions.json").read_text(encoding="utf-8-sig"))
+    positions = [active[k] for k in SLOTS if active.get(k)]
+    alerts = json.loads((DATA/"sent_alerts.json").read_text(encoding="utf-8-sig"))
+    today = [v for k,v in alerts.items() if DAY in k and isinstance(v,dict)]
+    return rows, positions, today
+
+
+def orders(path):
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf8").splitlines() if line.strip()]
+
+
+def reconcile(events):
+    rows, positions, alerts = journal()
+    issues = []
+    submitted = Counter()
+    terminal = Counter()
+    filled = []
+    rejected = []
+    for e in events:
+        if not e["submitted"].startswith(DAY):
+            continue
+        if e.get("paper") is not True:
+            issues.append("Unexpected non-paper record")
+        oid = e["order_id"]
+        if e["status"] == "SUBMITTED":
+            submitted[oid] += 1
+            continue
+        terminal[oid] += 1
+        if e["status"] == "REJECTED":
+            rejected.append(e)
+            continue
+        if e["status"] != "FILLED":
+            issues.append("Unknown order state")
+            continue
+        filled.append(e)
+        buy = e["side"] == "BUY"
+        start = datetime.fromisoformat(e["submitted"])
+        quote = datetime.fromisoformat(e["exchange_time"])
+        end = datetime.fromisoformat(e["filled_at"])
+        price = e["price"]
+        qty = e["quantity"]
+        if not (0 < e["bid"] < e["ask"] and start < quote <= end
+                and 0 <= e["quote_age_ms"] <= 2000 and 200 <= e["latency_ms"] <= 4000
+                and qty == e["filled_qty"] == sum(n for _,n in e["levels"])
+                and math.isclose(price*qty,sum(p*n for p,n in e["levels"]),abs_tol=.01)
+                and (price >= e["ask"]-1e-8 if buy else price <= e["bid"]+1e-8)):
+            issues.append("Check fill depth or timing")
+        field = "order_id" if buy else "exit_order_id"
+        matches = [r for r in rows if r.get(field) == oid]
+        if buy:
+            matches += [p for p in positions if (p.get("entry_order") or {}).get("order_id") == oid]
+        if len(matches) != 1:
+            issues.append("Unmatched or duplicate fill")
+        else:
+            record = matches[0]
+            side = "entry" if buy else "exit"
+            if abs(float(record[side+"_p"])-price) > .011 or record["symbol"] != e["symbol"]:
+                issues.append("Journal price or contract mismatch")
+            if str(record.get(side+"_alert_accepted")).lower() != "true":
+                issues.append("Trade alert initially unconfirmed")
+    if submitted != terminal or any(n != 1 for n in terminal.values()):
+        issues.append("Unresolved or duplicate order")
+    if any(p.get("pending_exit") for p in positions):
+        issues.append("Pending paper exit")
+    for r in rows:
+        if not r.get("order_id") or not r.get("exit_order_id") or not math.isclose(
+                float(r["gross_pnl"])-float(r["charges"]),float(r["net_pnl"]),abs_tol=.02):
+            issues.append("Journal ID or net P&L discrepancy")
+    pending = sum(bool(a.get("pending")) for a in alerts)
+    accepted = sum(bool(a.get("message_id")) for a in alerts)
+    if pending or not accepted:
+        issues.append("Check Telegram acknowledgements")
+    counts = Counter(e["side"] for e in filled)
+    lines = [f"Paper orders {sum(submitted.values())} · buys {counts['BUY']} · sells {counts['SELL']} · rejected {len(rejected)}"]
+    if filled:
+        lines.append(f"Max fill delay from submission {max(e['latency_ms'] for e in filled)} ms")
+    else:
+        lines.append("No fills observed. Execution unverified.")
+    if rejected:
+        lines.append("Latest rejection: " + rejected[-1]["reason"][:100])
+    net = sum(float(r["net_pnl"]) for r in rows)
+    lines += [f"Journal {len(rows)} closed · {len(positions)} open · net ₹{net:,.2f}",
+              f"Telegram API acknowledgements {accepted} · pending {pending}"]
+    if issues:
+        lines.append("Review: " + ", ".join(dict.fromkeys(issues)))
+    return lines
+
+
+class FeedMonitor:
+    """Sample the existing reader without blocking it or making a second connection."""
+    def __init__(self, depth):
+        self.depth = depth
+        self.stop = threading.Event()
+        self.sent = set()
+        self.empty_samples = 0
+        self.warned = False
+        self.stats = dict(day=DAY, session=os.environ["NFOP_SESSION"], samples=0, fresh=0,
+                          first=None, last=None, guard=False, report_errors=0)
+        self.thread = threading.Thread(target=self.run, daemon=True, name="paper-health")
+
+    def sample(self, now):
+        from src.paper_execution import paper_only
+        paper_only()
+        self.stats["guard"] = True
+        with self.depth.condition:
+            quotes = list(self.depth.latest.values())
+        valid = []
+        for q in quotes:
+            try:
+                q.validate(now)
+                valid.append(q)
+            except ValueError:
+                continue
+        self.stats["samples"] += 1
+        if not valid:
+            return "No fresh two-sided NFO quotes at this check"
+        q = max(valid,key=lambda x:x.timestamp)
+        stamp = q.timestamp.strftime("%H:%M:%S")
+        self.stats["first"] = self.stats["first"] or stamp
+        self.stats["last"] = stamp
+        self.stats["fresh"] += 1
+        bid, bsize = q.bids[0]
+        ask, asize = q.asks[0]
+        return (f"Fresh NFO books {len(valid)} · token {q.token} at {stamp} IST\n"
+                f"Bid ₹{bid:.2f} × {bsize} · ask ₹{ask:.2f} × {asize} · spread ₹{ask-bid:.2f}")
+
+    def tick(self, now):
+        if str(now.date()) != DAY or not "09:15" <= now.strftime("%H:%M") < "15:30":
+            return
+        book = self.sample(now)
+        s = self.stats
+        self.empty_samples = self.empty_samples + 1 if book.startswith("No fresh") else 0
+        if self.empty_samples >= 6 and not self.warned:
+            telegram("NF-OP-ANT · No fresh two-sided WebSocket quotes in six consecutive checks. "
+                     "Check feed and subscriptions. Paper fills still require valid depth.")
+            self.warned = True
+        minute = now.strftime("%H:%M")
+        # End of the afternoon runner can precede 15:20.
+        milestones = ("09:20","12:20") if s["session"] == "morning" else ("15:15",)
+        due = [m for m in milestones if m <= minute and m not in self.sent]
+        if not due:
+            return
+        lines = [f"NF-OP-ANT · {DAY} {minute} IST · {s['session']}",
+                 "PAPER guard passed · real orders disabled", book,
+                 f"Checks with fresh quotes {s['fresh']}/{s['samples']}"]
+        lines += reconcile(orders(DATA/"paper_orders.jsonl"))
+        telegram("\n".join(lines))
+        self.sent.update(due)
+
+    def run(self):
+        while not self.stop.wait(20):
+            try:
+                self.tick(now_ist())
+            except Exception as exc:
+                self.stats["report_errors"] += 1
+                print("[HEALTH] Sample or report failed",type(exc).__name__)
+                self.stop.wait(60)
+
+    def finish(self):
+        self.stop.set()
+        self.thread.join(timeout=16)
+        self.stats["reports"] = len(self.sent)
+        (DATA/"paper_health.json").write_text(json.dumps(self.stats),encoding="utf8")
+
+
+def start_monitor(depth):
+    if (os.getenv("NFOP_SESSION") in ("morning","afternoon") and str(now_ist().date()) == DAY
+            and os.getenv("GITHUB_EVENT_NAME") == "schedule"):
+        monitor = FeedMonitor(depth)
+        monitor.thread.start()
+        return monitor
+
+
+def github(path, binary=False):
+    url = "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/" + path
+    r = requests.get(url,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"]},timeout=25)
+    if not r.ok:
+        raise RuntimeError(f"GitHub Actions request failed ({r.status_code})")
+    return r.content if binary else r.json()
+
+
+def day_runs():
+    result = github("actions/workflows/trading_bot.yml/runs?event=schedule&branch=main&created="+DAY)
+    return [r for r in result["workflow_runs"]
+            if str(datetime.fromisoformat(r["created_at"].replace("Z","+00:00")).astimezone(IST).date()) == DAY]
+
+
+def final_report(runs):
+    lines = [f"NF-OP-ANT · {DAY} · closing audit (IST)"]
+    sessions = set()
+    events = []
+    verified = []
+    for r in runs:
+        lines.append(f"Run {r['id']} · {r['conclusion'] or r['status']}")
+        name = f"paper-orders-{r['id']}-{r['run_attempt']}"
+        items = github(f"actions/runs/{r['id']}/artifacts")["artifacts"]
+        item = next((a for a in items if a["name"] == name and not a["expired"]),None)
+        if not item:
+            lines.append("No execution archive. Coverage unverified.")
+            continue
+        with ZipFile(BytesIO(github(f"actions/artifacts/{item['id']}/zip",True))) as z:
+            if "paper_health.json" not in z.namelist():
+                lines.append("Feed evidence missing")
+                continue
+            s = json.loads(z.read("paper_health.json"))
+            if s["day"] != DAY:
+                lines.append("Wrong session date")
+                continue
+            sessions.add(s["session"])
+            verified.append(s.get("guard") is True and s["samples"] > 0)
+            lines.append(f"{s['session']} · fresh bid/ask {s['fresh']}/{s['samples']} samples · "
+                         f"{s['first'] or 'none'} to {s['last'] or 'none'} · monitor errors {s['report_errors']}")
+            if not s["fresh"] or not s.get("reports"):
+                lines.append("Check missing quotes or intraday Telegram reports")
+            if "paper_orders.jsonl" in z.namelist():
+                events.extend(json.loads(line) for line in z.read("paper_orders.jsonl").splitlines() if line.strip())
+    missing = {"morning","afternoon"} - sessions
+    if missing:
+        lines.append("Missing coverage: " + ", ".join(sorted(missing)))
+    lines.append("Real orders disabled · both paper guards verified" if not missing and all(verified)
+                 else "Paper guard coverage incomplete. Review runner logs.")
+    lines += reconcile(events)
+    rows,positions,alerts = journal()
+    ids = [a["message_id"] for a in alerts if a.get("message_id")]
+    if len(ids) != len(set(ids)):
+        lines.append("Repeated Telegram message IDs in alert ledger")
+    if not events:
+        lines.append("No order events archived. No live fill test possible.")
+    saved = [r.get("exit_order_id") for r in rows]
+    saved += [r.get("order_id") for r in rows if r.get("entry_date")==DAY]
+    saved += [p["entry_order"]["order_id"] for p in positions if p.get("entry_order",{}).get("filled_at","").startswith(DAY)]
+    if Counter(saved) != Counter(e["order_id"] for e in events if e["status"] == "FILLED"):
+        lines.append("Check archived fills against saved positions and journal")
+    return "\n".join(lines)
+
+
+def watch():
+    verify = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    if verify:
+        telegram()  # getChat only
+        day_runs()
+        final_report([])
+        print("Read-only Telegram chat, Actions access and journal checks passed")
+        return
+    if os.environ.get("GITHUB_EVENT_NAME") != "schedule" or str(now_ist().date()) != DAY:
+        return
+    slot = os.environ["CHECK_TIME"]
+    try:
+        runs = day_runs()
+        if slot == "50 10 14 12 *":
+            message = final_report(runs)
+        elif slot == "50 9 14 12 *":
+            message = "NF-OP-ANT · Afternoon handoff · " + ", ".join(
+                str(r["id"]) + " " + (r["conclusion"] or r["status"]) for r in runs)
+            if len(runs) < 2 or any(r["conclusion"] not in (None,"success") for r in runs):
+                message += "\nCheck missing, delayed or failed session. Coverage unverified."
+        elif not any(r["status"] == "in_progress" for r in runs):
+            message = (f"NF-OP-ANT · {now_ist():%H:%M} IST · No active scheduled runner observed. "
+                       "Check for a delayed start, handoff or failed job. Paper coverage unverified.")
+        else:
+            return
+    except Exception:
+        telegram("NF-OP-ANT · Cloud audit incomplete. Review the monitoring workflow on GitHub.")
+        raise
+    telegram(message)
+
+
+if __name__ == "__main__":
+    watch()

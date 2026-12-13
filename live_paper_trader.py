@@ -116,6 +116,7 @@ class LivePaperTrader:
         self.capital = config.INITIAL_CAPITAL
         paper_only()
         self.broker = None
+        self.health_monitor = None
         self.replay_mode = False
         self.p3_entered_today_date = None
 
@@ -1107,6 +1108,8 @@ class LivePaperTrader:
         self.init_today_state(today_date)
         if self.broker:
             self._warm_depth(today_date)
+            from src.cloud_health import start_monitor
+            self.health_monitor = start_monitor(self.broker.depth)
 
         f1_open = self.active_positions.get("f1")
         f1_wake_line = (
@@ -2069,6 +2072,8 @@ if __name__ == "__main__":
     try:
         trader.run()
     finally:
+        if trader.health_monitor:
+            trader.health_monitor.finish()
         if trader.broker:
             trader.broker.depth.close()
 

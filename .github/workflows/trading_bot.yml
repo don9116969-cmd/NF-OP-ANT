@@ -97,9 +97,9 @@ jobs:
           git config --global user.email "bot@github-actions.internal"
           git pull --ff-only origin main
           if [ "${{ github.event.schedule }}" = "44 3 * * 1-5" ]; then
-            python -u live_paper_trader.py --strategy portfolio --handoff-time 15:08 --max-runtime-mins 340
+            NFOP_SESSION=morning python -u live_paper_trader.py --strategy portfolio --handoff-time 15:08 --max-runtime-mins 340
           else
-            python -u live_paper_trader.py --strategy portfolio
+            NFOP_SESSION=afternoon python -u live_paper_trader.py --strategy portfolio
           fi
 
       - name: Archive paper execution events
@@ -107,7 +107,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: paper-orders-${{ github.run_id }}-${{ github.run_attempt }}
-          path: data/paper_orders.jsonl
+          path: |
+            data/paper_orders.jsonl
+            data/paper_health.json
           if-no-files-found: ignore
           retention-days: 60
 
@@ -130,3 +132,16 @@ jobs:
             git pull --rebase --autostash origin main
             git push origin HEAD:main
           fi
+
+      - name: Report scheduled runner failure on the monitored day
+        if: failure() && github.event_name == 'schedule'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python - <<'PY'
+          import os
+          from src.cloud_health import DAY, now_ist, telegram
+          if str(now_ist().date()) == DAY:
+              telegram("NF-OP-ANT · Scheduled paper runner failed. Review GitHub Actions run " + os.environ["GITHUB_RUN_ID"])
+          PY

@@ -1,0 +1,104 @@
+"""Read-only cloud monitor checks. All HTTP calls are mocked."""
+from datetime import datetime
+import json
+from io import BytesIO
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+from src import cloud_health as h
+from src.data.paper_depth import Depth, MarketDepth
+
+
+class HealthTests(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.object(h,"DATA",Path(folder)))
+        self.enterContext(patch.dict(os.environ,dict(GITHUB_EVENT_NAME="schedule",NFOP_SESSION="morning",
+                                                  TELEGRAM_BOT_TOKEN="example",TELEGRAM_CHAT_ID="example")))
+        self.now = datetime(2026,12,14,9,20)
+        self.enterContext(patch.object(h,"now_ist",return_value=self.now))
+        self.http = self.enterContext(patch.object(h.requests,"post"))
+        self.http.return_value.json.return_value={"ok":True,"result":{"message_id":5,"id":9}}
+        (h.DATA/"active_positions.json").write_text("{}")
+        (h.DATA/"sent_alerts.json").write_text('{"WAKEUP:2026-12-14":{"message_id":1}}')
+        (h.DATA/"trade_journal.csv").write_text("date,record_type,strategy\n")
+        self.depth=MarketDepth(Mock())
+        self.monitor=h.FeedMonitor(self.depth)
+
+    def test_no_fill_and_no_duplicate(self):
+        self.depth.latest["17"]=Depth("17",self.now,((80,65),),((81,65),),"WS")
+        self.monitor.tick(self.now)
+        self.monitor.tick(self.now)
+        self.http.assert_called_once()
+        text=self.http.call_args.kwargs["json"]["text"]
+        self.assertIn("Fresh NFO books 1",text)
+        self.assertIn("Execution unverified",text)
+        self.assertIn("No fresh",self.monitor.sample(self.now.replace(second=10)))
+        self.assertEqual(self.monitor.stats["fresh"],2)
+
+    def test_guard_and_failed_send(self):
+        with patch.dict(os.environ,{"TRADING_MODE":"LIVE"}):
+            with self.assertRaises(RuntimeError):
+                self.monitor.tick(self.now)
+        self.http.assert_not_called()
+        self.http.return_value.json.return_value={"ok":False}
+        with self.assertRaises(RuntimeError):
+            self.monitor.tick(self.now)
+        self.assertFalse(self.monitor.sent)
+
+    def test_missing_runner_and_date_limit(self):
+        with patch.object(h,"day_runs",return_value=[]),patch.dict(os.environ,CHECK_TIME="50 3 14 12 *"):
+            h.watch()
+            self.assertIn("No active",self.http.call_args.kwargs["json"]["text"])
+            with patch.object(h,"now_ist",return_value=self.now.replace(day=15)):
+                h.watch()
+                self.assertIsNone(h.start_monitor(self.depth))
+        self.http.assert_called_once()
+
+    def test_feed_outage_warning_once(self):
+        for i in range(10):
+            self.monitor.tick(self.now.replace(hour=10))
+        texts=[call.kwargs["json"]["text"] for call in self.http.call_args_list]
+        self.assertEqual(sum("six consecutive" in t for t in texts),1)
+
+    def test_manual_check_does_not_send(self):
+        with patch.object(h,"day_runs",return_value=[]),patch.dict(os.environ,GITHUB_EVENT_NAME="workflow_dispatch"):
+            h.watch()
+            self.http.assert_called_once()
+            self.assertTrue(self.http.call_args.args[0].endswith("/getChat"))
+            self.assertNotIn("text",self.http.call_args.kwargs["json"])
+
+    def test_reconciliation_and_rejections(self):
+        order=dict(submitted="2026-12-14T09:20:00",paper=True,order_id="a",status="SUBMITTED")
+        rejection=dict(order,status="REJECTED",reason="stale quote")
+        self.assertIn("stale quote"," ".join(h.reconcile([order,rejection])))
+        fill=dict(order,status="FILLED",side="BUY",symbol="ABC",exchange_time="2026-12-14T09:20:00.200",
+                  filled_at="2026-12-14T09:20:00.300",quote_age_ms=100,latency_ms=300,
+                  price=81,quantity=65,bid=80,ask=81,filled_qty=65,levels=[[81,65]])
+        self.assertIn("Unmatched"," ".join(h.reconcile([order,fill])))
+        pos=dict(entry_order=fill,entry_p=81,symbol="ABC",entry_alert_accepted=True)
+        (h.DATA/"active_positions.json").write_text(json.dumps({"p1":pos}))
+        self.assertNotIn("Review"," ".join(h.reconcile([order,fill])))
+        fill["bid"]=82
+        self.assertIn("Check fill"," ".join(h.reconcile([order,fill])))
+
+    def test_both_archives(self):
+        def fetch(path,binary=False):
+            n=1 if "/1/" in path else 2
+            if not binary:
+                return {
+                    "artifacts":[dict(name=f"paper-orders-{n}-1",id=n,expired=False)]}
+            buf=BytesIO()
+            with ZipFile(buf,"w") as z:
+                stats=dict(self.monitor.stats,session="morning" if n==1 else "afternoon",guard=True,samples=5,fresh=4)
+                z.writestr("paper_health.json",json.dumps(stats))
+            return buf.getvalue()
+        with patch.object(h,"github",side_effect=fetch):
+            text=h.final_report([dict(id=i,run_attempt=1,conclusion="success") for i in (1,2)])
+            self.assertIn("both paper guards verified",text)
+            self.assertIn("afternoon · fresh bid/ask 4/5",text)
+            self.assertIn("Missing coverage",h.final_report([]))
