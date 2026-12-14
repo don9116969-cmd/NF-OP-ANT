@@ -25,9 +25,13 @@ The normal runner can send configured Telegram notifications and sync its existi
 
 Select Run workflow on main and enable verify_only to run regression tests, offline replay, market data login and a WebSocket handshake. This mode skips the bot loop, Telegram and journal publishing. The handshake does not verify live quotes. Scheduled sessions run the portfolio with real orders disabled and stop on a failed market data login.
 
-## 14 December 2026 cloud checks
+## Daily paper monitoring
 
-Only scheduled runs on this IST date sample two-sided WebSocket depth every 20 seconds. Telegram receives morning and midday snapshots, an afternoon snapshot near square-off, a handoff check and an after-close audit. Missing evidence stays unverified. The independent paper_health workflow inspects scheduled runs and reconciles their artifacts against main. Its manual dispatch checks API access with getChat without sending messages. Neither report path submits orders. Cron times are nominal and GitHub may delay or skip jobs. The calendar date guard prevents future years from sending reports.
+GitHub serializes trading jobs. Primary and backup triggers use 08:49, 09:09, 12:23 and 12:47 IST on weekdays. The actual start time determines the session for scheduled and manual runs. A morning job hands off at 13:02. An afternoon job stays through square-off. Jobs outside the supported window skip trading. GitHub may delay, replace or drop scheduled jobs.
+
+The runner samples WebSocket depth every 20 seconds. Telegram reports cover feed freshness, rejected signals, outstanding exits, late starts and the close. The separate health workflow checks for missing runners and reconciles both sessions against the journal at approximately 16:20 IST. Its manual check uses getChat unless send_confirmation is explicitly selected. The bot's optional check_scan input runs only with verify_only after close and times historical spot and option reads. No order is simulated in verification mode.
+
+The paper_scans.jsonl artifact records decision times, skip reasons, data coverage, duration, throttles and cache hits. Warm-up uses quotes only to prioritize historical downloads. All original strike candidates are still considered. An unresolved API request or the 55-second scan deadline prevents entry. The broker separately enforces 60 seconds from the intended entry through fill. No missed trade is backfilled.
 
 ## Offline checks
 

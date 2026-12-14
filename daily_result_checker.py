@@ -102,7 +102,20 @@ def sync_and_update_candles(
     else:
         from_dt = last_dt
 
-    if api and (now - last_dt if last_dt is not None else datetime.timedelta(days=1)) >= datetime.timedelta(minutes=1):
+    from src.data.session_feed import CandleFeed
+    paced = isinstance(api, CandleFeed)
+    if paced and refresh_overlap:
+        # Only persist closed minutes. Replace partial legacy rows, including after a restart.
+        end = now.replace(second=0, microsecond=0) - datetime.timedelta(minutes=1)
+        if last_dt is not None:
+            df_existing = df_existing[df_existing.timestamp <= end].copy()
+            from_dt = min(end,last_dt)-datetime.timedelta(minutes=2)
+            if paced and not api.spot_seeded:
+                # Repair partial rows from the previous session on first sync, too.
+                from_dt = min(from_dt, last_dt.replace(hour=9,minute=15,second=0,microsecond=0))
+        now = end
+
+    if api and ((paced and refresh_overlap) or (now - last_dt if last_dt is not None else datetime.timedelta(days=1)) >= datetime.timedelta(minutes=1)):
         label = instrument_name or ("BankNIFTY" if symbol_token == "99926009" else "NIFTY 50")
         to_str = now.strftime("%Y-%m-%d %H:%M")
 
@@ -118,6 +131,13 @@ def sync_and_update_candles(
         downloaded_parts = []
         print(f"[AUTO-SYNC] Checking Angel One for new {label} candles from {from_dt.strftime('%Y-%m-%d %H:%M')} to {to_str}...")
         for idx_c, (c_from, c_to) in enumerate(chunks):
+            if paced:
+                res = api.spot(dict(exchange=exchange,symboltoken=str(symbol_token),
+                                    interval="ONE_MINUTE",fromdate=c_from,todate=c_to))
+                if res and res.get("data"):
+                    downloaded_parts.append(pd.DataFrame(res["data"], columns=[
+                        "timestamp","open","high","low","close","volume"]))
+                continue
             res = None
             for attempt in range(2):
                 try:
@@ -145,6 +165,10 @@ def sync_and_update_candles(
         if downloaded_parts:
             new_bars = pd.concat(downloaded_parts, ignore_index=True)
             new_bars["timestamp"] = pd.to_datetime(new_bars["timestamp"]).dt.tz_localize(None)
+            if paced and refresh_overlap:
+                new_bars = new_bars[new_bars.timestamp <= now]
+                if paced:
+                    api.spot_seeded = bool((new_bars.timestamp == now).any())
             print(f"[AUTO-SYNC] Downloaded {len(new_bars)} live/recent candles for {label}.")
 
             if not df_existing.empty:
@@ -155,11 +179,13 @@ def sync_and_update_candles(
             df_combined.drop_duplicates(subset=["timestamp"], keep="last" if refresh_overlap else "first", inplace=True)
             df_combined.sort_values("timestamp", inplace=True)
             df_combined.reset_index(drop=True, inplace=True)
+            if paced:
+                df_combined.attrs["confirmed"] = set(new_bars.timestamp)
             df_combined.to_csv(local_file, index=False)
             print(f"[AUTO-SYNC] Successfully updated {local_file}! Total dataset: {len(df_combined)} candles (Latest: {df_combined['timestamp'].max()}).")
             return df_combined
         else:
-            print(f"[AUTO-SYNC] {label} candles are up to date.")
+            print(f"[AUTO-SYNC] No confirmed update for {label}")
 
     return df_existing
 

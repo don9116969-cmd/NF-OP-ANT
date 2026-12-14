@@ -1,0 +1,132 @@
+"""Offline time, rate limit and dispatch regression tests. No broker credentials used."""
+from datetime import datetime, timedelta
+from pathlib import Path
+import os
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+import pandas as pd
+
+from src.data.session_feed import CandleFeed, entry_due
+from src.data.real_option_feed import select_real_portfolio_strike
+from src.paper_session import session
+from src import cloud_health as health
+from config import config
+import live_paper_trader as live
+import daily_result_checker as checker
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        self.t = datetime(2026,12,14,15,0,3)
+        self.seconds = 0.
+        self.api = Mock()
+        self.api.getCandleData.side_effect = self.read
+        self.feed = CandleFeed(self.api,lambda:self.t,self.advance,lambda:self.seconds)
+        self.temp = self.enterContext(tempfile.TemporaryDirectory())
+        self.contract = self.enterContext(patch("src.data.real_option_feed.get_option_contract_by_rank",
+                                              side_effect=self.lookup))
+        self.enterContext(patch.object(health,"DAY","2026-12-14"))
+
+    def advance(self,seconds):
+        self.t += timedelta(seconds=seconds)
+        self.seconds += seconds
+
+    def lookup(self,date,k,side,expiry_rank=1):
+        return dict(token=str(k),symbol=f"TEST{k}{side}",lotsize=65,expiry_date=date+timedelta(days=8))
+
+    def read(self,params):
+        self.advance(.7)
+        end = pd.Timestamp(params["todate"])
+        return dict(status=True,data=[[end.isoformat(),80.,82.,78.,80.,130]])
+
+    def select(self):
+        return select_real_portfolio_strike(self.feed,self.t.date(),25856.,datetime(2026,12,14,14,59),
+                                            "PE",expiry_rank=2,min_prem=25.,max_budget=6000.,
+                                            target_prem=80.,require_live_contract=True)
+
+    def test_all_strikes_and_reuse(self):
+        self.assertIsNotNone(self.select())
+        self.assertEqual(self.feed.requests,13)
+        self.assertLess(self.seconds,10)
+        self.assertIsNotNone(self.select())
+        self.assertEqual(self.feed.hits,13)
+        self.assertEqual(self.feed.requests,13)
+
+    def test_deadline_incomplete_grid_and_throttle(self):
+        self.api.getCandleData.side_effect=ValueError("exceeding access rate")
+        self.assertIsNone(self.select())
+        self.assertGreater(self.feed.throttles,1)
+        self.assertLess(self.seconds,53)
+        self.assertGreater(self.feed.scan["missing"],0)
+        self.assertEqual(config.PAPER_MAX_ENTRY_SECONDS,60)
+
+    def test_single_throttle_recovered_after_first_pass(self):
+        def read(params):
+            if self.feed.requests==1:
+                raise ValueError("exceeding access rate")
+            return self.read(params)
+        self.api.getCandleData.side_effect=read
+        self.assertIsNotNone(self.select())
+        self.assertEqual(self.feed.requests,14)
+        self.assertEqual(self.feed.throttles,1)
+
+    def test_warm_has_no_lookahead(self):
+        self.t=self.t.replace(hour=14,minute=59)
+        from src.data.paper_depth import MarketDepth
+        depth=MarketDepth(self.api)
+        self.feed.warm(self.t.date(),25856.,self.t,depth)
+        self.assertEqual(self.feed.requests,6)
+        self.assertTrue(all(x.args[0]["todate"].endswith("14:58") for x in self.api.getCandleData.call_args_list))
+        self.assertGreater(len(depth.tokens),6)
+
+    def test_partial_spot_is_replaced_and_open_minute_excluded(self):
+        path = Path(self.temp)/"bars.csv"
+        path.write_text("timestamp,open,high,low,close,volume\n2026-12-14 14:59:00,1,2,1,1,0\n")
+        self.api.getCandleData.side_effect=None
+        self.api.getCandleData.return_value=dict(status=True,data=[
+            ["2026-12-14 14:59:00",1.,3.,1.,3.,0],["2026-12-14 15:00:00",1.,4.,1.,4.,0]])
+        class Clock(datetime):
+            @classmethod
+            def now(cls,tz=None):
+                return cls(2026,12,14,9,30,5,tzinfo=tz)
+        with patch.object(checker.datetime,"datetime",Clock):
+            df=checker.sync_and_update_candles(self.feed,str(path),refresh_overlap=True)
+        self.assertEqual(df.close.tolist(),[3.])
+        self.assertIn(pd.Timestamp("2026-12-14 14:59"),df.attrs["confirmed"])
+        self.assertEqual(pd.read_csv(path).close.tolist(),[3.])
+
+    def test_dispatch_and_boundaries(self):
+        self.assertEqual(session(self.t),"afternoon")
+        self.assertEqual(session(self.t.replace(hour=9)),"morning")
+        self.assertIsNone(session(self.t.replace(hour=16)))
+        self.assertIsNone(session(self.t.replace(day=13)))
+        self.assertEqual([s for s in ("p1","p2","p3","p4") if entry_due(s,self.t)],["p2","p3"])
+        self.assertTrue(entry_due("p4",self.t.replace(hour=10,minute=15)))
+        self.assertFalse(entry_due("p4",self.t.replace(hour=10,minute=16)))
+        self.assertTrue(entry_due("p1",self.t.replace(hour=14,minute=30)))
+
+    def test_manual_monitor_and_verify_exclusion(self):
+        with patch.dict(os.environ,NFOP_SESSION="afternoon",GITHUB_EVENT_NAME="workflow_dispatch"), \
+             patch.object(health,"now_ist",return_value=self.t),patch("threading.Thread.start") as start:
+            monitor=health.start_monitor(Mock())
+            start.assert_called_once()
+            self.assertIsNotNone(monitor)
+        job=dict(event="workflow_dispatch",created_at="2026-12-14T04:07:12Z")
+        with patch.object(health,"github",return_value=dict(workflow_runs=[
+                job,dict(job,display_title="Verify paper runner")])):
+            self.assertEqual(health.day_runs(),[job])
+
+    def test_stale_spot_warns_once_and_never_enters(self):
+        bot=live.LivePaperTrader("portfolio")
+        bot.broker=Mock()
+        bot.feed=self.feed
+        bot.health_monitor=Mock()
+        frame=pd.DataFrame({"timestamp":[self.t-timedelta(minutes=1)]})
+        with patch.object(live,"get_ist_now",return_value=self.t),patch.object(live,"audit_scan") as log, \
+             patch.object(bot,"process_live_portfolio_pillar") as evaluate:
+            for _ in range(2):
+                bot._scan_pillar("p3",frame,self.t.date(),self.t,25850.)
+            log.assert_called_once()
+            evaluate.assert_not_called()
+            bot.health_monitor.warn.assert_called_once()

@@ -1,15 +1,22 @@
 name: Nifty Intraday Trading Bot
 
+run-name: ${{ inputs.verify_only && 'Verify paper runner' || 'P1-P4 paper session' }}
 on:
   schedule:
-    # 03:44 UTC is 09:14 AM IST (morning session with 340m / 15:08 IST safe CI handoff)
-    # 09:15 UTC is 14:45 PM IST (afternoon session covering 14:59 P2/P3 + 15:15 EOD)
-    - cron: '44 3 * * 1-5'
-    - cron: '15 9 * * 1-5'
+    # IST 08:49 and 09:09 (backup), 12:23 and 12:47 (backup).
+    # Concurrency serializes sessions. A queued runner uses its actual start time.
+    - cron: '19 3 * * 1-5'
+    - cron: '39 3 * * 1-5'
+    - cron: '53 6 * * 1-5'
+    - cron: '17 7 * * 1-5'
   workflow_dispatch:
     inputs:
       verify_only:
         description: Run tests, replay and market data checks only
+        type: boolean
+        default: false
+      check_scan:
+        description: Also time a same-day historical scan after market close (verify_only)
         type: boolean
         default: false
 
@@ -27,7 +34,7 @@ jobs:
     env:
       TRADING_MODE: PAPER
       ALLOW_REAL_ORDERS: '0'
-    timeout-minutes: 360 # Full trading day coverage (09:14 AM to 15:06 PM IST, safe within GitHub 360-min cap)
+    timeout-minutes: 360
 
     steps:
       - name: Checkout Code
@@ -59,8 +66,9 @@ jobs:
 
       - name: Verify Angel One market data connection only
         if: inputs.verify_only
-        timeout-minutes: 3
+        timeout-minutes: 4
         env:
+          CHECK_SCAN: ${{ inputs.check_scan }}
           ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
           ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
           ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD || secrets.ANGEI_PASSWORD }}
@@ -75,6 +83,10 @@ jobs:
               if not trader.broker.depth.connected.wait(25):
                   raise SystemExit("WebSocket handshake failed")
               print("Market data login and WebSocket handshake passed. No orders or alerts.")
+              import os
+              if os.getenv("CHECK_SCAN") == "true":
+                  from src.verify_scan import verify_scan
+                  verify_scan(trader.smart_api)
           finally:
               if trader.broker:
                   trader.broker.depth.close()
@@ -96,11 +108,7 @@ jobs:
           git config --global user.name "Nifty Bot Cloud Runner"
           git config --global user.email "bot@github-actions.internal"
           git pull --ff-only origin main
-          if [ "${{ github.event.schedule }}" = "44 3 * * 1-5" ]; then
-            NFOP_SESSION=morning python -u live_paper_trader.py --strategy portfolio --handoff-time 15:08 --max-runtime-mins 340
-          else
-            NFOP_SESSION=afternoon python -u live_paper_trader.py --strategy portfolio
-          fi
+          python -u -m src.paper_session
 
       - name: Archive paper execution events
         if: always() && steps.bot.outcome != 'skipped' && inputs.verify_only != true
@@ -109,6 +117,7 @@ jobs:
           name: paper-orders-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             data/paper_orders.jsonl
+            data/paper_scans.jsonl
             data/paper_health.json
           if-no-files-found: ignore
           retention-days: 60
@@ -133,8 +142,8 @@ jobs:
             git push origin HEAD:main
           fi
 
-      - name: Report scheduled runner failure on the monitored day
-        if: failure() && github.event_name == 'schedule'
+      - name: Report paper runner failure
+        if: failure() && inputs.verify_only != true
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -143,5 +152,5 @@ jobs:
           import os
           from src.cloud_health import DAY, now_ist, telegram
           if str(now_ist().date()) == DAY:
-              telegram("NF-OP-ANT · Scheduled paper runner failed. Review GitHub Actions run " + os.environ["GITHUB_RUN_ID"])
+              telegram("NF-OP-ANT · Paper runner failed. Review GitHub Actions run " + os.environ["GITHUB_RUN_ID"])
           PY

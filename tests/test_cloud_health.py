@@ -20,6 +20,7 @@ class HealthTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ,dict(GITHUB_EVENT_NAME="schedule",NFOP_SESSION="morning",
                                                   TELEGRAM_BOT_TOKEN="example",TELEGRAM_CHAT_ID="example")))
         self.now = datetime(2026,12,14,9,20)
+        self.enterContext(patch.object(h,"DAY","2026-12-14"))
         self.enterContext(patch.object(h,"now_ist",return_value=self.now))
         self.http = self.enterContext(patch.object(h.requests,"post"))
         self.http.return_value.json.return_value={"ok":True,"result":{"message_id":5,"id":9}}

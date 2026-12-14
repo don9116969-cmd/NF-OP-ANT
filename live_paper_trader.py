@@ -33,6 +33,7 @@ except ImportError:
 from src.features.greeks import black_scholes_price, compute_calendar_dte
 from config import config, option_charges, futures_charges
 from src.data.paper_depth import MarketDepth
+from src.data.session_feed import CandleFeed, audit_scan, entry_due
 from src.paper_execution import PaperBroker, apply_entry, close_record, paper_only, paused
 from src.strategies.nifty_1m_scalper import evaluate_strategy_2
 from src.strategies.nifty_futures_trend import step_futures_bars, _build_closed_trade_record
@@ -117,6 +118,8 @@ class LivePaperTrader:
         paper_only()
         self.broker = None
         self.health_monitor = None
+        self.feed = None
+        self.last_scan = {}
         self.replay_mode = False
         self.p3_entered_today_date = None
 
@@ -192,13 +195,14 @@ class LivePaperTrader:
         import time as time_lib
         for attempt in range(3):
             try:
-                self.smart_api = SmartConnect(api_key=api_key, timeout=30)
+                self.smart_api = SmartConnect(api_key=api_key, timeout=5 if self.target_strategy == "portfolio" else 30)
                 totp = pyotp.TOTP(totp_secret).now()
                 data = self.smart_api.generateSession(client_code, pin, totp)
                 if data and data.get("status"):
                     if self.target_strategy in ("all","options","portfolio","p1","p2","p3","p4"):
                         depth = MarketDepth(self.smart_api)
                         self.broker = PaperBroker(depth, now=get_ist_now)
+                        self.feed = CandleFeed(self.smart_api, now=get_ist_now)
                         depth.start(api_key, client_code, data["data"]["jwtToken"], data["data"]["feedToken"])
                     print("[SUCCESS] Connected to Angel One market data. PAPER only.")
                     return True
@@ -1159,7 +1163,8 @@ class LivePaperTrader:
             # 1. Sync live candles from Angel One SmartAPI
             try:
                 if self.smart_api:
-                    df_all = sync_and_update_candles(self.smart_api, CANDLE_FILE, "99926000")
+                    df_all = sync_and_update_candles(self.feed or self.smart_api, CANDLE_FILE, "99926000",
+                                                     refresh_overlap=True)
                 else:
                     df_all = pd.read_csv(CANDLE_FILE) if os.path.exists(CANDLE_FILE) else pd.DataFrame()
             except Exception as e:
@@ -1190,7 +1195,7 @@ class LivePaperTrader:
                     print(f"[WARN] Nifty Futures candle sync error: {e}")
                     df_fut = pd.DataFrame()
 
-            if df_all.empty and df_bn.empty and df_fut.empty:
+            if df_all.empty and df_bn.empty and df_fut.empty and not self.feed:
                 self._paper_wait(30)
                 continue
 
@@ -1209,14 +1214,14 @@ class LivePaperTrader:
                 day_bn_candles = df_bn[df_bn["timestamp"].dt.date == today_date]
                 bn_spot = float(day_bn_candles["close"].iloc[-1]) if not day_bn_candles.empty else self.get_banknifty_spot_price()
             else:
-                bn_spot = self.get_banknifty_spot_price()
+                bn_spot = self.get_banknifty_spot_price() if need_bn else 0.0
 
             # Execute real-time tracking across Portfolio P1-P4 + Futures F1 (+ legacy S1-S2 only when requested)
-            if config.PORTFOLIO_ENABLED and self.target_strategy in ["all", "options", "portfolio", "p1", "p2", "p3", "p4"] and not df_all.empty:
+            if config.PORTFOLIO_ENABLED and self.target_strategy in ["all", "options", "portfolio", "p1", "p2", "p3", "p4"]:
                 run_keys = ["p4", "p1", "p3", "p2"] if self.target_strategy in ["all", "options", "portfolio"] else [self.target_strategy]
                 for p_key in run_keys:
                     try:
-                        self.process_live_portfolio_pillar(p_key, df_all, today_date, eval_now, spot)
+                        self._scan_pillar(p_key, df_all, today_date, eval_now, spot)
                     except Exception as e:
                         print(f"[WARN] Portfolio {p_key.upper()} live error: {e}")
 
@@ -1239,6 +1244,13 @@ class LivePaperTrader:
                     self.process_live_futures_f1(df_fut, today_date, eval_now, contract=fut_contract)
                 except Exception as e:
                     print(f"[WARN] Futures F1 live error: {e}")
+
+            if (self.feed and self.broker and not df_all.empty and spot > 0 and not self._active_option_count()
+                    and self.target_strategy == "portfolio"):
+                try:
+                    self.feed.warm(today_date,spot,get_ist_now(),self.broker.depth)
+                except Exception as exc:
+                    print("[WARM] On-demand scan required",type(exc).__name__)
 
             # Align next poll near :05s past the minute so 1m candle closes never drift across boundaries
             wake_now = get_ist_now()
@@ -1266,7 +1278,7 @@ class LivePaperTrader:
         if self.smart_api:
             try:
                 print("[EOD] Syncing final candles from Angel One before audit...")
-                sync_and_update_candles(self.smart_api, CANDLE_FILE, "99926000")
+                sync_and_update_candles(self.feed or self.smart_api, CANDLE_FILE, "99926000", refresh_overlap=True)
                 time.sleep(1.5)
                 sync_and_update_candles(self.smart_api, BANKNIFTY_CANDLE_FILE, "99926009")
                 if run_f1:
@@ -1453,13 +1465,76 @@ class LivePaperTrader:
             print(f"[EOD] Daily summary for {today} was already sent. Skipping duplicate.")
         mark_day_as_audited(str(today))
 
+    def _scan_pillar(self, slot, frame, today, observed, spot):
+        # Manage positions every poll. Evaluate entries only at their completed boundary.
+        if self.active_positions.get(slot):
+            if entry_due(slot,observed):
+                audit_scan(dict(slot=slot,time=observed.isoformat(),reason="Managing existing position"))
+            return self.process_live_portfolio_pillar(slot,frame,today,observed,spot)
+        if not entry_due(slot,observed):
+            return
+        boundary = observed.replace(second=0,microsecond=0)
+        if self.last_scan.get(slot) == boundary:
+            return
+        self.last_scan[slot] = boundary
+        started = time.monotonic()
+        event = dict(slot=slot,time=boundary.isoformat(),reason="No spot signal")
+        feed = self.feed
+        if feed:
+            feed.scan = None
+            before = feed.requests,feed.hits,feed.throttles
+        warn = False
+        try:
+            last = boundary-timedelta(minutes=1)
+            if not self.broker or not feed:
+                event["reason"],warn = "Market data unavailable",True
+            elif paused():
+                event["reason"] = "Entries paused"
+            elif slot == "p2" and self.p3_entered_today_date == today:
+                event["reason"] = "P3 already entered"
+            elif self.daily_trade_count.get(slot,0) or self._active_option_count() >= config.PORTFOLIO_MAX_SLOTS:
+                event["reason"] = "Daily or concurrent slot limit"
+            elif (get_ist_now()-boundary).total_seconds() >= config.PAPER_MAX_ENTRY_SECONDS:
+                event["reason"],warn = "Entry window elapsed",True
+            elif frame.empty or last not in frame.attrs.get("confirmed",set()):
+                event["reason"],warn = "Signal candle not confirmed",True
+            else:
+                required = pd.date_range(boundary.replace(hour=9,minute=15),last,freq="min")
+                if not required.isin(frame.timestamp).all():
+                    feed.spot_seeded = False
+                    event["reason"],warn = "Gap in spot session",True
+                else:
+                    result = self.process_live_portfolio_pillar(slot,frame,today,observed,spot)
+                    if feed.scan:
+                        event.update(feed.scan)
+                        warn = bool(feed.scan.get("missing") or not feed.scan["received"]
+                                    or "deadline" in feed.scan["reason"] or "late" in feed.scan["reason"])
+                    if result:
+                        event["reason"] = result
+                        warn = result != "Filled"
+        except Exception as exc:
+            event["reason"],warn = "Scan failure " + type(exc).__name__,True
+            raise
+        finally:
+            if feed:
+                event.update(requests=feed.requests-before[0],cache_hits=feed.hits-before[1],
+                             throttles=feed.throttles-before[2])
+            event["elapsed_ms"] = round((time.monotonic()-started)*1000)
+            event["warning"] = warn
+            audit_scan(event)
+            if warn and self.health_monitor:
+                self.health_monitor.warn(f"{slot.upper()} {boundary:%H:%M} IST Â· {event['reason']} "
+                                         f"({event['elapsed_ms']} ms). Check the scan archive.")
+
+
     def _warm_depth(self, today):
         """Subscribe to both active ranks around spot plus exact restored contracts."""
         from src.data.real_option_feed import get_option_contract_by_rank
         tokens = [(p.get("contract") or {}).get("token") for p in self.active_positions.values() if p]
         self.broker.depth.subscribe(tokens)
         try:
-            spot = self.get_nifty_spot_price()
+            data = self.smart_api.ltpData("NSE", "Nifty 50", "99926000")
+            spot = float(data["data"]["ltp"])
             if not spot or spot <= 0:
                 return
             atm = round(spot/config.STRIKE_STEP)*config.STRIKE_STEP
@@ -1531,6 +1606,9 @@ class LivePaperTrader:
         pos["retry_at"] = (now+timedelta(seconds=5)).isoformat()
         order = self.broker.execute(pos, "SELL", pending["reference"])
         if order is None:
+            if self.health_monitor and not pending.get("warned"):
+                self.health_monitor.warn(f"{slot.upper()} exit pending · {self.broker.last_rejection}. Retrying.")
+                pending["warned"] = True
             self.save_active_positions()
             return True
         closed = close_record(pos, order)
@@ -1595,7 +1673,7 @@ class LivePaperTrader:
                 last_ts_str = pos.get("last_checked_ts") or pos.get("entry_time")
                 from_ts = pd.Timestamp(last_ts_str).tz_localize(None).to_pydatetime() - timedelta(minutes=2)
                 df_opt, _, _, _ = get_real_only_candle_feed(
-                    self.smart_api,
+                    self.feed or self.smart_api,
                     today_date,
                     k_str,
                     o_type,
@@ -1645,19 +1723,20 @@ class LivePaperTrader:
         if live:
             eff_lag = config.PAPER_MAX_ENTRY_SECONDS / 60
             ist_now = get_ist_now()
+        signal_api = self.feed if live and self.feed else self.smart_api
         if slot_key == "p1":
-            new_pos = evaluate_p1_entry(self.smart_api, df_nifty, today_date, ist_now, candles_override=candles_override, signal_only=live, max_entry_lag_mins=eff_lag)
+            new_pos = evaluate_p1_entry(signal_api, df_nifty, today_date, ist_now, candles_override=candles_override, signal_only=live, max_entry_lag_mins=eff_lag)
         elif slot_key == "p3":
-            new_pos = evaluate_p3_entry(self.smart_api, df_nifty, today_date, ist_now, candles_override=candles_override, signal_only=live, max_entry_lag_mins=eff_lag)
+            new_pos = evaluate_p3_entry(signal_api, df_nifty, today_date, ist_now, candles_override=candles_override, signal_only=live, max_entry_lag_mins=eff_lag)
         elif slot_key == "p2":
             new_pos = evaluate_p2_entry(
-                self.smart_api, df_nifty, today_date, ist_now,
+                signal_api, df_nifty, today_date, ist_now,
                 p3_entered_today=(self.p3_entered_today_date == today_date),
                 candles_override=candles_override,
                 signal_only=live, max_entry_lag_mins=eff_lag,
             )
         elif slot_key == "p4":
-            new_pos = evaluate_p4_entry(self.smart_api, df_nifty, today_date, ist_now, candles_override=candles_override, signal_only=live, max_entry_lag_mins=eff_lag)
+            new_pos = evaluate_p4_entry(signal_api, df_nifty, today_date, ist_now, candles_override=candles_override, signal_only=live, max_entry_lag_mins=eff_lag)
         else:
             new_pos = None
 
@@ -1674,7 +1753,7 @@ class LivePaperTrader:
             free = self._available_option_equity() - self._deployed_option_capital()
             order = self.broker.execute(new_pos, "BUY", new_pos["entry_p"], free_cash=free)
             if order is None:
-                return
+                return self.broker.last_rejection or "Paper entry rejected"
             apply_entry(new_pos, order)
             self.active_positions[slot_key] = new_pos
             self.save_active_positions()
@@ -1712,6 +1791,7 @@ class LivePaperTrader:
         except Exception as e:
             print(f"[WARN] Failed to send {slot_key.upper()} entry alert: {e}")
         self.on_trade_entry(slot_key, new_pos["strategy_name"], new_pos)
+        return "Filled"
 
     def run_replay_demonstration(self):
         """Simulates Portfolio P1-P4 on the latest recorded NIFTY session using real cached options only."""

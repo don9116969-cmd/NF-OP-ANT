@@ -670,8 +670,16 @@ def select_real_portfolio_strike(
 
     best = None
     best_score = None
+    from src.data.session_feed import CandleFeed
+    chain = None
+    if require_live_contract and isinstance(api, CandleFeed):
+        chain = api.chain(target_date,strikes_to_scan,opt_u,expiry_rank,t_start,t_end)
+        if not chain:
+            return None
     for k in strikes_to_scan:
-        if candles_override is not None:
+        if chain is not None:
+            df_opt, sym, feed_lbl, contract = chain[k]
+        elif candles_override is not None:
             df_opt = candles_override.get((int(k), opt_u), pd.DataFrame())
             contract = get_option_contract_by_rank(target_date, int(k), opt_u, underlying=underlying, expiry_rank=expiry_rank)
             sym = contract["symbol"] if contract else f"{underlying}_{k}_{opt_u}"
@@ -704,6 +712,8 @@ def select_real_portfolio_strike(
             max_prem = float(max_budget) / lot_size
         if not is_liquid_real_bar(row, min_volume=lot_size, allow_zero_oi=allow_zero_oi):
             continue
+        if chain is not None:
+            api.scan["liquid"] += 1
         close_p = float(row["close"])
         if not (min_prem <= close_p <= max_prem):
             continue
@@ -731,6 +741,8 @@ def select_real_portfolio_strike(
     if best is not None and require_opt_vwap:
         ov = compute_option_vwap_at(best["df_opt"], sig_ts)
         if not np.isfinite(ov) or best["sig_close"] <= ov:
+            if chain is not None:
+                api.scan["reason"] = "Option VWAP not confirmed"
             return None
 
     return best

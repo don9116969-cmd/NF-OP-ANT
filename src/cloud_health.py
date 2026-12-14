@@ -1,4 +1,4 @@
-"""One-session, read-only monitoring of NF-OP-ANT. No broker or trading imports."""
+"""Daily monitoring of NF-OP-ANT. No broker or trading imports."""
 from collections import Counter
 import csv
 from datetime import datetime, timedelta, timezone
@@ -11,8 +11,9 @@ import threading
 from zipfile import ZipFile
 
 import requests
+import queue
+from src.utils.market_calendar import is_trading_day
 
-DAY = "2026-12-14"
 IST = timezone(timedelta(hours=5, minutes=30))
 DATA = Path("data")
 SLOTS = ("p1", "p2", "p3", "p4")
@@ -21,6 +22,8 @@ SLOTS = ("p1", "p2", "p3", "p4")
 def now_ist():
     return datetime.now(IST).replace(tzinfo=None)
 
+
+DAY = str(now_ist().date())
 
 def telegram(message=None):
     # Never print Telegram URLs, responses or exception strings containing credentials.
@@ -142,11 +145,26 @@ class FeedMonitor:
         self.depth = depth
         self.stop = threading.Event()
         self.sent = set()
+        self.messages = queue.Queue()
+        self.start_time = now_ist()
+        self.next_attempt = 0
         self.empty_samples = 0
         self.warned = False
         self.stats = dict(day=DAY, session=os.environ["NFOP_SESSION"], samples=0, fresh=0,
                           first=None, last=None, guard=False, report_errors=0)
         self.thread = threading.Thread(target=self.run, daemon=True, name="paper-health")
+
+    def warn(self, message):
+        self.messages.put("NF-OP-ANT · PAPER · " + message)
+
+    def flush(self):
+        while not self.messages.empty():
+            message = self.messages.get_nowait()
+            try:
+                telegram(message)
+            except Exception:
+                self.messages.put(message)
+                raise
 
     def sample(self, now):
         from src.paper_execution import paper_only
@@ -194,13 +212,21 @@ class FeedMonitor:
                  "PAPER guard passed · real orders disabled", book,
                  f"Checks with fresh quotes {s['fresh']}/{s['samples']}"]
         lines += reconcile(orders(DATA/"paper_orders.jsonl"))
+        scans = orders(DATA/"paper_scans.jsonl")
+        lines.append(f"Session checks {len(scans)} · warnings {sum(bool(e.get('warning')) for e in scans)}")
         telegram("\n".join(lines))
         self.sent.update(due)
 
     def run(self):
-        while not self.stop.wait(20):
+        if self.start_time.strftime("%H:%M") > ("09:17" if self.stats["session"] == "morning" else "13:05"):
+            self.warn(f"Late start at {self.start_time:%H:%M:%S} IST. Earlier windows may be missing.")
+        while not self.stop.wait(2):
             try:
-                self.tick(now_ist())
+                self.flush()
+                import time
+                if time.monotonic() >= self.next_attempt:
+                    self.next_attempt = time.monotonic()+20
+                    self.tick(now_ist())
             except Exception as exc:
                 self.stats["report_errors"] += 1
                 print("[HEALTH] Sample or report failed",type(exc).__name__)
@@ -209,13 +235,20 @@ class FeedMonitor:
     def finish(self):
         self.stop.set()
         self.thread.join(timeout=16)
+        try:
+            if not self.thread.is_alive():
+                self.flush()
+        except Exception:
+            self.stats["report_errors"] += 1
+        self.stats["start"] = self.start_time.isoformat()
+        self.stats["unsent"] = self.messages.qsize()
         self.stats["reports"] = len(self.sent)
         (DATA/"paper_health.json").write_text(json.dumps(self.stats),encoding="utf8")
 
 
 def start_monitor(depth):
     if (os.getenv("NFOP_SESSION") in ("morning","afternoon") and str(now_ist().date()) == DAY
-            and os.getenv("GITHUB_EVENT_NAME") == "schedule"):
+            and os.getenv("GITHUB_EVENT_NAME") in ("schedule","workflow_dispatch")):
         monitor = FeedMonitor(depth)
         monitor.thread.start()
         return monitor
@@ -230,9 +263,11 @@ def github(path, binary=False):
 
 
 def day_runs():
-    result = github("actions/workflows/trading_bot.yml/runs?event=schedule&branch=main&created="+DAY)
+    result = github("actions/workflows/trading_bot.yml/runs?per_page=100&branch=main&created="+DAY)
     return [r for r in result["workflow_runs"]
-            if str(datetime.fromisoformat(r["created_at"].replace("Z","+00:00")).astimezone(IST).date()) == DAY]
+            if r["event"] in ("schedule","workflow_dispatch") and r.get("conclusion") != "cancelled"
+            and r.get("display_title") != "Verify paper runner"
+            and str(datetime.fromisoformat(r["created_at"].replace("Z","+00:00")).astimezone(IST).date()) == DAY]
 
 
 def final_report(runs):
@@ -240,15 +275,20 @@ def final_report(runs):
     sessions = set()
     events = []
     verified = []
+    scans = []
     for r in runs:
         lines.append(f"Run {r['id']} · {r['conclusion'] or r['status']}")
         name = f"paper-orders-{r['id']}-{r['run_attempt']}"
         items = github(f"actions/runs/{r['id']}/artifacts")["artifacts"]
         item = next((a for a in items if a["name"] == name and not a["expired"]),None)
         if not item:
-            lines.append("No execution archive. Coverage unverified.")
+            lines.append("No archive (inactive backup or missing evidence).")
             continue
         with ZipFile(BytesIO(github(f"actions/artifacts/{item['id']}/zip",True))) as z:
+            if "paper_orders.jsonl" in z.namelist():
+                events.extend(json.loads(line) for line in z.read("paper_orders.jsonl").splitlines() if line.strip())
+            if "paper_scans.jsonl" in z.namelist():
+                scans.extend(json.loads(line) for line in z.read("paper_scans.jsonl").splitlines() if line.strip())
             if "paper_health.json" not in z.namelist():
                 lines.append("Feed evidence missing")
                 continue
@@ -262,8 +302,16 @@ def final_report(runs):
                          f"{s['first'] or 'none'} to {s['last'] or 'none'} · monitor errors {s['report_errors']}")
             if not s["fresh"] or not s.get("reports"):
                 lines.append("Check missing quotes or intraday Telegram reports")
-            if "paper_orders.jsonl" in z.namelist():
-                events.extend(json.loads(line) for line in z.read("paper_orders.jsonl").splitlines() if line.strip())
+            if s.get("unsent"):
+                lines.append("Undelivered monitoring warnings")
+    counts = Counter(e["slot"] for e in scans)
+    lines.append("Evaluations " + " · ".join(f"{slot.upper()} {counts[slot]}" for slot in SLOTS))
+    if any(counts[s] < n for s,n in {"p1":10, "p4":14, "p2":1, "p3":1}.items()):
+        lines.append("Missing evaluation windows. Expected P1/P2/P3/P4 counts 10/1/1/14.")
+    for event in [e for e in scans if e.get("warning")][-5:]:
+        lines.append(f"{event['time'][11:16]} {event['slot'].upper()} {event['reason']}")
+    if not scans:
+        lines.append("No scan archive. Strategy coverage unverified.")
     missing = {"morning","afternoon"} - sessions
     if missing:
         lines.append("Missing coverage: " + ", ".join(sorted(missing)))
@@ -287,26 +335,28 @@ def final_report(runs):
 def watch():
     verify = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
     if verify:
-        telegram()  # getChat only
+        telegram()  # getChat only by default
         day_runs()
         final_report([])
+        if os.getenv("SEND_CONFIRMATION") == "true":
+            telegram("NF-OP-ANT · GitHub monitoring test. Telegram, journal and Actions access verified. "
+                     "Paper trading only. No trade signal or order.")
         print("Read-only Telegram chat, Actions access and journal checks passed")
         return
     if os.environ.get("GITHUB_EVENT_NAME") != "schedule" or str(now_ist().date()) != DAY:
         return
+    if not is_trading_day(now_ist().date()):
+        return
     slot = os.environ["CHECK_TIME"]
     try:
         runs = day_runs()
-        if slot == "50 10 14 12 *":
+        if slot == "50 10 * * 1-5":
             message = final_report(runs)
-        elif slot == "50 9 14 12 *":
-            message = "NF-OP-ANT · Afternoon handoff · " + ", ".join(
-                str(r["id"]) + " " + (r["conclusion"] or r["status"]) for r in runs)
-            if len(runs) < 2 or any(r["conclusion"] not in (None,"success") for r in runs):
-                message += "\nCheck missing, delayed or failed session. Coverage unverified."
+        elif not "09:15" <= now_ist().strftime("%H:%M") < "15:16":
+            return
         elif not any(r["status"] == "in_progress" for r in runs):
-            message = (f"NF-OP-ANT · {now_ist():%H:%M} IST · No active scheduled runner observed. "
-                       "Check for a delayed start, handoff or failed job. Paper coverage unverified.")
+            message = (f"NF-OP-ANT · {now_ist():%H:%M} IST · No active scheduled or manual runner observed. "
+                       "Check Actions for a delayed or failed job. Coverage unverified.")
         else:
             return
     except Exception:

@@ -54,6 +54,7 @@ class PaperBroker:
         self.now = now
         self.sleep = sleep
         self.used = {}
+        self.last_rejection = None
 
     def execute(self, pos, side, reference, *, free_cash=None):
         paper_only()
@@ -82,6 +83,12 @@ class PaperBroker:
             order["quantity"] = qty
             if buying and paused():
                 raise ValueError("entry kill switch")
+            if buying:
+                decision = datetime.fromisoformat(str(pos["entry_time"]))
+                lag = (start-decision).total_seconds()
+                order["signal_to_submit_ms"] = round(lag*1000)
+                if not 0 <= lag < config.PAPER_MAX_ENTRY_SECONDS:
+                    raise ValueError("entry deadline exceeded before submission")
             arrival = start + timedelta(milliseconds=config.PAPER_LATENCY_MS)
             self.sleep(config.PAPER_LATENCY_MS / 1000)
             quote = self.depth.snapshot(token, arrival)
@@ -104,8 +111,10 @@ class PaperBroker:
                 lag = (now-decision).total_seconds()
                 order["signal_to_fill_ms"] = round(lag*1000)
                 order["signal_to_submit_ms"] = round((start-decision).total_seconds()*1000)
-                if not 0 <= lag <= config.PAPER_MAX_ENTRY_SECONDS or paused():
-                    raise ValueError("expired or paused entry")
+                if not 0 <= lag <= config.PAPER_MAX_ENTRY_SECONDS:
+                    raise ValueError("entry deadline exceeded at fill")
+                if paused():
+                    raise ValueError("entry kill switch")
                 cost = price*qty
                 reserve = cost+option_charges(cost,0,str(now.date()))
                 if price < config.DYNAMIC_MIN_PREMIUM or cost > getattr(config, slot.upper()+"_MAX_BUDGET"):
@@ -122,6 +131,7 @@ class PaperBroker:
                          adverse_bps=round((price/reference-1)*10000*(1 if buying else -1),2) if reference else None)
         except Exception as exc:
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+            self.last_rejection = reason
             order.update(status="REJECTED", reason=reason, ended=self.now().isoformat())
             print(f"[PAPER] {slot} {side} rejected: {reason}")
         audit(order)
