@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from config import config
+from src.data.session_feed import CandleFeed
 from src.data.real_option_feed import select_real_portfolio_strike
 from src.strategies.portfolio_core import enrich_resampled_indicators, resolve_execution_open
 
@@ -52,6 +53,15 @@ def evaluate_p1_entry(
     for row in day_bars.itertuples(index=False):
         em = int(row.exec_m)
         exec_ts = pd.Timestamp(row.exec_ts)
+        if signal_only and isinstance(api, CandleFeed) and exec_ts == now_pd.floor("min"):
+            if row.day_rng_pct < config.P1_MIN_DAY_RANGE_PCT:
+                api.spot_reason = f"Range {row.day_rng_pct:.4%} below {config.P1_MIN_DAY_RANGE_PCT:.2%}"
+            elif not np.isfinite(row.spot_vwap):
+                api.spot_reason = "Spot VWAP unavailable"
+            elif (prev_st,row.st_20) not in ((-1,1),(1,-1)):
+                api.spot_reason = "No SuperTrend flip"
+            elif (row.close-row.spot_vwap)*row.st_20 <= 0:
+                api.spot_reason = f"Flip opposed by VWAP · close {row.close:.2f}, VWAP {row.spot_vwap:.2f}"
         if config.P1_START_MIN <= em <= config.P1_END_MIN and float(row.day_rng_pct) >= config.P1_MIN_DAY_RANGE_PCT:
             lag_ok = (max_entry_lag_mins is None) or ((now_pd - exec_ts) <= pd.Timedelta(minutes=max_entry_lag_mins))
             bar_closed = signal_only or (candles_override is not None) or (api is None) or (now_pd >= exec_ts + pd.Timedelta(minutes=1))

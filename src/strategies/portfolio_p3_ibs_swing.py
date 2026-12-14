@@ -10,6 +10,7 @@ from typing import Dict, Optional, Tuple
 import pandas as pd
 
 from config import config
+from src.data.session_feed import CandleFeed
 from src.data.real_option_feed import select_real_portfolio_strike
 from src.strategies.portfolio_core import prepare_regular_spot, resolve_execution_open
 
@@ -58,11 +59,16 @@ def evaluate_p3_entry(
     h_day = float(sub["high"].max())
     l_day = float(sub["low"].min())
     if c_1459 <= 0.0 or (h_day - l_day) / c_1459 < config.P3_MIN_DAY_RANGE_PCT:
+        if signal_only and isinstance(api, CandleFeed):
+            api.spot_reason = ("Invalid spot close" if c_1459 <= 0 else
+                               f"Range {(h_day-l_day)/c_1459:.4%} below {config.P3_MIN_DAY_RANGE_PCT:.2%}")
         return None
 
     ibs = (c_1459 - l_day) / max(1e-6, h_day - l_day)
     dir_ = 1 if ibs > config.P3_IBS_HIGH else (-1 if ibs < config.P3_IBS_LOW else 0)
     if dir_ == 0:
+        if signal_only and isinstance(api, CandleFeed):
+            api.spot_reason = f"IBS {ibs:.6f} · needs < {config.P3_IBS_LOW} or > {config.P3_IBS_HIGH}"
         return None
 
     opt_type = "CE" if dir_ == 1 else "PE"

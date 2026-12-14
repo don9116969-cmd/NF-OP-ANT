@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from config import config
+from src.data.session_feed import CandleFeed
 from src.data.real_option_feed import select_real_portfolio_strike
 from src.strategies.portfolio_core import enrich_resampled_indicators, resolve_execution_open
 
@@ -56,6 +57,8 @@ def evaluate_p4_entry(
         if not (config.P4_START_MIN <= em <= config.P4_END_MIN) or exec_ts > now_pd or not lag_ok or not bar_closed:
             continue
         if not (np.isfinite(row.rsi_14) and np.isfinite(row.prev_close) and np.isfinite(row.prev_ema9) and np.isfinite(row.spot_vwap)):
+            if signal_only and isinstance(api, CandleFeed):
+                api.spot_reason = "RSI, prior close, EMA9 or spot VWAP unavailable"
             continue
 
         dir_ = 0
@@ -79,6 +82,9 @@ def evaluate_p4_entry(
             dir_ = -1
 
         if dir_ == 0:
+            if signal_only and isinstance(api, CandleFeed):
+                from src.scan_report import pullback_reason
+                api.spot_reason = pullback_reason(row)
             continue
 
         opt_type = "CE" if dir_ == 1 else "PE"

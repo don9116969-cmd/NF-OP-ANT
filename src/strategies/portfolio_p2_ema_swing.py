@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from config import config
+from src.data.session_feed import CandleFeed
 from src.data.real_option_feed import select_real_portfolio_strike
 from src.strategies.portfolio_core import (
     compute_prior_daily_ema20,
@@ -61,12 +62,17 @@ def evaluate_p2_entry(
 
     ema20_prev = compute_prior_daily_ema20(reg, date_str)
     if ema20_prev is None or not np.isfinite(ema20_prev):
+        if signal_only and isinstance(api, CandleFeed):
+            api.spot_reason = "Prior daily EMA20 unavailable"
         return None
 
     c_1459 = float(day_df.loc[config.P2_SIGNAL_MIN, "close"])
     o_open = float(day_df.loc[0, "open"])
     dir_ = 1 if (c_1459 > ema20_prev and c_1459 > o_open) else (-1 if (c_1459 < ema20_prev and c_1459 < o_open) else 0)
     if dir_ == 0:
+        if signal_only and isinstance(api, CandleFeed):
+            api.spot_reason = (f"Close {c_1459:.2f} not on same side of both "
+                               f"open {o_open:.2f} and prior EMA20 {ema20_prev:.2f}")
         return None
 
     opt_type = "CE" if dir_ == 1 else "PE"

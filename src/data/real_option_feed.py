@@ -738,11 +738,17 @@ def select_real_portfolio_strike(
                 best_score = score
                 best = cand
 
+    if chain is not None and best is None:
+        n = api.scan["received"]
+        liquid = api.scan["liquid"]
+        api.scan["reason"] = (f"{opt_u} · {n}/{len(chain)} signal bars, {liquid} liquid; "
+                              f"none eligible at ₹{min_prem:g}+ within ₹{max_budget:g}")
     if best is not None and require_opt_vwap:
         ov = compute_option_vwap_at(best["df_opt"], sig_ts)
         if not np.isfinite(ov) or best["sig_close"] <= ov:
             if chain is not None:
-                api.scan["reason"] = "Option VWAP not confirmed"
+                api.scan["reason"] = (f"{best['strike']} {opt_u} · option VWAP unavailable" if not np.isfinite(ov)
+                                      else f"{best['strike']} {opt_u} · close ₹{best['sig_close']:.2f} ≤ VWAP ₹{ov:.2f}")
             return None
 
     return best

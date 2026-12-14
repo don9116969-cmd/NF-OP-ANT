@@ -13,6 +13,7 @@ from zipfile import ZipFile
 import requests
 import queue
 from src.utils.market_calendar import is_trading_day
+from src.scan_report import DETAIL_DAY, chunks, report
 
 IST = timezone(timedelta(hours=5, minutes=30))
 DATA = Path("data")
@@ -26,6 +27,10 @@ def now_ist():
 DAY = str(now_ist().date())
 
 def telegram(message=None):
+    if message and len(message) > 3600:
+        for part in chunks(message):
+            telegram(part)
+        return
     # Never print Telegram URLs, responses or exception strings containing credentials.
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     chat = os.environ.get("TELEGRAM_CHAT_ID")
@@ -205,6 +210,8 @@ class FeedMonitor:
         minute = now.strftime("%H:%M")
         # End of the afternoon runner can precede 15:20.
         milestones = ("09:20","12:20") if s["session"] == "morning" else ("15:15",)
+        if DAY == DETAIL_DAY:
+            milestones = ("09:20","12:20","13:01") if s["session"] == "morning" else ("15:05","15:15")
         due = [m for m in milestones if m <= minute and m not in self.sent]
         if not due:
             return
@@ -214,6 +221,12 @@ class FeedMonitor:
         lines += reconcile(orders(DATA/"paper_orders.jsonl"))
         scans = orders(DATA/"paper_scans.jsonl")
         lines.append(f"Session checks {len(scans)} · warnings {sum(bool(e.get('warning')) for e in scans)}")
+        if DAY == DETAIL_DAY and minute >= "10:05":
+            lower = self.start_time.strftime("%H:%M") if s["session"] == "afternoon" else "09:15"
+            if self.sent:
+                lower = max(lower, (datetime.strptime(max(self.sent),"%H:%M")+timedelta(minutes=1)).strftime("%H:%M"))
+            if any(lower <= event["time"][11:16] <= minute for event in scans) or "15:05" in due or "13:01" in due or "12:20" in due:
+                lines.extend(report(DAY,scans,lower,minute))
         telegram("\n".join(lines))
         self.sent.update(due)
 
@@ -331,6 +344,8 @@ def final_report(runs):
     saved += [p["entry_order"]["order_id"] for p in positions if p.get("entry_order",{}).get("filled_at","").startswith(DAY)]
     if Counter(saved) != Counter(e["order_id"] for e in events if e["status"] == "FILLED"):
         lines.append("Check archived fills against saved positions and journal")
+    if DAY == DETAIL_DAY:
+        lines.extend(report(DAY,scans))
     return "\n".join(lines)
 
 

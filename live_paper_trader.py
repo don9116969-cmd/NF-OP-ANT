@@ -1494,6 +1494,7 @@ class LivePaperTrader:
         feed = self.feed
         if feed:
             feed.scan = None
+            feed.spot_reason = "UNVERIFIED · missing indicator or completed bar"
             before = feed.requests,feed.hits,feed.throttles
         warn = False
         try:
@@ -1505,7 +1506,8 @@ class LivePaperTrader:
             elif slot == "p2" and self.p3_entered_today_date == today:
                 event["reason"] = "P3 already entered"
             elif self.daily_trade_count.get(slot,0) or self._active_option_count() >= config.PORTFOLIO_MAX_SLOTS:
-                event["reason"] = "Daily or concurrent slot limit"
+                event["reason"] = ("Daily entry already used" if self.daily_trade_count.get(slot,0)
+                                   else "No free portfolio slot")
             elif (get_ist_now()-boundary).total_seconds() >= config.PAPER_MAX_ENTRY_SECONDS:
                 event["reason"],warn = "Entry window elapsed",True
             elif frame.empty or last not in frame.attrs.get("confirmed",set()):
@@ -1517,6 +1519,9 @@ class LivePaperTrader:
                     event["reason"],warn = "Gap in spot session",True
                 else:
                     result = self.process_live_portfolio_pillar(slot,frame,today,observed,spot)
+                    if not feed.scan and not result:
+                        event["reason"] = feed.spot_reason
+                        warn = feed.spot_reason.startswith("UNVERIFIED")
                     if feed.scan:
                         event.update(feed.scan)
                         warn = bool(feed.scan.get("missing") or not feed.scan["received"]
