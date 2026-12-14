@@ -71,6 +71,14 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.feed.requests,14)
         self.assertEqual(self.feed.throttles,1)
 
+    def test_delayed_successful_spot_response_retried(self):
+        self.api.getCandleData.side_effect=[
+            dict(status=True,data=[["2026-12-14 14:58:00",1,1,1,1,0]]),
+            dict(status=True,data=[["2026-12-14 14:59:00",2,2,2,2,0]])]
+        result=self.feed.spot(dict(exchange="NSE",todate="2026-12-14 14:59"))
+        self.assertEqual(result["data"][0][4],2)
+        self.assertEqual(self.feed.requests,2)
+
     def test_warm_has_no_lookahead(self):
         self.t=self.t.replace(hour=14,minute=59)
         from src.data.paper_depth import MarketDepth

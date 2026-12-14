@@ -67,7 +67,11 @@ class CandleFeed:
             except Deadline:
                 break
             if result and result.get("data"):
-                return result
+                # A successful API response can still lag by a minute.
+                last = pd.Timestamp(result["data"][-1][0]).tz_localize(None)
+                if last >= pd.Timestamp(params["todate"]):
+                    return result
+                self.ready = self.clock()+1.0
         return None
 
     def bars(self, contract, start, end, deadline):
@@ -143,13 +147,13 @@ class CandleFeed:
                          reason="No eligible option", signal=end.isoformat())
         pending = list(strikes)
         try:
-            for _ in range(2):
+            for attempt in range(2):
                 for k in pending.copy():
                     contract = get_option_contract_by_rank(date,k,side,expiry_rank=rank)
                     if not contract or not str(contract.get("token","")).isdigit():
                         continue
                     df = self.bars(contract,start,end,deadline)
-                    if df is None:
+                    if df is None or (end not in df.index and attempt == 0):
                         continue
                     pending.remove(k)
                     if end in df.index:

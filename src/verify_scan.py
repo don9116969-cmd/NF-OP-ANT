@@ -8,6 +8,9 @@ from src.data.paper_depth import ist_now
 from src.data.real_option_feed import get_option_contract_by_rank
 from src.data.session_feed import CandleFeed
 from src.strategies.portfolio_p3_ibs_swing import evaluate_p3_entry
+from src.strategies.portfolio_p4_ampb_am import evaluate_p4_entry
+from src.strategies.portfolio_p2_ema_swing import evaluate_p2_entry
+from config import config
 
 
 def verify_scan(api):
@@ -33,6 +36,11 @@ def verify_scan(api):
     if not pd.DatetimeIndex(frame.timestamp).equals(pd.date_range(opening,end,freq="min")):
         raise RuntimeError("Incomplete historical spot session")
     result = evaluate_p3_entry(feed,frame,now.date(),clock(),signal_only=True,max_entry_lag_mins=1)
+    low, high, close = frame.low.min(), frame.high.max(), frame.close.iloc[-1]
+    ibs = (close-low)/max(1e-6,high-low)
+    print(f"P3 spot range={(high-low)/close:.3%} IBS={ibs:.6f} "
+          f"thresholds={config.P3_IBS_LOW}/{config.P3_IBS_HIGH} "
+          f"spot_trigger={feed.scan is not None}")
     if feed.scan is None:
         # Exercise identical data reads even on a day with no P3 setup.
         atm = round(frame.close.iloc[-1]/50)*50
@@ -43,3 +51,24 @@ def verify_scan(api):
           f"candidate={result is not None}. No execution attempted.")
     if not count or "missing" in feed.scan:
         raise RuntimeError("Incomplete option scan or deadline exceeded")
+    # Recheck the disputed decision windows against finalized spot bars. No fills inferred.
+    history = pd.read_csv("data/nifty_1min_real.csv",parse_dates=["timestamp"])
+    history = history[(history.timestamp < opening.normalize()) &
+                      (history.timestamp > opening-timedelta(days=111))]
+    complete = pd.concat([history,frame],ignore_index=True)
+    for hour,minute,fn in [(10,15,evaluate_p4_entry),(10,35,evaluate_p4_entry),(15,0,evaluate_p2_entry)]:
+        boundary = decision.replace(hour=hour,minute=minute)
+        started = time.monotonic()
+        def replay_clock():
+            return boundary+timedelta(seconds=5+time.monotonic()-started)
+        feed.now = replay_clock
+        feed.cache.clear()
+        feed.scan = None
+        kwargs = {"p3_entered_today":False} if fn == evaluate_p2_entry else {}
+        candidate = fn(feed,complete[complete.timestamp < boundary],now.date(),replay_clock(),
+                       signal_only=True,max_entry_lag_mins=1,**kwargs)
+        reason = "no spot setup" if feed.scan is None else feed.scan["reason"]
+        print(f"Recheck {fn.__name__} {boundary:%H:%M} "
+              f"result={'eligible candidate' if candidate else reason}")
+        if feed.scan and "missing" in feed.scan:
+            raise RuntimeError("Decision recheck incomplete")

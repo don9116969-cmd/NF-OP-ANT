@@ -120,6 +120,7 @@ class LivePaperTrader:
         self.health_monitor = None
         self.feed = None
         self.last_scan = {}
+        self.last_poll = None
         self.replay_mode = False
         self.p3_entered_today_date = None
 
@@ -1219,6 +1220,17 @@ class LivePaperTrader:
             # Execute real-time tracking across Portfolio P1-P4 + Futures F1 (+ legacy S1-S2 only when requested)
             if config.PORTFOLIO_ENABLED and self.target_strategy in ["all", "options", "portfolio", "p1", "p2", "p3", "p4"]:
                 run_keys = ["p4", "p1", "p3", "p2"] if self.target_strategy in ["all", "options", "portfolio"] else [self.target_strategy]
+                minute = eval_now.replace(second=0,microsecond=0)
+                if self.last_poll is not None:
+                    missed = self.last_poll + timedelta(minutes=1)
+                    while missed < minute:
+                        for slot in run_keys:
+                            if entry_due(slot,missed):
+                                audit_scan(dict(slot=slot,time=missed.isoformat(),reason="Missed poll",warning=True))
+                                if self.health_monitor:
+                                    self.health_monitor.warn(f"{slot.upper()} {missed:%H:%M} IST missed poll. No backfill.")
+                        missed += timedelta(minutes=1)
+                self.last_poll = minute
                 for p_key in run_keys:
                     try:
                         self._scan_pillar(p_key, df_all, today_date, eval_now, spot)
@@ -1523,7 +1535,7 @@ class LivePaperTrader:
             event["warning"] = warn
             audit_scan(event)
             if warn and self.health_monitor:
-                self.health_monitor.warn(f"{slot.upper()} {boundary:%H:%M} IST Â· {event['reason']} "
+                self.health_monitor.warn(f"{slot.upper()} {boundary:%H:%M} IST · {event['reason']} "
                                          f"({event['elapsed_ms']} ms). Check the scan archive.")
 
 

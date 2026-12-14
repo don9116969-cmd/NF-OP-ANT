@@ -302,6 +302,8 @@ def final_report(runs):
                          f"{s['first'] or 'none'} to {s['last'] or 'none'} · monitor errors {s['report_errors']}")
             if not s["fresh"] or not s.get("reports"):
                 lines.append("Check missing quotes or intraday Telegram reports")
+            if s.get("start"):
+                lines.append(f"Monitoring started {s['start'][11:19]} IST")
             if s.get("unsent"):
                 lines.append("Undelivered monitoring warnings")
     counts = Counter(e["slot"] for e in scans)
@@ -341,7 +343,8 @@ def watch():
         if os.getenv("SEND_CONFIRMATION") == "true":
             telegram("NF-OP-ANT · GitHub monitoring test. Telegram, journal and Actions access verified. "
                      "Paper trading only. No trade signal or order.")
-        print("Read-only Telegram chat, Actions access and journal checks passed")
+            print("Telegram accepted the monitoring confirmation")
+        print("Telegram chat, Actions access and journal checks passed")
         return
     if os.environ.get("GITHUB_EVENT_NAME") != "schedule" or str(now_ist().date()) != DAY:
         return
