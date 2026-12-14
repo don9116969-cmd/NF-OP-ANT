@@ -53,7 +53,7 @@ def verify_scan(api):
         raise RuntimeError("Incomplete option scan or deadline exceeded")
     # Recheck the disputed decision windows against finalized spot bars. No fills inferred.
     history = pd.read_csv("data/nifty_1min_real.csv",parse_dates=["timestamp"])
-    history = history[(history.timestamp < opening.normalize()) &
+    history = history[(history.timestamp < pd.Timestamp(opening).normalize()) &
                       (history.timestamp > opening-timedelta(days=111))]
     complete = pd.concat([history,frame],ignore_index=True)
     for hour,minute,fn in [(10,15,evaluate_p4_entry),(10,35,evaluate_p4_entry),(15,0,evaluate_p2_entry)]:

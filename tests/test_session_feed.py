@@ -138,3 +138,23 @@ class SessionTests(unittest.TestCase):
             log.assert_called_once()
             evaluate.assert_not_called()
             bot.health_monitor.warn.assert_called_once()
+
+    def test_closed_market_diagnostics_end_to_end(self):
+        from src.verify_scan import verify_scan
+        folder = Path(self.temp)
+        (folder/"data").mkdir()
+        index = pd.date_range("2026-12-14 09:15",periods=345,freq="min")
+        frame = pd.DataFrame(dict(timestamp=index,open=25000.,high=25060.,
+                                  low=24940.,close=25000.,volume=0))
+        frame.to_csv(folder/"data/nifty_1min_real.csv",index=False)
+        def read(params):
+            if params["exchange"] == "NSE":
+                return {"status":True,"data":frame.values.tolist()}
+            return self.read(params)
+        self.api.getCandleData.side_effect=read
+        from contextlib import chdir
+        with chdir(folder), patch("src.verify_scan.ist_now",return_value=self.t.replace(hour=18)), \
+                patch("src.verify_scan.CandleFeed",return_value=self.feed):
+            verify_scan(self.api)
+        self.assertEqual(self.feed.requests,14)
+        self.api.placeOrder.assert_not_called()
