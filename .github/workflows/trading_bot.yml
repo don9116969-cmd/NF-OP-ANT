@@ -4,7 +4,7 @@ run-name: ${{ inputs.verify_only && 'Verify paper runner' || 'P1-P4 paper sessio
 on:
   schedule:
     # IST 08:49 and 09:09 (backup), 12:23 and 12:47 (backup).
-    # Concurrency serializes sessions. A queued runner uses its actual start time.
+    # Separate lanes allow a read-only afternoon feed to warm before takeover.
     - cron: '19 3 * * 1-5'
     - cron: '39 3 * * 1-5'
     - cron: '53 6 * * 1-5'
@@ -20,16 +20,35 @@ on:
         type: boolean
         default: false
 
-concurrency:
-  group: nifty-trading-bot
-  cancel-in-progress: false
-
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  trade:
+  route:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      lane: ${{ steps.route.outputs.lane }}
+    steps:
+      - id: route
+        env:
+          VERIFY: ${{ inputs.verify_only }}
+        run: |
+          lane=morning
+          if [[ "$(TZ=Asia/Kolkata date +%H%M)" > "1222" ]]; then lane=afternoon; fi
+          if [[ "$VERIFY" == "true" ]]; then lane=verify; fi
+          echo "lane=$lane" >> "$GITHUB_OUTPUT"
+
+  trade:
+    needs: route
+    concurrency:
+      group: nifty-paper-${{ needs.route.outputs.lane }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+      statuses: write
     runs-on: ubuntu-latest
     env:
       TRADING_MODE: PAPER
@@ -41,6 +60,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: main
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -57,6 +77,26 @@ jobs:
         run: |
           python -m unittest discover -s tests -v
           python -c "from src.paper_execution import paper_only; paper_only(); print('PAPER guard passed. Real orders disabled.')"
+
+      - name: Check handover coordination permissions
+        if: inputs.verify_only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import os
+          from src.paper_handoff import Shift
+          s = Shift("verify")
+          if not s.alive({"owner":s.identity}):
+              raise RuntimeError("Workflow identity check failed")
+          sha = os.environ["GITHUB_SHA"]
+          context = "paper/handoff-test"
+          s.api("statuses/"+sha,dict(state="success",context=context,description="Offline handover tests passed"))
+          rows = s.api("commits/"+sha+"/statuses?per_page=10")
+          if not any(r["context"] == context for r in rows):
+              raise RuntimeError("Cannot retrieve handover status")
+          print("Handover communication verified. No session claimed.")
+          PY
 
       - name: Verify offline P1-P4 replay
         if: inputs.verify_only
@@ -97,6 +137,7 @@ jobs:
         if: inputs.verify_only != true
         env:
           TZ: 'Asia/Kolkata'
+          PAPER_LANE: ${{ needs.route.outputs.lane }}
           ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
           ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
           ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD || secrets.ANGEI_PASSWORD }}
@@ -123,7 +164,7 @@ jobs:
           retention-days: 60
 
       - name: Commit and Push Journal Updates
-        if: always() && steps.bot.outcome != 'skipped' && inputs.verify_only != true
+        if: always() && steps.bot.outputs.owner == 'true' && steps.bot.outputs.released != 'true' && inputs.verify_only != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

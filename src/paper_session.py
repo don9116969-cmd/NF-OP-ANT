@@ -17,18 +17,38 @@ def main():
     paper_only()
     now = ist_now()
     slot = session(now)
-    if not slot:
+    lane = os.getenv("PAPER_LANE")
+    if not slot or (lane and lane != slot):
         print("No active market window. Skipping delayed or redundant dispatch.")
         with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf8") as stream:
             print("inactive=true",file=stream)
         return
     os.environ["NFOP_SESSION"] = slot
     from live_paper_trader import LivePaperTrader
-    trader = LivePaperTrader("portfolio",handoff_time=time(13,2) if slot=="morning" else None,
-                             max_runtime_mins=320)
+    trader = LivePaperTrader("portfolio",max_runtime_mins=320)
+    shift = None
+    if lane:
+        from src.paper_handoff import Shift
+        shift = trader.shift = Shift(slot)
     try:
+        if shift:
+            mode = shift.admit()
+            if mode == "skip":
+                print("Paper session already covered")
+                return
+            if mode == "standby":
+                trader.receipt = shift.standby(trader)
+            if session(ist_now()) is None:
+                return
+            with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf8") as stream:
+                print("owner=true",file=stream)
+        else:
+            trader.handoff_time = time(13,2) if slot=="morning" else None
         trader.run()
     finally:
+        if shift and shift.transferred:
+            with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf8") as stream:
+                print("released=true",file=stream)
         if trader.health_monitor:
             trader.health_monitor.finish()
         if trader.broker:

@@ -110,6 +110,9 @@ class LivePaperTrader:
     def __init__(self, target_strategy: str = "all", handoff_time: Optional[dtime] = None, max_runtime_mins: Optional[int] = None):
         self.target_strategy = target_strategy.lower()
         self.handoff_time = handoff_time
+        self.shift = None
+        self.receipt = {}
+        self.buffered_from = {}
         self.max_runtime_mins = max_runtime_mins
         self.loop_start_mono = None
         self.lot_size = config.LOT_SIZE
@@ -1106,16 +1109,26 @@ class LivePaperTrader:
 
         ist_now = get_ist_now()
         today_date = ist_now.date()
-        try:
-            from src.utils.git_sync import git_sync_pull
-            git_sync_pull()
-        except Exception:
-            pass
+        if not self.shift:
+            try:
+                from src.utils.git_sync import git_sync_pull
+                git_sync_pull()
+            except Exception:
+                pass
         self.init_today_state(today_date)
         if self.broker:
-            self._warm_depth(today_date)
+            from src.paper_handoff import resume
             from src.cloud_health import start_monitor
+            message = resume(self,self.receipt) if self.receipt else None
+            if not self.receipt.get("previous"):
+                self._warm_depth(today_date)
             self.health_monitor = start_monitor(self.broker.depth)
+            if message:
+                print("[HANDOFF]",message)
+                if self.health_monitor:
+                    self.health_monitor.stats["handoff"] = message
+                    self.health_monitor.warn(message)
+                retry_pending_alerts()
 
         f1_open = self.active_positions.get("f1")
         f1_wake_line = (
@@ -1155,6 +1168,8 @@ class LivePaperTrader:
         eod_cutoff = dtime(15, 16) if config.PORTFOLIO_ENABLED else dtime(15, 5)
         self.loop_start_mono = time.monotonic()
         while get_ist_now().time() < eod_cutoff:
+            if self.shift and self.shift.slot == "morning" and self.shift.release(self,get_ist_now()):
+                return
             if self.handoff_time is not None and get_ist_now().time() >= self.handoff_time:
                 print(f"[CI HANDOFF] Reached {self.handoff_time.strftime('%H:%M')} IST; saving state before runner timeout.")
                 self.save_active_positions()
@@ -1601,11 +1616,37 @@ class LivePaperTrader:
             if not watching:
                 return
 
+    @staticmethod
+    def note_bid(pos, now, bid):
+        """Record a stop/target crossing. Execution still requires a new book."""
+        stop = pos["sl_p"]
+        if pos.get("trail_armed"):
+            stop = max(stop, round(pos["entry_p"]*(1+pos["trail_floor_pct"]),2),
+                       round(pos["peak_p"]*(1-pos["trail_giveback_pct"]),2))
+        if bid and bid <= stop:
+            reason = "Trail Stop Hit" if pos.get("trail_armed") else "SL Hit"
+        elif bid and bid >= pos["tp_p"] and now.replace(second=0,microsecond=0) > pd.Timestamp(pos["entry_time"]).floor("min"):
+            reason = "TP Hit"
+        elif now >= datetime.fromisoformat(pos["deadline"]):
+            reason = "Time/Expiry Exit"
+        else:
+            return False
+        pos["pending_exit"] = {"reason": reason, "reference": bid,
+                               "triggered_at": now.isoformat()}
+        return True
+
     def _check_depth_exit(self, slot, pos, now):
         """Trigger on executable bids and retain unfilled exit intent across restarts."""
         if pos.get("closed_record"):
             self._finish_portfolio_exit(slot, pos, pos["closed_record"])
             return True
+        if slot in self.buffered_from and not pos.get("pending_exit"):
+            token = str(pos["contract"]["token"])
+            for stamp,bid in self.broker.depth.since(token,self.buffered_from[slot]):
+                self.buffered_from[slot] = stamp
+                if stamp >= pd.Timestamp(pos["entry_time"]) and self.note_bid(pos,stamp,bid):
+                    self.save_active_positions()
+                    break
         if not pos.get("pending_exit"):
             token = str(pos["contract"]["token"])
             quote = self.broker.depth.snapshot(token, now-timedelta(seconds=config.PAPER_QUOTE_MAX_SECONDS),
@@ -1618,20 +1659,8 @@ class LivePaperTrader:
                     bid = quote.bids[0][0]
                 except ValueError:
                     pass
-            stop = pos["sl_p"]
-            if pos.get("trail_armed"):
-                stop = max(stop, round(pos["entry_p"]*(1+pos["trail_floor_pct"]),2),
-                           round(pos["peak_p"]*(1-pos["trail_giveback_pct"]),2))
-            if bid and bid <= stop:
-                reason = "Trail Stop Hit" if pos.get("trail_armed") else "SL Hit"
-            elif bid and bid >= pos["tp_p"] and now.replace(second=0,microsecond=0) > pd.Timestamp(pos["entry_time"]).floor("min"):
-                reason = "TP Hit"
-            elif now >= datetime.fromisoformat(pos["deadline"]):
-                reason = "Time/Expiry Exit"
-            else:
+            if not self.note_bid(pos,now,bid):
                 return False
-            pos["pending_exit"] = {"reason": reason, "reference": bid,
-                                   "triggered_at": now.isoformat()}
             self.save_active_positions()
         if now < datetime.fromisoformat(pos.get("retry_at", "2000-01-01")):
             return True
@@ -1671,6 +1700,7 @@ class LivePaperTrader:
             )
         except Exception as e:
             print(f"[WARN] Failed to send {slot.upper()} exit alert: {e}")
+        self.buffered_from.pop(slot,None)
         self.on_trade_exit(slot, pos["strategy_name"], closed)
 
     def process_live_portfolio_pillar(
@@ -2108,10 +2138,11 @@ class LivePaperTrader:
             return
 
         print(f"\n[STARTUP] Option Trading Engine Initialized at {now.strftime('%Y-%m-%d %H:%M:%S')} IST.")
-        authenticated = self.connect_angel_one()
+        authenticated = bool(self.broker) or self.connect_angel_one()
         if self.target_strategy == "portfolio" and (not authenticated or not self.broker):
             raise RuntimeError("Paper portfolio requires authenticated Angel One market data")
-        retry_pending_alerts()
+        if not self.receipt:
+            retry_pending_alerts()
 
         # Start interactive Telegram listener daemon in background
         try:

@@ -1,5 +1,6 @@
 """Read-only NFO Snap Quote stream with a rate-limited FULL fallback."""
 from contextlib import closing
+from collections import deque
 import json
 import math
 import struct
@@ -67,6 +68,7 @@ class MarketDepth:
         self.fetch = api.getMarketData
         self.tokens = set()
         self.latest = {}
+        self.transfer = {}
         self.trades = {}
         self.boundaries = {}
         self.condition = threading.Condition()
@@ -88,6 +90,25 @@ class MarketDepth:
     def subscribe(self, tokens):
         with self.condition:
             self.tokens.update(str(t) for t in tokens if str(t).isdigit())
+
+    def watch_transfer(self, tokens):
+        with self.condition:
+            self.tokens.update(tokens)
+            self.transfer = {t:self.transfer.get(t,deque(maxlen=16384)) for t in tokens}
+
+    def transfer_ticks(self, token):
+        with self.condition:
+            return list(self.transfer.get(token,()))
+
+    def since(self, token, cursor):
+        # Do not consume another position's copy when two slots hold one contract.
+        ticks = []
+        with self.condition:
+            for stamp,bid in reversed(self.transfer.get(token,())):
+                if stamp <= cursor:
+                    break
+                ticks.append((stamp,bid))
+        return reversed(ticks)
 
     def boundary_price(self, token, end):
         """Require a trade at the minute end and a subsequent tick that confirms its boundary.
@@ -168,6 +189,8 @@ class MarketDepth:
                                     prev = self.latest.get(quote.token)
                                     if not prev or quote.timestamp >= prev.timestamp:
                                         self.observe_trade(data, quote)
+                                        if quote.token in self.transfer:
+                                            self.transfer[quote.token].append((quote.timestamp,quote.bids[0][0]))
                                         self.latest[quote.token] = quote
                                         self.condition.notify_all()
             except Exception as exc:

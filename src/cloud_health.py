@@ -310,6 +310,8 @@ def final_report(runs):
                 lines.append("Wrong session date")
                 continue
             sessions.add(s["session"])
+            if s.get("handoff"):
+                lines.append(s["handoff"])
             verified.append(s.get("guard") is True and s["samples"] > 0)
             lines.append(f"{s['session']} · fresh bid/ask {s['fresh']}/{s['samples']} samples · "
                          f"{s['first'] or 'none'} to {s['last'] or 'none'} · monitor errors {s['report_errors']}")

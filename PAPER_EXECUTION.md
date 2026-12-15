@@ -27,7 +27,11 @@ Select Run workflow on main and enable verify_only to run regression tests, offl
 
 ## Daily paper monitoring
 
-GitHub serializes trading jobs. Primary and backup triggers use 08:49, 09:09, 12:23 and 12:47 IST on weekdays. The actual start time determines the session for scheduled and manual runs. A morning job hands off at 13:02. An afternoon job stays through square-off. Jobs outside the supported window skip trading. GitHub may delay, replace or drop scheduled jobs.
+GitHub allows one morning job and one afternoon job to overlap. Scheduled triggers use 08:49, 09:09, 12:23 and 12:47 IST, backed by the paper clock. The afternoon standby warms its own market data connection from 12:57. It records executable bids for every open contract without processing orders or Telegram commands. A GitHub commit status identifies the standby run, portfolio instrument set and readiness time. Verification uses a separate status and cannot claim the journal.
+
+From 13:02 the morning job checks for a matching, recent status away from P1 decision minutes. It retains responsibility if readiness is missing and retries until its runtime limit. A single fast-forward push of data/paper_shift.json, the positions, journal, alert IDs and spot history transfers responsibility to the identified run. The outgoing runner skips its final journal push. The incoming runner validates order IDs, restores scan times, checks buffered bids and requires fresh depth for any fill. Telegram and the closing audit flag observed quote gaps or recovery after an unexpected exit.
+
+An uncertain ownership push stops the outgoing writer. Review the run IDs, checkpoint and paper order archives before intervening. GitHub delays, lost connections and broker throttling may still interrupt coverage. A fresh readiness check cannot guarantee subsequent data delivery. Never count a buffered bid as an execution price.
 
 The runner samples WebSocket depth every 20 seconds. Telegram reports cover feed freshness, rejected signals, outstanding exits, late starts and the close. The separate health workflow checks for missing runners and reconciles both sessions against the journal at approximately 16:20 IST. Its manual check uses getChat unless send_confirmation is explicitly selected. The bot's optional check_scan input runs only with verify_only after close and times historical spot and option reads. No order is simulated in verification mode.
 
