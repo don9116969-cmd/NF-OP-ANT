@@ -14,6 +14,12 @@ from src.strategies.portfolio_p2_ema_swing import evaluate_p2_entry
 from config import config
 
 
+def describe(candidate):
+    # signal_only returns the confirmed close in entry_p. It is never a fill price.
+    return (f"eligible candidate {candidate['symbol']} · expiry {candidate['expiry_date']} "
+            f"· signal close INR {candidate['entry_p']:.2f} · fill unverified")
+
+
 def verify_scan(api):
     now = ist_now()
     decision = now.replace(hour=15,minute=0,second=0,microsecond=0)
@@ -42,6 +48,8 @@ def verify_scan(api):
     print(f"P3 spot range={(high-low)/close:.3%} IBS={ibs:.6f} "
           f"thresholds={config.P3_IBS_LOW}/{config.P3_IBS_HIGH} "
           f"spot_trigger={feed.scan is not None}")
+    if result:
+        print("Recheck evaluate_p3_entry 15:00 result="+describe(result))
     if feed.scan is None:
         # Exercise identical data reads even on a day with no P3 setup.
         atm = round(frame.close.iloc[-1]/50)*50
@@ -76,6 +84,6 @@ def verify_scan(api):
                        signal_only=True,max_entry_lag_mins=1,**kwargs)
         reason = "no spot setup" if feed.scan is None else feed.scan["reason"]
         print(f"Recheck {fn.__name__} {boundary:%H:%M} "
-              f"result={'eligible candidate' if candidate else reason}")
+              f"result={describe(candidate) if candidate else reason}")
         if feed.scan and "missing" in feed.scan:
             raise RuntimeError("Decision recheck incomplete")
