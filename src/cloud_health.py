@@ -13,7 +13,7 @@ from zipfile import ZipFile
 import requests
 import queue
 from src.utils.market_calendar import is_trading_day
-from src.scan_report import DETAIL_DAY, chunks, report
+from src.scan_report import DETAIL_DAY, chunks, expected, report
 
 IST = timezone(timedelta(hours=5, minutes=30))
 DATA = Path("data")
@@ -158,6 +158,39 @@ class FeedMonitor:
         self.stats = dict(day=DAY, session=os.environ["NFOP_SESSION"], samples=0, fresh=0,
                           first=None, last=None, guard=False, report_errors=0)
         self.thread = threading.Thread(target=self.run, daemon=True, name="paper-health")
+        self.stats["held_books"] = {}
+        self.stale = set()
+
+    def check_positions(self, now):
+        path = DATA/"active_positions.json"
+        if not path.exists():
+            return
+        positions = json.loads(path.read_text(encoding="utf-8-sig"))
+        with self.depth.condition:
+            books = self.depth.latest.copy()
+        missing = set()
+        for slot in SLOTS:
+            pos = positions.get(slot)
+            if not pos or pos.get("closed_record"):
+                continue
+            token = str((pos.get("contract") or {}).get("token",""))
+            key = slot.upper()+" "+str(pos.get("symbol",token))
+            counts = self.stats["held_books"].setdefault(key,dict(samples=0,fresh=0))
+            counts["samples"] += 1
+            try:
+                q = books[token]
+                q.validate(now)
+                if q.token != token or q.source != "WS" or not self.depth.connected.is_set():
+                    raise ValueError("No current WebSocket book")
+                counts["fresh"] += 1
+            except (KeyError,ValueError):
+                missing.add(key)
+                if key not in self.stale:
+                    self.warn(f"{key} · missing fresh bid/ask at {now:%H:%M:%S} IST. Check position coverage.")
+            else:
+                if key in self.stale:
+                    self.warn(f"{key} · fresh bid/ask restored at {now:%H:%M:%S} IST.")
+        self.stale = missing
 
     def warn(self, message):
         self.messages.put("NF-OP-ANT · PAPER · " + message)
@@ -235,6 +268,7 @@ class FeedMonitor:
             self.warn(f"Late start at {self.start_time:%H:%M:%S} IST. Earlier windows may be missing.")
         while not self.stop.wait(2):
             try:
+                self.check_positions(now_ist())
                 self.flush()
                 import time
                 if time.monotonic() >= self.next_attempt:
@@ -243,9 +277,9 @@ class FeedMonitor:
             except Exception as exc:
                 self.stats["report_errors"] += 1
                 print("[HEALTH] Sample or report failed",type(exc).__name__)
-                self.stop.wait(60)
+                self.stop.wait(5)
 
-    def finish(self):
+    def finish(self, outcome="ended"):
         self.stop.set()
         self.thread.join(timeout=16)
         try:
@@ -254,6 +288,17 @@ class FeedMonitor:
         except Exception:
             self.stats["report_errors"] += 1
         self.stats["start"] = self.start_time.isoformat()
+        self.stats["end"] = now_ist().isoformat()
+        self.stats["outcome"] = outcome
+        try:
+            rows,positions,_ = journal()
+            self.warn(f"{self.stats['session'].title()} session {outcome} at {now_ist():%H:%M:%S} IST. "
+                      f"Journal today · {len(rows)} closed · {len(positions)} open · "
+                      f"realized net ₹{sum(float(r['net_pnl']) for r in rows):,.2f}. Real orders disabled.")
+            if not self.thread.is_alive():
+                self.flush()
+        except Exception:
+            self.stats["report_errors"] += 1
         self.stats["unsent"] = self.messages.qsize()
         self.stats["reports"] = len(self.sent)
         (DATA/"paper_health.json").write_text(json.dumps(self.stats),encoding="utf8")
@@ -312,6 +357,12 @@ def final_report(runs):
             sessions.add(s["session"])
             if s.get("handoff"):
                 lines.append(s["handoff"])
+            elif s["session"] == "afternoon":
+                lines.append("No verified takeover receipt. Review session continuity.")
+            if s.get("end"):
+                lines.append(f"{s['session']} · {s['outcome']} at {s['end'][11:19]} IST")
+            for key,book in s.get("held_books",{}).items():
+                lines.append(f"{key} · fresh open-position books {book['fresh']}/{book['samples']} samples")
             verified.append(s.get("guard") is True and s["samples"] > 0)
             lines.append(f"{s['session']} · fresh bid/ask {s['fresh']}/{s['samples']} samples · "
                          f"{s['first'] or 'none'} to {s['last'] or 'none'} · monitor errors {s['report_errors']}")
@@ -336,6 +387,21 @@ def final_report(runs):
                  else "Paper guard coverage incomplete. Review runner logs.")
     lines += reconcile(events)
     rows,positions,alerts = journal()
+    windows = set(expected(DAY))
+    actual = [(e["slot"],e["time"][11:16]) for e in scans if e["time"][:10] == DAY]
+    clean = (set(actual) == windows and len(actual) == len(windows)
+             and not any(e.get("warning") for e in scans) and not missing)
+    fills = [e for e in events if e.get("status") == "FILLED"]
+    if not fills:
+        lines.insert(1,"No paper fills recorded · "+("all 26 decisions logged without warnings."
+                     if clean else "coverage incomplete or flagged. Review missing and warning records."))
+    for row in rows:
+        lines.append(f"{row.get('symbol','?')} · {row.get('entry_date','')} {row.get('entry_time','')} "
+                     f"₹{row['entry_p']} → {row.get('exit_time','')} ₹{row['exit_p']} · {row.get('exit_reason','')} "
+                     f"· charges ₹{row.get('charges','?')} · net ₹{row['net_pnl']}")
+    for pos in positions:
+        lines.append(f"Open · {pos.get('symbol','?')} · entry ₹{pos.get('entry_p','?')} "
+                     f"· stop ₹{pos.get('sl_p','?')} · target ₹{pos.get('tp_p','?')}")
     ids = [a["message_id"] for a in alerts if a.get("message_id")]
     if len(ids) != len(set(ids)):
         lines.append("Repeated Telegram message IDs in alert ledger")
@@ -349,6 +415,12 @@ def final_report(runs):
     if DAY >= DETAIL_DAY:
         lines.extend(report(DAY,scans))
     return "\n".join(lines)
+
+
+def report_delivered():
+    previous = github("actions/workflows/paper_health.yml/runs?branch=main&created="+DAY)
+    return any(r.get("display_title") == "Paper closing audit" and r.get("conclusion") == "success"
+               for r in previous["workflow_runs"])
 
 
 def watch():
@@ -374,12 +446,9 @@ def watch():
         if slot == "50 10 * * 1-5":
             if now_ist().hour < 15:
                 raise RuntimeError("Too early for closing report")
-            if os.getenv("GITHUB_RUN_ID"):
-                previous = github("actions/workflows/paper_health.yml/runs?branch=main&created="+DAY)
-                if any(r.get("display_title") == "Paper closing audit" and r.get("conclusion") == "success"
-                       for r in previous["workflow_runs"]):
-                    print("Closing audit already delivered")
-                    return
+            if os.getenv("GITHUB_RUN_ID") and report_delivered():
+                print("Closing audit already delivered")
+                return
             message = final_report(runs)
         elif not "09:15" <= now_ist().strftime("%H:%M") < "15:16":
             return

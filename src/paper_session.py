@@ -27,6 +27,7 @@ def main():
     from live_paper_trader import LivePaperTrader
     trader = LivePaperTrader("portfolio",max_runtime_mins=320)
     shift = None
+    outcome = "failed"
     if lane:
         from src.paper_handoff import Shift
         shift = trader.shift = Shift(slot)
@@ -45,12 +46,13 @@ def main():
         else:
             trader.handoff_time = time(13,2) if slot=="morning" else None
         trader.run()
+        outcome = "handed off" if shift and shift.transferred else "ended"
     finally:
         if shift and shift.transferred:
             with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf8") as stream:
                 print("released=true",file=stream)
         if trader.health_monitor:
-            trader.health_monitor.finish()
+            trader.health_monitor.finish(outcome)
         if trader.broker:
             trader.broker.depth.close()
 

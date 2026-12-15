@@ -1,0 +1,51 @@
+name: Independent paper session checks
+run-name: Paper watch ${{ inputs.day }} · ${{ inputs.arm && 'armed' || 'verify' }}
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: Target trading date in IST (YYYY-MM-DD)
+        type: string
+        required: true
+      arm:
+        description: Run the timed checks with Telegram and paper-only recovery
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: paper-watch-${{ inputs.day }}-${{ inputs.arm }}
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: ${{ fromJSON(inputs.arm && '["start","standby","handover","report"]' || '["verify"]') }}
+    environment: paper-watch-${{ matrix.phase }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests
+      - name: Check actual session and notify Telegram
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TARGET_DAY: ${{ inputs.day }}
+          PHASE: ${{ matrix.phase }}
+          TRADING_MODE: PAPER
+          ALLOW_REAL_ORDERS: '0'
+        run: python -m src.paper_watch
