@@ -204,6 +204,7 @@ class LivePaperTrader:
                         depth = MarketDepth(self.smart_api)
                         self.broker = PaperBroker(depth, now=get_ist_now)
                         self.feed = CandleFeed(self.smart_api, now=get_ist_now)
+                        self.feed.depth = depth
                         depth.start(api_key, client_code, data["data"]["jwtToken"], data["data"]["feedToken"])
                     print("[SUCCESS] Connected to Angel One market data. PAPER only.")
                     return True
@@ -269,7 +270,7 @@ class LivePaperTrader:
                     f"━━━━━━━━━━━━━━━━━━━━━━\n"
                     f"⏰ *Current Time:* {now.strftime('%I:%M:%S %p')} IST\n"
                     f"📅 *Date:* {now.strftime('%A, %d-%b-%Y')}\n\n"
-                    f"Market opens at 09:15:00 AM IST. Bot is standing by across Options (S1-S2) & NIFTY Futures (F1)! 🔔",
+                    f"Market opens at 09:15:00 AM IST. Paper runner is standing by for the selected strategies. 🔔",
                     alert_key=f"PREMARKET:{now.date()}"
                 )
                 time.sleep(max(1.0, wait_secs))
@@ -1123,7 +1124,14 @@ class LivePaperTrader:
             if f1_open else "   ⚪ *Overnight Position:* Flat (Watching next 15m cross)\n"
         )
 
-        send_telegram_alert(
+        if self.target_strategy == "portfolio":
+            send_telegram_alert(
+                f"NF-OP-ANT · PAPER ONLY · P1–P4 · {ist_now:%H:%M:%S} IST\n"
+                f"{os.getenv('NFOP_SESSION','local').title()} session · Real orders disabled.\n"
+                "Futures F1 is off in this workflow.",
+                alert_key=f"PORTFOLIO:{today_date}:{os.getenv('NFOP_SESSION','local')}")
+        else:
+            send_telegram_alert(
             f"🚀 *Trading Bot Woke Up (NIFTY Portfolio P1-P4 + Futures F1 Active)*\n"
             f"━━━━━━━━━━━━━━━━━━━━━━\n"
             f"⏰ *Session Time:* {ist_now.strftime('%I:%M:%S %p')} IST\n"
@@ -1142,6 +1150,7 @@ class LivePaperTrader:
             force=False
         )
 
+        df_all = pd.DataFrame()
         next_retry = time.monotonic() + 300
         eod_cutoff = dtime(15, 16) if config.PORTFOLIO_ENABLED else dtime(15, 5)
         self.loop_start_mono = time.monotonic()
@@ -1163,7 +1172,13 @@ class LivePaperTrader:
 
             # 1. Sync live candles from Angel One SmartAPI
             try:
-                if self.smart_api:
+                # Startup, five-minute checkpoints and every entry boundary. Exit monitoring
+                # uses the independent option feed between spot reads.
+                decision = any(entry_due(k,ist_now) for k in ("p1","p2","p3","p4"))
+                if (self.target_strategy == "portfolio" and self.feed and not df_all.empty
+                        and not decision and ist_now.minute % 5):
+                    pass
+                elif self.smart_api:
                     df_all = sync_and_update_candles(self.feed or self.smart_api, CANDLE_FILE, "99926000",
                                                      refresh_overlap=True)
                 else:
@@ -1511,7 +1526,7 @@ class LivePaperTrader:
             elif (get_ist_now()-boundary).total_seconds() >= config.PAPER_MAX_ENTRY_SECONDS:
                 event["reason"],warn = "Entry window elapsed",True
             elif frame.empty or last not in frame.attrs.get("confirmed",set()):
-                event["reason"],warn = "Signal candle not confirmed",True
+                event["reason"],warn = "Signal candle not confirmed · "+feed.spot_status,True
             else:
                 required = pd.date_range(boundary.replace(hour=9,minute=15),last,freq="min")
                 if not required.isin(frame.timestamp).all():
@@ -1534,6 +1549,7 @@ class LivePaperTrader:
             raise
         finally:
             if feed:
+                event["spot_status"] = feed.spot_status
                 event.update(requests=feed.requests-before[0],cache_hits=feed.hits-before[1],
                              throttles=feed.throttles-before[2])
             event["elapsed_ms"] = round((time.monotonic()-started)*1000)

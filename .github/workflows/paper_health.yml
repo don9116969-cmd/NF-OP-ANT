@@ -1,4 +1,8 @@
 name: Check NF-OP-ANT paper trading
+run-name: ${{ (inputs.closing_report || github.event.schedule == '50 10 * * 1-5') && 'Paper closing audit' || 'Paper health check' }}
+concurrency:
+  group: paper-health
+  cancel-in-progress: false
 on:
   schedule:
     - cron: '50 3 * * 1-5'
@@ -7,6 +11,10 @@ on:
     - cron: '50 10 * * 1-5'
   workflow_dispatch:
     inputs:
+      closing_report:
+        description: Send the closing audit after market close
+        type: boolean
+        default: false
       send_confirmation:
         description: Send one marked Telegram monitoring test
         type: boolean
@@ -30,8 +38,9 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install requests
-      - name: Check runner and report on the requested date only
+      - name: Check active and completed paper sessions
         env:
+          CLOSING_REPORT: ${{ inputs.closing_report }}
           SEND_CONFIRMATION: ${{ inputs.send_confirmation }}
           CHECK_TIME: ${{ github.event.schedule }}
           GH_TOKEN: ${{ github.token }}

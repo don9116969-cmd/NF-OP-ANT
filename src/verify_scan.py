@@ -8,6 +8,7 @@ from src.data.paper_depth import ist_now
 from src.data.real_option_feed import get_option_contract_by_rank
 from src.data.session_feed import CandleFeed
 from src.strategies.portfolio_p3_ibs_swing import evaluate_p3_entry
+from src.strategies.portfolio_p1_st_pm import evaluate_p1_entry
 from src.strategies.portfolio_p4_ampb_am import evaluate_p4_entry
 from src.strategies.portfolio_p2_ema_swing import evaluate_p2_entry
 from config import config
@@ -56,7 +57,13 @@ def verify_scan(api):
     history = history[(history.timestamp < pd.Timestamp(opening).normalize()) &
                       (history.timestamp > opening-timedelta(days=111))]
     complete = pd.concat([history,frame],ignore_index=True)
-    for hour,minute,fn in [(10,15,evaluate_p4_entry),(10,35,evaluate_p4_entry),(15,0,evaluate_p2_entry)]:
+    from src.scan_report import expected
+    evaluators = {"p1":evaluate_p1_entry,"p2":evaluate_p2_entry,"p4":evaluate_p4_entry}
+    for slot,minute_str in expected(str(now.date())):
+        if slot == "p3":
+            continue
+        fn = evaluators[slot]
+        hour,minute = map(int,minute_str.split(":"))
         boundary = decision.replace(hour=hour,minute=minute)
         started = time.monotonic()
         def replay_clock():

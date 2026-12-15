@@ -210,7 +210,7 @@ class FeedMonitor:
         minute = now.strftime("%H:%M")
         # End of the afternoon runner can precede 15:20.
         milestones = ("09:20","12:20") if s["session"] == "morning" else ("15:15",)
-        if DAY == DETAIL_DAY:
+        if DAY >= DETAIL_DAY:
             milestones = ("09:20","12:20","13:01") if s["session"] == "morning" else ("15:05","15:15")
         due = [m for m in milestones if m <= minute and m not in self.sent]
         if not due:
@@ -221,7 +221,7 @@ class FeedMonitor:
         lines += reconcile(orders(DATA/"paper_orders.jsonl"))
         scans = orders(DATA/"paper_scans.jsonl")
         lines.append(f"Session checks {len(scans)} · warnings {sum(bool(e.get('warning')) for e in scans)}")
-        if DAY == DETAIL_DAY and minute >= "10:05":
+        if DAY >= DETAIL_DAY and minute >= "10:05":
             lower = self.start_time.strftime("%H:%M") if s["session"] == "afternoon" else "09:15"
             if self.sent:
                 lower = max(lower, (datetime.strptime(max(self.sent),"%H:%M")+timedelta(minutes=1)).strftime("%H:%M"))
@@ -320,7 +320,7 @@ def final_report(runs):
             if s.get("unsent"):
                 lines.append("Undelivered monitoring warnings")
     counts = Counter(e["slot"] for e in scans)
-    lines.append("Evaluations " + " · ".join(f"{slot.upper()} {counts[slot]}" for slot in SLOTS))
+    lines.append("Window records (including failures) " + " · ".join(f"{slot.upper()} {counts[slot]}" for slot in SLOTS))
     if any(counts[s] < n for s,n in {"p1":10, "p4":14, "p2":1, "p3":1}.items()):
         lines.append("Missing evaluation windows. Expected P1/P2/P3/P4 counts 10/1/1/14.")
     for event in [e for e in scans if e.get("warning")][-5:]:
@@ -344,13 +344,14 @@ def final_report(runs):
     saved += [p["entry_order"]["order_id"] for p in positions if p.get("entry_order",{}).get("filled_at","").startswith(DAY)]
     if Counter(saved) != Counter(e["order_id"] for e in events if e["status"] == "FILLED"):
         lines.append("Check archived fills against saved positions and journal")
-    if DAY == DETAIL_DAY:
+    if DAY >= DETAIL_DAY:
         lines.extend(report(DAY,scans))
     return "\n".join(lines)
 
 
 def watch():
-    verify = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    closing = os.getenv("CLOSING_REPORT") == "true"
+    verify = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and not closing
     if verify:
         telegram()  # getChat only by default
         day_runs()
@@ -361,14 +362,22 @@ def watch():
             print("Telegram accepted the monitoring confirmation")
         print("Telegram chat, Actions access and journal checks passed")
         return
-    if os.environ.get("GITHUB_EVENT_NAME") != "schedule" or str(now_ist().date()) != DAY:
+    if (not closing and os.environ.get("GITHUB_EVENT_NAME") != "schedule") or str(now_ist().date()) != DAY:
         return
     if not is_trading_day(now_ist().date()):
         return
-    slot = os.environ["CHECK_TIME"]
+    slot = "50 10 * * 1-5" if closing else os.environ["CHECK_TIME"]
     try:
         runs = day_runs()
         if slot == "50 10 * * 1-5":
+            if now_ist().hour < 15:
+                raise RuntimeError("Too early for closing report")
+            if os.getenv("GITHUB_RUN_ID"):
+                previous = github("actions/workflows/paper_health.yml/runs?branch=main&created="+DAY)
+                if any(r.get("display_title") == "Paper closing audit" and r.get("conclusion") == "success"
+                       for r in previous["workflow_runs"]):
+                    print("Closing audit already delivered")
+                    return
             message = final_report(runs)
         elif not "09:15" <= now_ist().strftime("%H:%M") < "15:16":
             return

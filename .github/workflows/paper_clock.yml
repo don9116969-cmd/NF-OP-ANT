@@ -1,0 +1,65 @@
+name: Paper session clock
+run-name: Paper clock ${{ inputs.day }} · ${{ inputs.mode }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Use first only to bootstrap the clock. Verify does not launch a trading session.
+        type: choice
+        options: [verify, first, next]
+        default: verify
+      day:
+        description: Target session date in IST (YYYY-MM-DD)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: paper-clock-${{ inputs.mode == 'verify' && 'test' || inputs.day }}
+  cancel-in-progress: false
+
+jobs:
+  start:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.mode == 'verify' && 'paper-clock-test' || inputs.mode == 'first' && 'paper-start-first' || 'paper-start-next' }}
+    timeout-minutes: 90
+    outputs:
+      trading: ${{ steps.plan.outputs.trading }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: main
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_DAY: ${{ inputs.day }}
+          CLOCK_MODE: ${{ inputs.mode }}
+        run: python3 -m src.paper_clock start
+  follow:
+    if: always() && github.ref == 'refs/heads/main' && inputs.mode != 'verify' && needs.start.outputs.trading == 'true'
+    needs: start
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - phase: afternoon
+            delay: paper-second-session
+          - phase: close
+            delay: paper-audit-close
+    runs-on: ubuntu-latest
+    environment: ${{ matrix.delay }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: main
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_DAY: ${{ inputs.day }}
+        run: python3 -m src.paper_clock ${{ matrix.phase }}

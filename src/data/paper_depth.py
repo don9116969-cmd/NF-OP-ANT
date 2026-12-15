@@ -67,6 +67,8 @@ class MarketDepth:
         self.fetch = api.getMarketData
         self.tokens = set()
         self.latest = {}
+        self.trades = {}
+        self.boundaries = {}
         self.condition = threading.Condition()
         self.stop = threading.Event()
         self.connected = threading.Event()
@@ -86,6 +88,43 @@ class MarketDepth:
     def subscribe(self, tokens):
         with self.condition:
             self.tokens.update(str(t) for t in tokens if str(t).isdigit())
+
+    def boundary_price(self, token, end):
+        """Require a trade at the minute end and a subsequent tick that confirms its boundary.
+
+        The post-boundary packet is only a continuity check. Its price is never used.
+        """
+        boundary = end + timedelta(minutes=1)
+        with self.condition:
+            pair = self.boundaries.get(str(token))
+        if not pair:
+            return None
+        before, after = pair
+        stamp, price, trade, volume = before
+        if (not boundary-timedelta(seconds=2) <= stamp < boundary <= after[0] < boundary+timedelta(seconds=3)
+                or not end <= trade <= stamp or not 0 < volume <= after[3] or price <= 0):
+            return None
+        # If the first next-minute snapshot still refers to a prior trade it must agree.
+        if after[2] < boundary and (after[2] != trade or after[1] != price or after[3] != volume):
+            return None
+        return price
+
+    def observe_trade(self, packet, quote):
+        price = struct.unpack_from("<q",packet,43)[0]/100
+        volume = struct.unpack_from("<q",packet,67)[0]
+        raw = struct.unpack_from("<q",packet,123)[0]
+        if raw <= 0 or price <= 0 or volume <= 0:
+            return
+        try:
+            trade = datetime.fromtimestamp(raw/1000 if raw > 10**11 else raw,IST).replace(tzinfo=None)
+        except (OverflowError,ValueError,OSError):
+            return
+        sample = (quote.timestamp,price,trade,volume)
+        prev = self.trades.get(quote.token)
+        if prev and prev[0].replace(second=0,microsecond=0) < quote.timestamp.replace(second=0,microsecond=0):
+            self.boundaries[quote.token] = (prev,sample)
+        self.trades[quote.token] = sample
+
 
     def _stream(self, headers):
         import websocket
@@ -128,11 +167,15 @@ class MarketDepth:
                                 with self.condition:
                                     prev = self.latest.get(quote.token)
                                     if not prev or quote.timestamp >= prev.timestamp:
+                                        self.observe_trade(data, quote)
                                         self.latest[quote.token] = quote
                                         self.condition.notify_all()
             except Exception as exc:
                 print("[PAPER] Depth reconnect:", type(exc).__name__)
             finally:
+                with self.condition:
+                    self.trades.clear()
+                    self.boundaries.clear()
                 self.connected.clear()
                 self.socket = None
             self.stop.wait(3)

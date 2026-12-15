@@ -673,11 +673,14 @@ def select_real_portfolio_strike(
     from src.data.session_feed import CandleFeed
     chain = None
     if require_live_contract and isinstance(api, CandleFeed):
-        chain = api.chain(target_date,strikes_to_scan,opt_u,expiry_rank,t_start,t_end)
+        chain = api.chain(target_date,strikes_to_scan,opt_u,expiry_rank,t_start,t_end,
+                          target=target_prem,floor=min_prem,budget=max_budget)
         if not chain:
             return None
     for k in strikes_to_scan:
         if chain is not None:
+            if k not in chain:
+                continue
             df_opt, sym, feed_lbl, contract = chain[k]
         elif candles_override is not None:
             df_opt = candles_override.get((int(k), opt_u), pd.DataFrame())

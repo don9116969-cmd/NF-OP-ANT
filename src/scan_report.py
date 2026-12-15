@@ -24,7 +24,7 @@ def report(day, scans, start="00:00", end="23:59"):
     for event in scans:
         if event["time"][:10] == day:
             records[event["slot"],event["time"][11:16]].append(event)
-    lines, seen, total = [], 0, 0
+    lines, seen, total, warnings = [], 0, 0, 0
     for slot,minute in expected(day):
         if not start <= minute <= end:
             continue
@@ -34,11 +34,12 @@ def report(day, scans, start="00:00", end="23:59"):
             detail = "MISSING · no scan record"
         else:
             seen += 1
+            warnings += int(any(e.get('warning') for e in rows))
             detail = " / ".join(dict.fromkeys(e["reason"] for e in rows))
             if len(rows) > 1:
                 detail += f" ({len(rows)} records)"
         lines.append(f"{minute} {slot.upper()} · {detail}")
-    return [f"Decision records {seen}/{total} · IST",*lines]
+    return [f"Decision records {seen}/{total} · warnings {warnings} · missing {total-seen} · IST",*lines]
 
 
 def pullback_reason(row):
