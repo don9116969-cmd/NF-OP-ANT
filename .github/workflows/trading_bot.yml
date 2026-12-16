@@ -96,10 +96,16 @@ jobs:
               raise RuntimeError("Workflow identity check failed")
           sha = os.environ["GITHUB_SHA"]
           context = "paper/handoff-test"
-          s.api("statuses/"+sha,dict(state="success",context=context,description="Offline handover tests passed"))
-          rows = s.api("commits/"+sha+"/statuses?per_page=10")
-          if not any(r["context"] == context for r in rows):
-              raise RuntimeError("Cannot retrieve handover status")
+          import time
+          written = s.api("statuses/"+sha,dict(state="success",context=context,description="Offline handover tests passed"))
+          # Wait for the exact new status to appear in the commit listing.
+          for delay in (0, 1, 2, 4, 8):
+              time.sleep(delay)
+              rows = s.api("commits/"+sha+"/statuses?per_page=100")
+              if any(r["id"] == written["id"] and r["context"] == context and r["state"] == "success" for r in rows):
+                  break
+          else:
+              raise RuntimeError("Cannot retrieve this run's handover status")
           print("Handover communication verified. No session claimed.")
           PY
 
