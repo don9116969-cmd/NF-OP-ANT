@@ -452,8 +452,8 @@ def refresh_markdown_journal():
                 f.write(f"| **{ar['strategy']}** | `{ar['side']}` | {ar['strike']} | {ar['entry_time']} | {ar['entry_p']} | {ar['tgt']} | {ar['sl']} | {ar['cost']} | `{ar['status']}` |\n")
             f.write("\n")
         else:
-            f.write("> ℹ️ **No active open positions currently in-flight.**  \n")
-            f.write("> *Bot is actively scanning 1-minute Options & 15-minute NIFTY Futures candles.*\n\n")
+            f.write("> No open positions recorded.\n")
+            f.write("> See the session audit for scanner coverage.\n\n")
 
         f.write("---\n\n")
 
@@ -503,7 +503,7 @@ def refresh_markdown_journal():
                 )
             f.write("\n")
         else:
-            f.write("*No closed Futures trades logged yet (watching 15m SMA 10/30 crossover with RSI 50 filter).*\n\n")
+            f.write("*No closed futures trades recorded.*\n\n")
 
         f.write("---\n\n")
 
@@ -530,7 +530,7 @@ def refresh_markdown_journal():
                 f.write(f"| {r['date']} | {r['strategy']} | {r['leg']} | {r['strike']} | {r['entry_time']} | {r['exit_time']} | ₹{float(r['entry_p']):.2f} | ₹{float(r['exit_p']):.2f} | ₹{float(r['capital_used']):.2f} | {net_str} | {r['exit_reason']} | {r['data_feed']} |\n")
             f.write("\n")
         else:
-            f.write("*No closed option trades logged yet.*\n\n")
+            f.write("*No closed option trades logged yet.*\n")
 
 def auto_catchup_missing_trading_days(api, df_all: pd.DataFrame, df_bn: pd.DataFrame, up_to_date=None) -> List[str]:
     """

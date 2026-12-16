@@ -24,7 +24,11 @@ class PaperDepthTests(unittest.TestCase):
         os.chdir(tmp.name)
         Path("data").mkdir()
         self.enterContext(patch.multiple(journal, DATA_DIR="data", TRADE_JOURNAL_CSV="data/trade_journal.csv",
-                                         LEDGER_CSV="data/ledger.csv"))
+                                         TRADE_JOURNAL_MD="data/trade_journal.md",
+                                        ACTIVE_POSITIONS_JSON="data/active_positions.json",
+                                        FUTURES_JOURNAL_CSV="data/futures_journal.csv",
+                                        FUTURES_STATE_JSON="data/futures_state.json",
+                                        LEDGER_CSV="data/ledger.csv"))
         self.enterContext(patch.dict(os.environ, {"STOP_PAPER":"0"}))
         self.now = datetime(2026, 12, 11, 15, 0, 2)
         self.api = Mock()

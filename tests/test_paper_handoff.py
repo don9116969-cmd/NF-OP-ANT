@@ -37,6 +37,10 @@ class HandoffTests(unittest.TestCase):
         self.root=Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(chdir(self.root))
         self.enterContext(patch.multiple(journal, DATA_DIR="data", TRADE_JOURNAL_CSV="data/trade_journal.csv",
+                                        TRADE_JOURNAL_MD="data/trade_journal.md",
+                                        ACTIVE_POSITIONS_JSON="data/active_positions.json",
+                                        FUTURES_JOURNAL_CSV="data/futures_journal.csv",
+                                        FUTURES_STATE_JSON="data/futures_state.json",
                                         LEDGER_CSV="data/ledger.csv"))
         for name in ("send_trade_exit_alert","refresh_markdown_journal","git_sync_push"):
             self.enterContext(patch.object(live,name,return_value=True))
@@ -102,6 +106,7 @@ class HandoffTests(unittest.TestCase):
                 if folder=="morning":
                     Path("data").mkdir()
                     Path("data/active_positions.json").write_text("{}")
+                    Path("data/trade_journal.md").write_text("prior session")
                     h.git("add","data")
                     h.git("commit","-m","seed")
                     h.git("push","origin","main")
@@ -143,6 +148,7 @@ class HandoffTests(unittest.TestCase):
         self.trader._paper_wait=Mock()
         def exchange(_):
             with chdir(self.root/"morning"):
+                Path("data/trade_journal.md").write_text("morning summary")
                 self.assertTrue(self.a.release(self.trader,self.now))
             self.feed.transfer["42"].extend([(self.now-timedelta(seconds=.1),81),
                                             (self.now+timedelta(seconds=.1),75),
@@ -153,6 +159,7 @@ class HandoffTests(unittest.TestCase):
             state=self.b.standby(standby)
         with chdir("afternoon"):
             self.assertEqual(state["owner"],"102-1")
+            self.assertEqual(Path("data/trade_journal.md").read_text(),"morning summary")
             self.assertFalse(Path("data/paper_orders.jsonl").exists())
             standby.init_today_state(day)
             self.assertEqual(standby.daily_trade_count["p1"],1)

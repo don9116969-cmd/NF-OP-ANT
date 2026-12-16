@@ -15,6 +15,7 @@ on:
 permissions:
   contents: read
   actions: write
+  statuses: read
 
 concurrency:
   group: paper-watch-${{ inputs.day }}-${{ inputs.arm }}
@@ -27,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: ${{ fromJSON(inputs.arm && '["start","standby","handover","report"]' || '["verify"]') }}
+        phase: ${{ fromJSON(inputs.arm && '["start","morning","standby","handover","afternoon","swings","report"]' || '["verify"]') }}
     environment: paper-watch-${{ matrix.phase }}
     timeout-minutes: 18
     steps:

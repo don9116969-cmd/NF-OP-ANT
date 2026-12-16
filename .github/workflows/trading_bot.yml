@@ -75,7 +75,12 @@ jobs:
 
       - name: Run offline regression checks
         run: |
-          python -m unittest discover -s tests -v
+          # Tests and their fixtures get a disposable tree without Git credentials or journal data.
+          suite=$(mktemp -d "$RUNNER_TEMP/paper-tests.XXXXXXXX")
+          git archive HEAD src tests config.py daily_result_checker.py live_paper_trader.py | tar -x -C "$suite"
+          (cd "$suite" && mkdir -p data && python -m unittest discover -s tests -v)
+          git diff --exit-code --quiet HEAD -- data
+          echo "Production data unchanged after isolated tests"
           python -c "from src.paper_execution import paper_only; paper_only(); print('PAPER guard passed. Real orders disabled.')"
 
       - name: Check handover coordination permissions

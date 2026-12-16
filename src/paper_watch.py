@@ -1,6 +1,7 @@
 """Independent, date-limited checks for the GitHub paper jobs. No broker credentials."""
 from datetime import date, datetime
 import json
+import base64
 import os
 import time
 
@@ -8,7 +9,30 @@ from src import cloud_health as health
 from src.paper_clock import dispatch
 from src.utils.market_calendar import is_trading_day
 
-TIMES = {"start":"09:03","standby":"12:48","handover":"13:07","report":"16:30"}
+TIMES = {"start":"09:03","morning":"10:20","standby":"12:48","handover":"13:07",
+         "afternoon":"13:20","swings":"15:06","report":"16:30"}
+
+
+def progress(phase, marker, runs, now):
+    owner = marker.get("owner")
+    run = next((r for r in runs if f"{r['id']}-{r['run_attempt']}" == owner),None)
+    if not run:
+        return "No current scanner owner.",True
+    statuses = health.github("commits/"+run["head_sha"]+"/statuses?per_page=30")
+    row = next((s for s in statuses if s["context"]=="paper/scanner/"+owner),None)
+    if not row:
+        return "No scanner heartbeat from the recorded owner.",True
+    stamp, counts, result = row["description"].split(" ",2)
+    if stamp == "-" or not 0 <= (now-datetime.fromisoformat(stamp)).total_seconds() < 150:
+        return "Scanner heartbeat is stale.",True
+    text = f"Last completed poll {stamp[11:19]} IST · P1/P2/P3/P4 clean checks {counts}."
+    if row["state"] != "success" or result != "ok":
+        return text+" Review "+result, "scanner stale" in result
+    p1,p2,p3,p4 = map(int,counts.split("/"))
+    if ((phase=="morning" and p4 < 2) or (phase=="afternoon" and p1 < 1)
+            or (phase=="swings" and (p1 < 6 or not p2 or not p3))):
+        return text+" Expected decisions missing or flagged. Review the scan archive.",False
+    return text+" Scanner, quotes and Telegram polling confirmed.",False
 
 
 def executing(runs):
@@ -28,7 +52,7 @@ def inspect(phase, active, marker):
     today = marker.get("day") == health.DAY
     owner = marker.get("owner") if today else None
     slot = marker.get("slot") if owner in active else None
-    if phase == "start":
+    if phase in ("start","morning"):
         if slot == "morning":
             return "Morning paper process running. Check the opening feed report for live quotes.",False
         return "Morning startup unconfirmed.",True
@@ -38,8 +62,7 @@ def inspect(phase, active, marker):
         return "Morning process running. Afternoon standby missing.",True
     if slot == "afternoon":
         if marker.get("previous"):
-            return (f"Afternoon process running. Transfer recorded for {len(marker.get('orders',[]))} "
-                    "positions. Check the takeover message for quote coverage."),False
+            return f"Transfer recorded for {len(marker.get('orders',[]))} positions.",False
         return "Afternoon process running. Normal handover unconfirmed. Review coverage.",False
     if slot == "morning" and active - {owner}:
         return "Handover delayed. Morning still owns the journal, standby running.",False
@@ -55,12 +78,22 @@ def check(phase):
         health.telegram(health.final_report(health.day_runs()))
         print("Backup closing audit accepted by Telegram")
         return
-    path = health.DATA/"paper_shift.json"
-    marker = json.loads(path.read_text(encoding="utf8")) if path.exists() else {}
-    message, recover = inspect(phase,executing(health.day_runs()),marker)
-    if recover:
+    # The workflow checkout may predate the transfer by several minutes.
+    runs = health.day_runs()
+    active = executing(runs)
+    marker = {}
+    if active:
+        raw = health.github("contents/data/paper_shift.json?ref=main")
+        marker = json.loads(base64.b64decode(raw["content"]))
+    message, recover = inspect(phase,active,marker)
+    if phase not in ("start","standby") and not recover:
+        detail,recover = progress(phase,marker,runs,health.now_ist())
+        message = (message+" " if phase=="handover" else "")+detail
+    if phase=="standby" or recover:
+        # A spare waits behind the current job in its serialized lane. It cannot
+        # claim a still-running owner's positions. A clean checkout retries on failure.
         dispatch("trading_bot.yml",verify_only="false")
-        message += " Requested a backup paper runner. Startup still needs confirmation."
+        message += " Requested a backup paper runner."
     health.telegram(f"NF-OP-ANT · PAPER · {health.now_ist():%H:%M} IST · {message}")
 
 
@@ -71,6 +104,7 @@ def main():
         raise RuntimeError("Not a trading day")
     if phase == "verify":
         health.telegram()
+        health.github("commits/main/statuses?per_page=1")
         health.report_delivered()
         health.final_report(health.day_runs())
         print("Telegram access, Actions archives and complete report generation verified without sending.")
@@ -83,7 +117,8 @@ def main():
         time.sleep(delay)
     current = health.now_ist()
     if current.date() != day or (phase != "report" and current.strftime("%H:%M") >=
-                                {"start":"12:23","standby":"13:07","handover":"15:15"}[phase]):
+                                {"start":"10:20","morning":"12:23","standby":"13:07","handover":"13:20",
+                                 "afternoon":"15:00","swings":"15:15"}[phase]):
         raise RuntimeError("Stale paper check")
     try:
         check(phase)

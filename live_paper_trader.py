@@ -124,6 +124,7 @@ class LivePaperTrader:
         self.feed = None
         self.last_scan = {}
         self.last_poll = None
+        self.completed_poll = None
         self.replay_mode = False
         self.p3_entered_today_date = None
 
@@ -1122,7 +1123,7 @@ class LivePaperTrader:
             message = resume(self,self.receipt) if self.receipt else None
             if not self.receipt.get("previous"):
                 self._warm_depth(today_date)
-            self.health_monitor = start_monitor(self.broker.depth)
+            self.health_monitor = start_monitor(self.broker.depth,self)
             if message:
                 print("[HANDOFF]",message)
                 if self.health_monitor:
@@ -1261,11 +1262,17 @@ class LivePaperTrader:
                                     self.health_monitor.warn(f"{slot.upper()} {missed:%H:%M} IST missed poll. No backfill.")
                         missed += timedelta(minutes=1)
                 self.last_poll = minute
+                complete = True
                 for p_key in run_keys:
                     try:
                         self._scan_pillar(p_key, df_all, today_date, eval_now, spot)
                     except Exception as e:
-                        print(f"[WARN] Portfolio {p_key.upper()} live error: {e}")
+                        complete = False
+                        print(f"[WARN] Portfolio {p_key.upper()} live error: {type(e).__name__}")
+                        if self.health_monitor:
+                            self.health_monitor.warn(f"{p_key.upper()} scan exception at {minute:%H:%M} IST")
+                if complete:
+                    self.completed_poll = minute
 
             run_legacy_s1 = (self.target_strategy in ["s1", "directional"]) or (config.LEGACY_OPTIONS_ENABLED_IN_ALL and self.target_strategy in ["all", "options"])
             if config.S1_ENABLED and run_legacy_s1 and not df_bn.empty:

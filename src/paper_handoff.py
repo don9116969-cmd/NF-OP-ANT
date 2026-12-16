@@ -131,18 +131,28 @@ class Shift:
     def standby(self, trader):
         """Prepare before 13:02. No orders, Telegram polling or journal writes here."""
         last_ready = last_check = 0.
+        failures = 0
         depth = None
         while ist_now().time() < time(15,16) and str(ist_now().date()) == self.day:
             try:
                 state = refresh()
-            except subprocess.SubprocessError:
-                # Keep receiving bids through a temporary fetch failure.
+            except subprocess.SubprocessError as exc:
+                failures += 1
+                cmd = getattr(exc, "cmd", [])
+                step = cmd[1] if len(cmd) > 1 and cmd[1] in ("merge","fetch","rev-parse") else "sync"
+                print(f"[HANDOFF] {step} failed, attempt {failures}/4")
+                if failures >= 4:
+                    raise RuntimeError("Standby cannot synchronize. Releasing lane for clean backup.") from exc
                 clock.sleep(2)
                 continue
+            failures = 0
             now = ist_now()
             if state.get("day") != self.day:
                 raise RuntimeError("Session changed during standby")
             if state["owner"] == self.identity:
+                if state.get("slot") != "afternoon" or not state.get("previous"):
+                    raise RuntimeError("Invalid transfer receipt")
+                print("[HANDOFF] Afternoon received the checkpoint")
                 return state
             if clock.monotonic()-last_check > 25 or not last_check:
                 last_check = clock.monotonic()

@@ -160,6 +160,53 @@ class FeedMonitor:
         self.thread = threading.Thread(target=self.run, daemon=True, name="paper-health")
         self.stats["held_books"] = {}
         self.stale = set()
+        self.runner = None
+        self.last_sent = None
+        self.last_issue = None
+
+    def heartbeat(self, now):
+        """Only the strategy loop advances completed_poll. This worker only reports it."""
+        import time
+        trader = self.runner
+        if not trader or not trader.shift:
+            return
+        listener = getattr(trader,"tg_thread",None)
+        stop = getattr(trader,"tg_stop",None)
+        if trader.shift.transferred or (stop and stop.is_set()):
+            return
+        if not listener or not listener.is_alive():
+            from src.notifications.telegram_interactive_bot import start_interactive_bot_daemon
+            trader.tg_thread,trader.tg_stop = start_interactive_bot_daemon(api=trader.smart_api)
+            self.warn("Restarted the Telegram command listener. Awaiting a successful poll.")
+            return
+        last = getattr(stop,"last_poll_ok",None)
+        poll = trader.completed_poll
+        if (now-self.start_time).total_seconds() < 40 and (not poll or not last):
+            return
+        issues = []
+        if not poll or not 0 <= (now-poll).total_seconds() < 145:
+            issues.append("scanner stale")
+        if not last or time.monotonic()-last > 45:
+            issues.append("Telegram polling stale")
+        if self.stale or not self.depth.connected.is_set() or self.empty_samples:
+            issues.append("quotes unconfirmed")
+        issue = ", ".join(issues)
+        if issue != self.last_issue:
+            if issue or self.last_issue is not None or trader.receipt:
+                self.warn(issue or f"Scanner and Telegram polling confirmed at {now:%H:%M:%S} IST.")
+            self.last_issue = issue
+        key = (poll,issue)
+        if self.last_sent == key:
+            return
+        scans = orders(DATA/"paper_scans.jsonl")
+        counts = Counter(s["slot"] for s in scans if s["time"].startswith(DAY) and not s.get("warning"))
+        good = "/".join(str(counts[s]) for s in SLOTS)
+        desc = f"{poll.isoformat() if poll else '-'} {good} {issue or 'ok'}"
+        trader.shift.api("statuses/"+os.environ["GITHUB_SHA"],dict(
+            state="failure" if issue else "success",
+            context="paper/scanner/"+trader.shift.identity,description=desc))
+        self.last_sent = key
+        self.stats["last_heartbeat"] = desc
 
     def check_positions(self, now):
         path = DATA/"active_positions.json"
@@ -240,6 +287,11 @@ class FeedMonitor:
             telegram("NF-OP-ANT · No fresh two-sided WebSocket quotes in six consecutive checks. "
                      "Check feed and subscriptions. Paper fills still require valid depth.")
             self.warned = True
+        try:
+            self.heartbeat(now)
+        except Exception as exc:
+            self.stats["report_errors"] += 1
+            print("[HEALTH] Heartbeat failed",type(exc).__name__)
         minute = now.strftime("%H:%M")
         # End of the afternoon runner can precede 15:20.
         milestones = ("09:20","12:20") if s["session"] == "morning" else ("15:15",)
@@ -304,10 +356,11 @@ class FeedMonitor:
         (DATA/"paper_health.json").write_text(json.dumps(self.stats),encoding="utf8")
 
 
-def start_monitor(depth):
+def start_monitor(depth,runner=None):
     if (os.getenv("NFOP_SESSION") in ("morning","afternoon") and str(now_ist().date()) == DAY
             and os.getenv("GITHUB_EVENT_NAME") in ("schedule","workflow_dispatch")):
         monitor = FeedMonitor(depth)
+        monitor.runner = runner
         monitor.thread.start()
         return monitor
 
@@ -359,6 +412,8 @@ def final_report(runs):
                 lines.append(s["handoff"])
             elif s["session"] == "afternoon":
                 lines.append("No verified takeover receipt. Review session continuity.")
+            if s.get("last_heartbeat"):
+                lines.append("Last scanner check (P1/P2/P3/P4) · "+s["last_heartbeat"])
             if s.get("end"):
                 lines.append(f"{s['session']} · {s['outcome']} at {s['end'][11:19]} IST")
             for key,book in s.get("held_books",{}).items():
@@ -419,8 +474,13 @@ def final_report(runs):
 
 def report_delivered():
     previous = github("actions/workflows/paper_health.yml/runs?branch=main&created="+DAY)
-    return any(r.get("display_title") == "Paper closing audit" and r.get("conclusion") == "success"
-               for r in previous["workflow_runs"])
+    for r in previous["workflow_runs"]:
+        if r.get("display_title") != "Paper closing audit" or r.get("conclusion") != "success":
+            continue
+        started = datetime.fromisoformat(r["run_started_at"].replace("Z","+00:00")).astimezone(IST)
+        if str(started.date()) == DAY and started.hour >= 16:
+            return True
+    return False
 
 
 def watch():
@@ -441,11 +501,12 @@ def watch():
     if not is_trading_day(now_ist().date()):
         return
     slot = "50 10 * * 1-5" if closing else os.environ["CHECK_TIME"]
+    if slot == "50 10 * * 1-5" and now_ist().hour < 16:
+        print("Ignoring early closing trigger. The regular audit remains due.")
+        return
     try:
         runs = day_runs()
         if slot == "50 10 * * 1-5":
-            if now_ist().hour < 15:
-                raise RuntimeError("Too early for closing report")
             if os.getenv("GITHUB_RUN_ID") and report_delivered():
                 print("Closing audit already delivered")
                 return

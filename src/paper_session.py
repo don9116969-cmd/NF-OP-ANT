@@ -46,7 +46,7 @@ def main():
         else:
             trader.handoff_time = time(13,2) if slot=="morning" else None
         trader.run()
-        outcome = "handed off" if shift and shift.transferred else "ended"
+        outcome = "published the checkpoint, awaiting scanner confirmation" if shift and shift.transferred else "ended"
     finally:
         if shift and shift.transferred:
             with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf8") as stream:

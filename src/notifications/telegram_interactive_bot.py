@@ -157,18 +157,17 @@ def format_live_status_card(api=None) -> tuple[str, dict]:
             f"📅 *Date:* {ist_now.strftime('%A, %d-%b-%Y')}\n"
             f"💼 *Options Pool:* ₹0.00 / ₹{config.INITIAL_CAPITAL:,.2f}\n"
             f"⚡ *Futures Pool:* Flat / ₹{config.FUTURES_INITIAL_CAPITAL:,.2f}\n"
-            f"🛡️ *State:* `Standby & Monitoring Live Candles`\n"
+            f"🛡️ *State:* `No open trade`\n"
             f"━━━━━━━━━━━━━━━━━━━━━━\n"
             f"📈 *Today's Session So Far:*\n"
             f"{today_perf_str}"
             f"━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"Active Strategies Monitored:\n"
+            f"Configured options strategies\n"
             f"• P1: {config.P1_STRATEGY_NAME} (SL -{int(config.P1_SL_PCT*100)}%, TP +{int(config.P1_TARGET_PCT*100)}%)\n"
             f"• P2: {config.P2_STRATEGY_NAME} (1D Swing, SL -{int(config.P2_SL_PCT*100)}%, TP +{int(config.P2_TARGET_PCT*100)}%)\n"
             f"• P3: {config.P3_STRATEGY_NAME} (3D Swing, SL -{int(config.P3_SL_PCT*100)}%, TP +{int(config.P3_TARGET_PCT*100)}%)\n"
             f"• P4: {config.P4_STRATEGY_NAME} (SL -{int(config.P4_SL_PCT*100)}%, TP +{int(config.P4_TARGET_PCT*100)}%)\n"
-            f"• Futures F1: {config.F1_STRATEGY_NAME} (2.0x ATR SL, Overnight ON)\n\n"
-            f"🔔 *Instant alert will fire the exact second a trade enters!*"
+            f"\n{runtime_status()}"
         )
         return msg, inline_kb
 
@@ -745,6 +744,12 @@ def answer_callback_query(callback_query_id: str, text: str = "") -> bool:
     except Exception:
         return False
 
+def runtime_status():
+    if not os.getenv("PAPER_LANE"):
+        return "See the session monitor for live scan coverage."
+    return "Paper P1–P4 · Futures F1 off · Real orders disabled. See the latest scanner report."
+
+
 def handle_incoming_update(update: dict, api=None):
     """Processes a single incoming Telegram update (Message or Inline Button Callback)."""
     token = get_telegram_token()
@@ -909,6 +914,8 @@ def run_telegram_polling_loop(api=None, stop_event: threading.Event = None):
             r = requests.get(url, params=params, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
             if r.status_code == 200:
                 data = r.json()
+                if data.get("ok") and stop_event is not None:
+                    stop_event.last_poll_ok = time.monotonic()
                 if data.get("ok") and data.get("result"):
                     for update in data["result"]:
                         offset = update["update_id"] + 1
@@ -925,6 +932,7 @@ def run_telegram_polling_loop(api=None, stop_event: threading.Event = None):
 def start_interactive_bot_daemon(api=None) -> tuple[threading.Thread, threading.Event]:
     """Starts the interactive bot listener in a background daemon thread."""
     stop_event = threading.Event()
+    stop_event.last_poll_ok = None
     thread = threading.Thread(target=run_telegram_polling_loop, kwargs={"api": api, "stop_event": stop_event}, daemon=True)
     thread.start()
     return thread, stop_event

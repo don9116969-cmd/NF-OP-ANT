@@ -44,13 +44,12 @@ class PortfolioP1P4Tests(unittest.TestCase):
         os.chdir(self.tmp.name)
         os.makedirs("data", exist_ok=True)
         os.makedirs("data/alerts", exist_ok=True)
-        notifier.SENT_ALERTS_FILE = os.path.join(self.tmp.name, "data", "sent_alerts.json")
-        journal_manager.DATA_DIR = os.path.join(self.tmp.name, "data")
-        journal_manager.TRADE_JOURNAL_CSV = os.path.join(self.tmp.name, "data", "trade_journal.csv")
-        journal_manager.TRADE_JOURNAL_MD = os.path.join(self.tmp.name, "data", "trade_journal.md")
-        journal_manager.LEDGER_CSV = os.path.join(self.tmp.name, "data", "paper_trading_ledger.csv")
-        journal_manager.ACTIVE_POSITIONS_JSON = os.path.join(self.tmp.name, "data", "active_positions.json")
-        journal_manager.AUDITED_DAYS_JSON = os.path.join(self.tmp.name, "data", "audited_days.json")
+        folder = Path(self.tmp.name)/"data"
+        self.enterContext(patch.object(notifier, "SENT_ALERTS_FILE", str(folder/"sent_alerts.json")))
+        self.enterContext(patch.multiple(journal_manager, DATA_DIR=str(folder),
+            TRADE_JOURNAL_CSV=str(folder/"trade_journal.csv"), TRADE_JOURNAL_MD=str(folder/"trade_journal.md"),
+            LEDGER_CSV=str(folder/"paper_trading_ledger.csv"), ACTIVE_POSITIONS_JSON=str(folder/"active_positions.json"),
+            AUDITED_DAYS_JSON=str(folder/"audited_days.json")))
 
     def tearDown(self):
         os.chdir(self.orig_cwd)
