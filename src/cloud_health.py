@@ -28,12 +28,21 @@ DAY = str(now_ist().date())
 
 def telegram(message=None):
     if isinstance(message, list):
+        failures = 0
         for report_text in message:
-            telegram(report_text)
+            try:
+                telegram(report_text)
+            except RuntimeError:
+                failures += 1
+        if any("Audit incomplete (" in part for part in message):
+            raise RuntimeError("Incomplete account report. Retry the closing audit.")
+        if failures:
+            raise RuntimeError(f"Telegram failed to confirm {failures} portfolio reports")
         return
     if message and len(message) > 3600:
-        for part in chunks(message):
-            telegram(part)
+        title = message.split("\n",1)[0]
+        for number,part in enumerate(chunks(message,limit=3400),1):
+            telegram(f"{title[:120]} · continued {number}\n{part}" if number > 1 else part)
         return
     # Never print Telegram URLs, responses or exception strings containing credentials.
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
@@ -157,6 +166,24 @@ def reconcile(events, account="A"):
     return lines
 
 
+def scan_counts(account):
+    """Only count unique scheduled windows with a clean decision in this account."""
+    records = orders(DATA / filename("paper_scans.jsonl",account))
+    windows = set(expected(DAY))
+    totals = Counter()
+    clean = set()
+    for event in records:
+        if event["time"][:10] != DAY:
+            continue
+        key = (event["slot"],event["time"][11:16])
+        totals[key] += 1
+        if (key in windows and event.get("book","A") == account
+                and not event.get("warning") and event.get("reason")):
+            clean.add(key)
+    counts = Counter(slot for slot,minute in clean if totals[slot,minute] == 1)
+    return "/".join(str(counts[slot]) for slot in SLOTS)
+
+
 class FeedMonitor:
     """Sample the existing reader without blocking it or making a second connection."""
     def __init__(self, depth):
@@ -212,12 +239,9 @@ class FeedMonitor:
         key = (poll,issue)
         if self.last_sent == key:
             return
-        scans = orders(DATA/"paper_scans.jsonl")
-        counts = Counter(s["slot"] for s in scans if s["time"].startswith(DAY) and not s.get("warning"))
+        good = scan_counts("A")
         if getattr(trader,"shadow",None):
-            shadow = orders(DATA/"paper_scans_b.jsonl")
-            counts &= Counter(s["slot"] for s in shadow if s["time"].startswith(DAY) and not s.get("warning"))
-        good = "/".join(str(counts[s]) for s in SLOTS)
+            good += "|" + scan_counts("B")
         desc = f"{poll.isoformat() if poll else '-'} {good} {issue or 'ok'}"
         trader.shift.api("statuses/"+os.environ["GITHUB_SHA"],dict(
             state="failure" if issue else "success",
@@ -320,23 +344,29 @@ class FeedMonitor:
         due = [m for m in milestones if m <= minute and m not in self.sent]
         if not due:
             return
+        failures = []
         for account in accounts():
             if all((account,m) in self.delivered for m in due):
                 continue
-            lines = [f"📡 {LABEL[account]} · NF-OP-ANT · {DAY} {minute} IST · {s['session']}",
-                     "PAPER guard passed · real orders disabled", book,
-                     f"Checks with fresh quotes {s['fresh']}/{s['samples']}"]
-            lines += reconcile(orders(DATA/filename("paper_orders.jsonl",account)),account)
-            scans = orders(DATA/filename("paper_scans.jsonl",account))
-            lines.append(f"Session checks {len(scans)} · warnings {sum(bool(e.get('warning')) for e in scans)}")
-            if DAY >= DETAIL_DAY and minute >= "10:05":
-                lower = self.start_time.strftime("%H:%M") if s["session"] == "afternoon" else "09:15"
-                if self.sent:
-                    lower = max(lower, (datetime.strptime(max(self.sent),"%H:%M")+timedelta(minutes=1)).strftime("%H:%M"))
-                if any(lower <= event["time"][11:16] <= minute for event in scans) or "15:05" in due or "13:01" in due or "12:20" in due:
-                    lines.extend(report(DAY,scans,lower,minute))
-            telegram("\n".join(lines))
-            self.delivered.update((account,m) for m in due)
+            try:
+                lines = [f"📡 {LABEL[account]} · NF-OP-ANT · {DAY} {minute} IST · {s['session']}",
+                         "PAPER guard passed · real orders disabled", book,
+                         f"Checks with fresh quotes {s['fresh']}/{s['samples']}"]
+                lines += reconcile(orders(DATA/filename("paper_orders.jsonl",account)),account)
+                scans = orders(DATA/filename("paper_scans.jsonl",account))
+                lines.append(f"Session checks {len(scans)} · warnings {sum(bool(e.get('warning')) for e in scans)}")
+                if DAY >= DETAIL_DAY and minute >= "10:05":
+                    lower = self.start_time.strftime("%H:%M") if s["session"] == "afternoon" else "09:15"
+                    if self.sent:
+                        lower = max(lower, (datetime.strptime(max(self.sent),"%H:%M")+timedelta(minutes=1)).strftime("%H:%M"))
+                    if any(lower <= event["time"][11:16] <= minute for event in scans) or "15:05" in due or "13:01" in due or "12:20" in due:
+                        lines.extend(report(DAY,scans,lower,minute))
+                telegram("\n".join(lines))
+                self.delivered.update((account,m) for m in due)
+            except Exception as exc:
+                failures.append(exc)
+        if failures:
+            raise failures[0]
         self.sent.update(due)
 
     def run(self):
@@ -406,9 +436,17 @@ def day_runs():
             and str(datetime.fromisoformat(r["created_at"].replace("Z","+00:00")).astimezone(IST).date()) == DAY]
 
 
-def final_report(runs):
+def final_report(runs, *, strict=False):
     cache = {}
-    reports = [account_report(runs,account,cache) for account in accounts()]
+    reports = []
+    for account in accounts():
+        try:
+            reports.append(account_report(runs,account,cache))
+        except Exception as exc:
+            if strict or len(accounts()) == 1:
+                raise
+            reports.append(f"🚨 {LABEL[account]} · {DAY} · Audit incomplete ({type(exc).__name__}). "
+                           "Scan coverage and fills unverified. Check GitHub Actions.")
     return reports if len(reports)>1 else reports[0]
 
 
@@ -449,7 +487,7 @@ def account_report(runs,account,cache):
             elif s["session"] == "afternoon":
                 lines.append("No verified takeover receipt. Review session continuity.")
             if s.get("last_heartbeat"):
-                lines.append("Shared scanner check (A/B minimum P1/P2/P3/P4) · "+s["last_heartbeat"])
+                lines.append("Scanner poll · A|B by P1/P2/P3/P4 · "+s["last_heartbeat"])
             if s.get("end"):
                 lines.append(f"{s['session']} · {s['outcome']} at {s['end'][11:19]} IST")
             for key,book in s.get("held_books",{}).items():
@@ -465,6 +503,10 @@ def account_report(runs,account,cache):
                 lines.append(f"Monitoring started {s['start'][11:19]} IST")
             if s.get("unsent"):
                 lines.append("Undelivered monitoring warnings")
+    wrong = [e for e in scans if e.get("book","A") != account]
+    if wrong:
+        lines.append(f"🚨 {len(wrong)} wrong-account records excluded")
+        scans = [e for e in scans if e.get("book","A") == account]
     counts = Counter(e["slot"] for e in scans)
     lines.append("Window records (including failures) " + " · ".join(f"{slot.upper()} {counts[slot]}" for slot in SLOTS))
     if any(counts[s] < n for s,n in {"p1":10, "p4":14, "p2":1, "p3":1}.items()):
@@ -482,7 +524,7 @@ def account_report(runs,account,cache):
     rows,positions,alerts = journal(account)
     windows = set(expected(DAY))
     actual = [(e["slot"],e["time"][11:16]) for e in scans if e["time"][:10] == DAY]
-    clean = (set(actual) == windows and len(actual) == len(windows)
+    clean = (not wrong and set(actual) == windows and len(actual) == len(windows)
              and not any(e.get("warning") for e in scans) and not missing)
     fills = [e for e in events if e.get("status") == "FILLED"]
     if not fills:
@@ -527,7 +569,7 @@ def watch():
     if verify:
         telegram()  # getChat only by default
         day_runs()
-        final_report([])
+        final_report([],strict=True)
         if os.getenv("SEND_CONFIRMATION") == "true":
             telegram("NF-OP-ANT · GitHub monitoring test. Telegram, journal and Actions access verified. "
                      "Paper trading only. No trade signal or order.")

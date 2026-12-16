@@ -155,6 +155,30 @@ class ParallelPaper(unittest.TestCase):
         self.assertEqual(choose(),25050)
         self.assertEqual(feed.scan["oi_rejected"],1)
 
+    def test_unique_dual_scan_counts_and_handover(self):
+        from src import paper_watch as watch
+        def event(book,minute):
+            return dict(book=book,time=f"{health.DAY}T{minute}:00",slot="p4",reason="No reclaim")
+        records = [event("B","10:05"),event("A","10:15"),event("B","10:25"),event("B","10:25")]
+        with patch.object(health,"orders",return_value=records):
+            self.assertEqual(health.scan_counts("B"),"0/0/0/1")
+        marker = dict(owner="1-1",day=health.DAY,previous="2-1",slot="afternoon",
+                      orders=["a"],shadow_orders=["b","c"])
+        msg,_ = watch.inspect("handover",{"1-1"},marker)
+        self.assertIn("🅱️ 2",msg)
+        row = dict(context="paper/scanner/1-1",state="success",
+                   description=f"{self.now.isoformat()} 6/1/1/0|6/0/1/0 ok")
+        with patch.object(health,"github",return_value=[row]):
+            msg,_ = watch.progress("swings",marker,[dict(id=1,run_attempt=1,head_sha="test")],self.now)
+        self.assertIn("missing or flagged for 🅱️",msg)
+
+    def test_first_telegram_failure_does_not_suppress_second(self):
+        with patch.dict(os.environ,TELEGRAM_BOT_TOKEN="offline",TELEGRAM_CHAT_ID="42"), \
+                patch.object(health.requests,"post",side_effect=health.requests.RequestException) as post:
+            with self.assertRaises(RuntimeError):
+                health.telegram(["original","pause"])
+            self.assertEqual([c.kwargs["json"]["text"] for c in post.call_args_list],["original","pause"])
+
     def test_telegram_ids_and_reports(self):
         with patch.object(notifier,"send_telegram_alert") as send:
             for engine in self.a.books():

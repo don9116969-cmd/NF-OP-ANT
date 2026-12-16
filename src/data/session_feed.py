@@ -251,4 +251,4 @@ def audit_scan(event):
     path.parent.mkdir(exist_ok=True)
     with path.open("a",encoding="utf8") as out:
         out.write(json.dumps(event,allow_nan=False)+"\n")
-    print("[SCAN]",event["slot"],event["time"],event["reason"])
+    print("[SCAN]",event.get("book","A"),event["slot"],event["time"],event["reason"])

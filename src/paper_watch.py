@@ -25,13 +25,21 @@ def progress(phase, marker, runs, now):
     stamp, counts, result = row["description"].split(" ",2)
     if stamp == "-" or not 0 <= (now-datetime.fromisoformat(stamp)).total_seconds() < 150:
         return "Scanner heartbeat is stale.",True
-    text = f"Last completed poll {stamp[11:19]} IST · A/B minimum P1/P2/P3/P4 clean checks {counts}."
+    books = counts.split("|")
+    text = f"Last completed poll {stamp[11:19]} IST · clean checks P1/P2/P3/P4"
+    deficient = []
+    for label,values in zip(("🅰️ Original","🅱️ Pause"),books):
+        text += f"\n{label} · {values}"
+        p1,p2,p3,p4 = map(int,values.split("/"))
+        if ((phase=="morning" and p4 < 2) or (phase=="afternoon" and p1 < 1)
+                or (phase=="swings" and (p1 < 6 or not p2 or not p3))):
+            deficient.append(label)
+    if len(books) == 1 and "B" in health.accounts():
+        deficient.append("🅱️ Pause (no heartbeat)")
     if row["state"] != "success" or result != "ok":
-        return text+" Review "+result, "scanner stale" in result
-    p1,p2,p3,p4 = map(int,counts.split("/"))
-    if ((phase=="morning" and p4 < 2) or (phase=="afternoon" and p1 < 1)
-            or (phase=="swings" and (p1 < 6 or not p2 or not p3))):
-        return text+" Expected decisions missing or flagged. Review the scan archive.",False
+        return text+"\n⚠️ Review "+result, "scanner stale" in result
+    if deficient:
+        return text+"\n⚠️ Expected decisions missing or flagged for "+", ".join(deficient)+". Review the scan archive.",False
     return text+" Scanner, quotes and Telegram polling confirmed.",False
 
 
@@ -62,7 +70,9 @@ def inspect(phase, active, marker):
         return "Morning process running. Afternoon standby missing.",True
     if slot == "afternoon":
         if marker.get("previous"):
-            return f"Transfer recorded for {len(marker.get('orders',[]))} positions.",False
+            count_a = len(marker.get("orders",[]))
+            count_b = len(marker["shadow_orders"]) if "shadow_orders" in marker else "unverified"
+            return f"Transfer recorded · open positions 🅰️ {count_a} · 🅱️ {count_b}.",False
         return "Afternoon process running. Normal handover unconfirmed. Review coverage.",False
     if slot == "morning" and active - {owner}:
         return "Handover delayed. Morning still owns the journal, standby running.",False
@@ -107,7 +117,7 @@ def main():
         health.telegram()
         health.github("commits/main/statuses?per_page=1")
         health.report_delivered()
-        health.final_report(health.day_runs())
+        health.final_report(health.day_runs(),strict=True)
         print("Telegram access, Actions archives and complete report generation verified without sending.")
         return
     now = health.now_ist()
