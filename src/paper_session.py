@@ -8,7 +8,7 @@ from src.utils.market_calendar import is_trading_day
 
 
 def session(now):
-    if not is_trading_day(now.date()) or not time(8, 30) <= now.time() < time(15, 16):
+    if not is_trading_day(now.date()) or not time(8, 30) <= now.time() < time(15, 30):
         return None
     return "morning" if now.time() < time(12, 23) else "afternoon"
 

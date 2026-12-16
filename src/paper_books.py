@@ -13,7 +13,34 @@ def filename(name, book):
     return name if book == "A" else path.stem + "_b" + path.suffix
 
 
-def card(book, day, root=Path("data")):
+def bid_mark(pos, depth, now):
+    """Read the existing feed without placing an order or consuming depth."""
+    from config import option_charges
+    from src.paper_execution import sweep
+    if pos.get("closed_record"):
+        return "Exit filled · journal pending"
+    try:
+        token = str(pos["contract"]["token"])
+        if not depth or not depth.connected.is_set():
+            raise ValueError("Disconnected")
+        with depth.condition:
+            quote = depth.latest.get(token)
+        if not quote or quote.source != "WS" or quote.token != token:
+            raise ValueError("No matching bid")
+        quote.validate(now)
+        qty = int(pos["lot_size"])
+        if qty <= 0:
+            raise ValueError("Invalid quantity")
+        bid,_ = sweep(quote.bids,qty)
+        buy = float(pos["cost"])
+        sell = bid*qty
+        net = sell-buy-option_charges(buy,sell,str(now.date()))
+        return f"Bid ₹{bid:.2f} × {qty} at {quote.timestamp:%H:%M:%S} IST · Est. net ₹{net:+,.2f}"
+    except (ValueError,KeyError,TypeError,AttributeError):
+        return "⚠️ No fresh full-lot bid · P&L unavailable"
+
+
+def card(book, day, root=Path("data"), *, depth=None, now=None):
     with (root / filename("trade_journal.csv", book)).open(encoding="utf-8-sig", newline="") as stream:
         rows = [r for r in csv.DictReader(stream) if r["date"] == str(day)
                 and r.get("record_type") == "forward_paper" and r["strategy"].startswith("Portfolio P")]
@@ -23,6 +50,10 @@ def card(book, day, root=Path("data")):
     lines = [f"📊 {LABEL[book]} · PAPER · {day}",
              f"{'🟢' if net>0 else '🔴' if net<0 else '⚪'} Realized ₹{net:+,.2f} · {len(rows)} closed",
              f"📌 Open {len(legs)} · {', '.join(legs) or 'Flat'}"]
+    if now is not None:
+        for key,pos in held.items():
+            if key in ("p1","p2","p3","p4") and pos:
+                lines.append(f"{key.upper()} · {bid_mark(pos,depth,now)}")
     for r in rows:
         lines.append(f"{r['strategy'].split()[1]} {r['strike']} {r['leg']} · ₹{float(r['net_pnl']):+,.2f}")
     return "\n".join(lines)

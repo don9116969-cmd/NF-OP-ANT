@@ -65,7 +65,7 @@ def get_latest_spot_price(underlying: str = "NIFTY") -> float:
     u = underlying.upper()
     try:
         if "FUT" in u:
-            fpath = FUTURES_CANDLE_FILE if os.path.exists(FUTURES_CANDLE_FILE) else NIFTY_CANDLE_FILE
+            fpath = FUTURES_CANDLE_FILE
         elif "BANK" in u:
             fpath = BANKNIFTY_CANDLE_FILE
         else:
@@ -76,13 +76,16 @@ def get_latest_spot_price(underlying: str = "NIFTY") -> float:
                 return float(df["close"].iloc[-1])
     except Exception:
         pass
-    return 52200.0 if "BANK" in u else 25100.0
+    return None
 
 
 def _read_csv_safe(path: str) -> pd.DataFrame:
     if os.path.exists(path):
         try:
-            return pd.read_csv(path)
+            frame = pd.read_csv(path)
+            if os.getenv("PAPER_LANE") and path == JOURNAL_CSV_FILE and "record_type" in frame:
+                frame = frame[frame.record_type.eq("forward_paper")]
+            return frame
         except Exception:
             pass
     return pd.DataFrame()
@@ -124,9 +127,10 @@ def load_live_active_positions() -> dict:
                 data = json.load(f)
                 if isinstance(data, dict):
                     return {k: v for k, v in data.items() if v is not None}
-        except Exception:
-            pass
-    return {}
+        except (OSError, ValueError):
+            return None
+        return None
+    return None if os.getenv("PAPER_LANE") else {}
 
 def format_live_status_card(api=None) -> tuple[str, dict]:
     """Generates the live status & PnL message card and inline keyboard."""
@@ -134,6 +138,8 @@ def format_live_status_card(api=None) -> tuple[str, dict]:
     active_pos = load_live_active_positions()
     inline_kb = get_inline_status_markup()
 
+    if active_pos is None:
+        return "⚠️ Original position file unavailable. Open positions unverified.", inline_kb
     if not active_pos:
         today_str = str(ist_now.date())
         df_opt = _read_csv_safe(JOURNAL_CSV_FILE)
@@ -217,6 +223,9 @@ def format_live_status_card(api=None) -> tuple[str, dict]:
             if cur_p is None:
                 cur_p = get_latest_spot_price("FUT")
 
+            if cur_p is None:
+                msg += f"⚡ {s_name} · SMA 10/30 · {sym_str} · price and P&L unavailable\n"
+                continue
             pts = (cur_p - entry_p) if direction == "LONG" else (entry_p - cur_p)
             unrealized_pnl = round(pts * qty, 2)
             p_emoji = "🟢" if unrealized_pnl >= 0 else "🔴"
@@ -235,15 +244,13 @@ def format_live_status_card(api=None) -> tuple[str, dict]:
             )
             continue
 
+        if pos.get("entry_order"):
+            from src.paper_books import bid_mark
+            msg += (f"🅰️ Original · {s_name} · PAPER\n{pos['symbol']} · Entry ₹{pos['entry_p']:.2f}\n"
+                    f"{bid_mark(pos,api,ist_now)}\n🛑 Base SL ₹{pos['sl_p']:.2f} · 🎯 TP ₹{pos['tp_p']:.2f}\n")
+            continue
         is_banknifty = "bank" in s_name.lower() or s_key == "s1"
-        underlying = "BANKNIFTY" if is_banknifty else "NIFTY"
         lot_size = config.BANKNIFTY_LOT_SIZE if is_banknifty else config.LOT_SIZE
-        spot_entry = float(pos.get("spot_entry", 0.0))
-        cur_spot = get_latest_spot_price(underlying)
-        if spot_entry == 0.0:
-            spot_entry = cur_spot
-        spot_diff = cur_spot - spot_entry
-
         sym_str = pos.get("strike") or pos.get("symbol") or ""
         p_val = float(pos.get("entry_p", 0.0))
         leg_type = str(pos.get("opt_type", "CE")).upper()
@@ -263,8 +270,8 @@ def format_live_status_card(api=None) -> tuple[str, dict]:
                 pass
 
         if cur_p is None:
-            mult = 0.55 if leg_type == "CE" else -0.55
-            cur_p = max(0.5, round(p_val + (spot_diff * mult), 2))
+            msg += f"⚠️ {s_name} · {sym_str} · premium and P&L unavailable\n"
+            continue
         unrealized_pnl = round((cur_p - p_val) * lot_size, 2)
         unrealized_pct = round(((cur_p - p_val) / max(0.1, p_val)) * 100.0, 1)
 
@@ -277,7 +284,7 @@ def format_live_status_card(api=None) -> tuple[str, dict]:
             f"📊 *Strategy:* `{s_name}`{paper_badge}\n"
             f"🎯 *Contract:* `{sym_str}`\n"
             f"⏰ *Entry Time:* `{entry_t_str}` ({elapsed_str} in-flight)\n"
-            f"📍 *Spot:* Entry `{spot_entry:.2f}` → Live `{cur_spot:.2f}` ({spot_diff:+.2f} pts)\n"
+
             f"💰 *Capital Used:* *₹{cost:,.2f}* (1 Lot | Cap: ₹{config.MAX_CAPITAL_PER_TRADE:,.0f})\n"
             f"💵 *Premium:* Entry ₹{p_val:.2f} → Cur ₹{cur_p:.2f}\n"
             f"{p_emoji} *LIVE UNREALIZED PnL:* *{pnl_str}* ({pct_str})\n"
@@ -747,7 +754,7 @@ def answer_callback_query(callback_query_id: str, text: str = "") -> bool:
 def runtime_status():
     if not os.getenv("PAPER_LANE"):
         return "See the session monitor for live scan coverage."
-    return "Paper P1–P4 · Futures F1 off · Real orders disabled. See the latest scanner report."
+    return "🅰️ Original · /compare for both books · Futures F1 off · Real orders disabled."
 
 
 def handle_incoming_update(update: dict, api=None):
@@ -829,8 +836,13 @@ def handle_incoming_update(update: dict, api=None):
         if cmd in ("/compare","/a","/b"):
             from src.paper_books import card
             from src.data.paper_depth import ist_now
+            now = ist_now()
             for book in ("AB" if cmd == "/compare" else cmd[-1].upper()):
-                reply_telegram_message(chat_id, card(book,ist_now().date()),reply_to_message_id=msg_id)
+                try:
+                    summary = card(book,now.date(),depth=api,now=now)
+                except (OSError, ValueError, KeyError, TypeError):
+                    summary = f"⚠️ Portfolio {book} state unavailable. Check journal and positions."
+                reply_telegram_message(chat_id,summary,reply_to_message_id=msg_id)
         elif cmd == "/journalb":
             send_telegram_document("data/trade_journal_b.csv","🅱️ Pause · Paper journal")
         elif any(cmd.startswith(x) for x in ["/status", "/pnl", "status", "pnl", "📊 live status & pnl", "📊"]):
@@ -929,7 +941,7 @@ def run_telegram_polling_loop(api=None, stop_event: threading.Event = None):
                         try:
                             handle_incoming_update(update, api=api)
                         except Exception as u_err:
-                            print(f"[WARN] Error handling Telegram update: {u_err}")
+                            print("[WARN] Telegram update failed",type(u_err).__name__)
             elif r.status_code == 409:
                 # Conflict (another instance polling) - back off politely
                 time.sleep(5)

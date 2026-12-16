@@ -50,6 +50,22 @@ class ParallelPaper(unittest.TestCase):
                     entry_time=str(self.now),signal_time="14:59:00",expiry_date="2026-12-29",
                     strike=25000,opt_type="CE",max_hold_days=1)
 
+    def test_status_needs_fresh_executable_depth(self):
+        from src.paper_books import bid_mark
+        from src.notifications import telegram_interactive_bot as tg
+        pos = self.position("A")
+        pos.update(lot_size=65,cost=5200,entry_order={"order_id":"test"},
+                   entry_p=80,sl_p=60,tp_p=120)
+        self.depth.connected.set()
+        self.depth.latest["42"] = Depth("42",self.now,((84,65),),((85,65),),"WS")
+        self.assertIn("Est. net",bid_mark(pos,self.depth,self.now))
+        self.assertIn("unavailable",bid_mark(pos,self.depth,self.now+timedelta(minutes=1)))
+        self.depth.latest["42"] = Depth("42",self.now,((84,64),),((85,65),),"WS")
+        with patch.object(tg,"get_ist_now",return_value=self.now), \
+             patch.object(tg,"load_live_active_positions",return_value={"p2":pos}):
+            self.assertIn("unavailable",tg.format_live_status_card(self.depth)[0])
+        self.assertIn("unavailable",bid_mark(pos,None,self.now))
+
     def test_irreversible_guard_and_reserve(self):
         pos = self.position("B")
         broker = self.broker()

@@ -217,7 +217,7 @@ class FeedMonitor:
             return
         if not listener or not listener.is_alive():
             from src.notifications.telegram_interactive_bot import start_interactive_bot_daemon
-            trader.tg_thread,trader.tg_stop = start_interactive_bot_daemon(api=trader.smart_api)
+            trader.tg_thread,trader.tg_stop = start_interactive_bot_daemon(api=self.depth if getattr(trader,"parallel",False) else trader.smart_api)
             self.warn("Restarted the Telegram command listener. Awaiting a successful poll.")
             return
         last = getattr(stop,"last_poll_ok",None)
@@ -591,7 +591,7 @@ def watch():
                 print("Closing audit already delivered")
                 return
             message = final_report(runs)
-        elif not "09:15" <= now_ist().strftime("%H:%M") < "15:16":
+        elif not "09:15" <= now_ist().strftime("%H:%M") < "15:30":
             return
         elif not any(r["status"] == "in_progress" for r in runs):
             message = (f"NF-OP-ANT · {now_ist():%H:%M} IST · No active scheduled or manual runner observed. "

@@ -547,7 +547,7 @@ def is_liquid_real_bar(row, min_volume: int = None, min_oi: int = 10000, allow_z
         oi = 0.0 if pd.isna(oi_raw) else float(oi_raw)
     except Exception:
         return False
-    if any(np.isnan(x) for x in (o, h, l, c, v)) or o <= 0.0 or l <= 0.0 or h < l or c <= 0.0:
+    if any(not np.isfinite(x) for x in (o, h, l, c, v, oi)) or o <= 0.0 or l <= 0.0 or h < l or c <= 0.0:
         return False
     if v < float(min_volume):
         return False
@@ -714,10 +714,16 @@ def select_real_portfolio_strike(
                 continue
             max_prem = float(max_budget) / lot_size
         shadow = getattr(api,"book","A") == "B"
-        if shadow:
-            if chain is not None and "oi" not in row:
+        if chain is not None and "oi" not in row and api.depth is not None:
+            # Use only pre-boundary OI. Original retains the narrow-bar fallback
+            # for absent OI, while Pause requires positive evidence.
+            from src.data.paper_depth import MarketDepth
+            if shadow or isinstance(api.depth,MarketDepth):
                 row = row.copy()
                 row["oi"] = api.depth.signal_oi(contract["token"], t_end)
+        if shadow:
+            if chain is not None and pd.isna(row.get("oi")):
+                api.scan["oi_missing"] = api.scan.get("oi_missing",0)+1
             if pd.isna(row.get("oi")) or row.get("oi",0) < 10000:
                 if chain is not None:
                     api.scan["oi_rejected"] = api.scan.get("oi_rejected",0)+1
@@ -738,6 +744,8 @@ def select_real_portfolio_strike(
             "df_opt": df_idx,
             "feed": feed_lbl,
             "sig_close": close_p,
+            "signal_volume": int(row["volume"]),
+            "signal_oi": None if pd.isna(row.get("oi")) else int(row["oi"]),
         }
         if shadow and require_opt_vwap:
             debit = close_p * lot_size
@@ -771,4 +779,7 @@ def select_real_portfolio_strike(
                                       else f"{best['strike']} {opt_u} · close ₹{best['sig_close']:.2f} ≤ VWAP ₹{ov:.2f}")
             return None
 
+    if chain is not None and best is not None:
+        api.scan.update(reason="Candidate selected, fill unverified", selected=best["symbol"], signal_close=best["sig_close"],
+                        volume_units=best["signal_volume"], signal_oi=best["signal_oi"])
     return best

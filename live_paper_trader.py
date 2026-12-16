@@ -278,6 +278,13 @@ class LivePaperTrader:
                 pass
         return 55000.0
 
+    def _session_cutoff(self):
+        # Entry/square-off rules stay unchanged. Swing stops and pending exits
+        # still need live monitoring after the intraday square-off minute.
+        if self.parallel:
+            return dtime(15,30)
+        return dtime(15,16) if config.PORTFOLIO_ENABLED else dtime(15,5)
+
     def is_market_open_now(self) -> bool:
         """Checks if current time is within live NSE trading hours (Mon-Fri 09:15 - 15:16/15:05 IST, non-holiday)."""
         now = get_ist_now()
@@ -286,7 +293,7 @@ class LivePaperTrader:
         from src.utils.market_calendar import is_nse_holiday
         if is_nse_holiday(now.date()):
             return False
-        cutoff = dtime(15, 16) if config.PORTFOLIO_ENABLED else dtime(15, 5)
+        cutoff = self._session_cutoff()
         return dtime(9, 15) <= now.time() < cutoff
 
     def wait_for_market_open(self):
@@ -1227,7 +1234,7 @@ class LivePaperTrader:
 
         df_all = pd.DataFrame()
         next_retry = time.monotonic() + 300
-        eod_cutoff = dtime(15, 16) if config.PORTFOLIO_ENABLED else dtime(15, 5)
+        eod_cutoff = self._session_cutoff()
         self.loop_start_mono = time.monotonic()
         while get_ist_now().time() < eod_cutoff:
             if self.shift and self.shift.slot == "morning" and self.shift.release(self,get_ist_now()):
@@ -1243,7 +1250,9 @@ class LivePaperTrader:
             ist_now = get_ist_now()
             today_date = ist_now.date()
 
-            if time.monotonic() >= next_retry:
+            # Never spend the entry window retrying old Telegram messages.
+            if (time.monotonic() >= next_retry and
+                    not any(entry_due(k,ist_now) for k in ("p1","p2","p3","p4"))):
                 retry_pending_alerts()
                 next_retry = time.monotonic() + 300
 
@@ -1364,7 +1373,7 @@ class LivePaperTrader:
                 except Exception as e:
                     print(f"[WARN] Futures F1 live error: {e}")
 
-            if (self.feed and self.broker and not df_all.empty and spot > 0 and not self._active_option_count()
+            if (self.feed and self.broker and not df_all.empty and spot > 0
                     and self.target_strategy == "portfolio"):
                 try:
                     self.feed.warm(today_date,spot,get_ist_now(),self.broker.depth)
@@ -1373,10 +1382,11 @@ class LivePaperTrader:
 
             # Align next poll near :05s past the minute so 1m candle closes never drift across boundaries
             wake_now = get_ist_now()
-            sleep_secs = (60 - wake_now.second) + 5 - (wake_now.microsecond / 1_000_000.0)
-            if sleep_secs <= 1.0:
-                sleep_secs += 60.0
-            self._paper_wait(max(2.0, min(65.0, sleep_secs)))
+            next_poll = eval_now.replace(second=5,microsecond=0)+timedelta(minutes=1)
+            # A slow scan or checkpoint can cross into a new decision minute.
+            # Poll immediately if already late. Never backfill an expired entry.
+            sleep_secs = (next_poll-wake_now).total_seconds()
+            self._paper_wait(max(.1,min(65.,sleep_secs)))
 
         # Keep trying overdue exits if the depth feed was down at square-off.
         while self.broker and get_ist_now().time() < dtime(15, 30):
@@ -1424,6 +1434,13 @@ class LivePaperTrader:
                 process(candles, today, close_time, underlying)
 
         for p_key in ("p1", "p4", "p3", "p2"):
+            if self.parallel:
+                # Never submit simulated exits after the book has closed.
+                for engine in self.books():
+                    held = engine.active_positions.get(p_key)
+                    if held and held.get("pending_exit") and self.health_monitor:
+                        self.health_monitor.warn(f"{LABEL[engine.book]} {p_key.upper()} exit unfilled at close, retained for next session.")
+                continue
             if self.active_positions.get(p_key) and not df_all.empty:
                 try:
                     self.process_live_portfolio_pillar(p_key, df_all, today, close_time, spot, force_eod=True)
@@ -1445,7 +1462,11 @@ class LivePaperTrader:
 
         if self.shadow:
             for engine in self.books():
-                send_telegram_alert(card(engine.book,today),alert_key=f"{engine.book}:SUMMARY:{today}")
+                try:
+                    send_telegram_alert(card(engine.book,today),alert_key=f"{engine.book}:SUMMARY:{today}")
+                except Exception as exc:
+                    if self.health_monitor:
+                        self.health_monitor.warn(f"{LABEL[engine.book]} closing summary failed · {type(exc).__name__}")
             return
 
         # If summary alert was already sent for today, avoid duplicate post-market simulation/alerts
@@ -1656,7 +1677,10 @@ class LivePaperTrader:
             event["reason"],warn = "Scan failure " + type(exc).__name__,True
             raise
         finally:
-            if event.get("oi_rejected") and event["reason"] != "Filled":
+            if event.get("oi_missing"):
+                warn = True
+                event["reason"] += f" · Missing signal OI on {event['oi_missing']} contracts"
+            if event.get("oi_rejected") and not event.get("oi_missing") and event["reason"] != "Filled":
                 event["reason"] += f" · OI unavailable or low on {event['oi_rejected']} contracts"
             if feed:
                 event["spot_status"] = feed.spot_status
@@ -1829,6 +1853,14 @@ class LivePaperTrader:
             o_type = pos["opt_type"]
             if candles_override is not None:
                 df_opt = candles_override.get((k_str, o_type), pd.DataFrame())
+            elif pos.get("entry_order") and isinstance(self.feed,CandleFeed):
+                # Reuse the normalized, completed-bar cache across both books.
+                # Never save an unfinished candle and reuse it as a closed bar.
+                end = ist_now.replace(second=0,microsecond=0)-timedelta(minutes=1)
+                opening = ist_now.replace(hour=9,minute=15,second=0,microsecond=0)
+                if end < opening:
+                    return
+                df_opt = self.feed.bars(pos["contract"],opening,end,get_ist_now()+timedelta(seconds=5))
             else:
                 last_ts_str = pos.get("last_checked_ts") or pos.get("entry_time")
                 from_ts = pd.Timestamp(last_ts_str).tz_localize(None).to_pydatetime() - timedelta(minutes=2)
@@ -2256,7 +2288,7 @@ class LivePaperTrader:
 
         # Start interactive Telegram listener daemon in background
         try:
-            self.tg_thread, self.tg_stop = start_interactive_bot_daemon(api=self.smart_api)
+            self.tg_thread, self.tg_stop = start_interactive_bot_daemon(api=self.broker.depth if self.parallel else self.smart_api)
             print("[SUCCESS] Interactive Telegram bot listener daemon started.")
         except Exception as e:
             print(f"[WARN] Could not start interactive Telegram bot daemon: {e}")

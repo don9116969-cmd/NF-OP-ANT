@@ -14,6 +14,21 @@ class Deadline(Exception):
     pass
 
 
+def nfo_quantity(raw_lots, contract):
+    """Angel NFO minute candles count contracts. Depth and risk limits use units.
+
+    Convert only the broker candle response. Do not convert index volume, OI,
+    depth, external parquet data or previously normalized cache rows.
+    """
+    lot = int(contract.get("lotsize") or 0)
+    if lot <= 0 or contract.get("exch_seg","NFO") != "NFO":
+        raise ValueError("Missing NFO lot or wrong exchange")
+    lots = pd.to_numeric(raw_lots, errors="raise")
+    if lots.isna().any() or (lots < 0).any() or (lots % 1 != 0).any():
+        raise ValueError("Invalid NFO candle volume")
+    return lots * lot
+
+
 class CandleFeed:
     """One session, one rate budget. No broker or order operations."""
     def __init__(self, api, now=ist_now, sleep=time.sleep, clock=time.monotonic):
@@ -87,7 +102,7 @@ class CandleFeed:
             raise ValueError("Incomplete minute")
         old = self.cache.get(token)
         first = start
-        key = (start.date(), start.time())
+        key = (start.date(), start.time(), contract.get("symbol"), int(contract.get("lotsize") or 0))
         if old and old[0] == key:
             if old[1] >= end:
                 self.hits += 1
@@ -101,6 +116,7 @@ class CandleFeed:
         frame = pd.DataFrame(result.get("data") or [], columns=["timestamp","open","high","low","close","volume"])
         frame.index = pd.to_datetime(frame.pop("timestamp")).dt.tz_localize(None)
         frame = frame[(frame.index >= first) & (frame.index <= end)]
+        frame["volume"] = nfo_quantity(frame["volume"],contract)
         if old and old[0] == key:
             frame = pd.concat([old[2],frame])
         frame = frame[~frame.index.duplicated(keep="last")].sort_index()
@@ -189,6 +205,10 @@ class CandleFeed:
                 self.scan["stream_mismatch"] = True
                 return None
             checked[k] = (df,c["symbol"],"Real Option Tick",c)
+            from src.data.paper_depth import MarketDepth
+            if isinstance(self.depth,MarketDepth):
+                row = row.copy()
+                row["oi"] = self.depth.signal_oi(c["token"],end)
             if (floor <= close <= budget/lot and
                     is_liquid_real_bar(row,min_volume=lot,allow_zero_oi=True)):
                 winner = min(winner,score(close)) if winner is not None else score(close)

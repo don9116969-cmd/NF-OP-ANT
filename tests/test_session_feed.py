@@ -45,6 +45,40 @@ class SessionTests(unittest.TestCase):
                                             "PE",expiry_rank=2,min_prem=25.,max_budget=6000.,
                                             target_prem=80.,require_live_contract=True)
 
+    def test_contract_volume_converted_once_and_cached(self):
+        # The 16 Dec signal had 6 traded contracts of 65 units.
+        def minute(params):
+            return dict(status=True,data=[[params["todate"],84,87,83,85,6]])
+        self.api.getCandleData.side_effect = minute
+        for _ in range(2):
+            self.assertEqual(self.select()["signal_volume"],390)
+        self.assertEqual(self.feed.requests,13)
+        self.assertEqual(self.feed.scan["volume_units"],390)
+        self.t += timedelta(minutes=1)
+        start = self.t.replace(hour=9,minute=15,second=0,microsecond=0)
+        end = self.t.replace(second=0,microsecond=0)-timedelta(minutes=1)
+        frame = self.feed.bars(self.lookup(self.t.date(),25950,"PE"),start,end,self.t+timedelta(seconds=4))
+        self.assertEqual(frame.volume.tolist(),[390,390])
+
+    def test_zero_and_bad_volume_never_qualify(self):
+        from src.data.session_feed import nfo_quantity
+        self.assertEqual(nfo_quantity(pd.Series([1]),dict(lotsize="75")).tolist(),[75])
+        for lots in (-1,0.5,float("nan"),float("inf")):
+            with self.assertRaises(ValueError):
+                nfo_quantity(pd.Series([lots]),dict(lotsize=65))
+        self.api.getCandleData.side_effect = lambda p: dict(status=True,data=[[p["todate"],84,87,83,85,0]])
+        self.assertIsNone(self.select())
+
+    def test_parallel_monitors_overnight_stops_after_squareoff(self):
+        bot = live.LivePaperTrader("portfolio")
+        bot.enable_parallel()
+        late = self.t.replace(hour=15,minute=27)
+        self.assertEqual(session(late),"afternoon")
+        with patch.object(live,"get_ist_now",return_value=late):
+            self.assertTrue(bot.is_market_open_now())
+        self.assertFalse(any(entry_due(k,late) for k in ("p1","p2","p3","p4")))
+        self.assertIsNone(session(late.replace(minute=30)))
+
     def test_all_strikes_and_reuse(self):
         self.assertIsNotNone(self.select())
         self.assertEqual(self.feed.requests,13)
