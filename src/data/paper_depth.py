@@ -96,6 +96,12 @@ class MarketDepth:
             self.tokens.update(tokens)
             self.transfer = {t:self.transfer.get(t,deque(maxlen=16384)) for t in tokens}
 
+    def track_open(self, token):
+        """Retain brief crossings while REST, Telegram or checkpoint I/O is busy."""
+        with self.condition:
+            self.tokens.add(str(token))
+            self.transfer.setdefault(str(token), deque(maxlen=16384))
+
     def transfer_ticks(self, token):
         with self.condition:
             return list(self.transfer.get(token,()))
@@ -121,7 +127,7 @@ class MarketDepth:
         if not pair:
             return None
         before, after = pair
-        stamp, price, trade, volume = before
+        stamp, price, trade, volume = before[:4]
         if (not boundary-timedelta(seconds=2) <= stamp < boundary <= after[0] < boundary+timedelta(seconds=3)
                 or not end <= trade <= stamp or not 0 < volume <= after[3] or price <= 0):
             return None
@@ -129,6 +135,13 @@ class MarketDepth:
         if after[2] < boundary and (after[2] != trade or after[1] != price or after[3] != volume):
             return None
         return price
+
+    def signal_oi(self, token, end):
+        with self.condition:
+            pair = self.boundaries.get(str(token))
+            if pair and len(pair[0]) >= 5 and end <= pair[0][0] < end + timedelta(minutes=1):
+                return pair[0][4]
+        return None
 
     def observe_trade(self, packet, quote):
         price = struct.unpack_from("<q",packet,43)[0]/100
@@ -140,7 +153,7 @@ class MarketDepth:
             trade = datetime.fromtimestamp(raw/1000 if raw > 10**11 else raw,IST).replace(tzinfo=None)
         except (OverflowError,ValueError,OSError):
             return
-        sample = (quote.timestamp,price,trade,volume)
+        sample = (quote.timestamp,price,trade,volume,struct.unpack_from("<q",packet,131)[0])
         prev = self.trades.get(quote.token)
         if prev and prev[0].replace(second=0,microsecond=0) < quote.timestamp.replace(second=0,microsecond=0):
             self.boundaries[quote.token] = (prev,sample)

@@ -122,6 +122,14 @@ jobs:
           python - <<'PY'
           from live_paper_trader import LivePaperTrader
           trader = LivePaperTrader("portfolio")
+          trader.enable_parallel()
+          from src.paper_books import card
+          from src.data.paper_depth import ist_now
+          for engine in trader.books():
+              card(engine.book, ist_now().date())
+              engine.init_today_state(ist_now().date())
+              engine._available_option_equity()
+          print("Both paper accounts loaded")
           try:
               if not trader.connect_angel_one() or not trader.broker:
                   raise SystemExit("Market data login failed")
@@ -163,6 +171,8 @@ jobs:
           name: paper-orders-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             data/paper_orders.jsonl
+            data/paper_orders_b.jsonl
+            data/paper_scans_b.jsonl
             data/paper_scans.jsonl
             data/paper_health.json
           if-no-files-found: ignore
@@ -175,7 +185,7 @@ jobs:
         run: |
           git config --global user.name "Nifty Bot Cloud Runner"
           git config --global user.email "bot@github-actions.internal"
-          for f in data/trade_journal.md data/trade_journal.csv data/futures_journal.csv data/futures_state.json data/active_positions.json data/sent_alerts.json data/audited_days.json data/nifty_1min_real.csv data/banknifty_1min_real.csv data/nifty_fut_1min_real.csv; do
+          for f in data/active_positions_b.json data/trade_journal_b.csv data/trade_journal.md data/trade_journal.csv data/futures_journal.csv data/futures_state.json data/active_positions.json data/sent_alerts.json data/audited_days.json data/nifty_1min_real.csv data/banknifty_1min_real.csv data/nifty_fut_1min_real.csv; do
             if [ -f "$f" ]; then
               git add "$f"
             fi
@@ -198,5 +208,5 @@ jobs:
           import os
           from src.cloud_health import DAY, now_ist, telegram
           if str(now_ist().date()) == DAY:
-              telegram("NF-OP-ANT · Paper runner failed. Review GitHub Actions run " + os.environ["GITHUB_RUN_ID"])
+              telegram("🚨 NF-OP-ANT · Paper runner failed. Review GitHub Actions run " + os.environ["GITHUB_RUN_ID"])
           PY

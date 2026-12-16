@@ -171,16 +171,18 @@ def _parse_hms_seconds(val: Any) -> Optional[int]:
         return None
 
 
-def log_trade_to_journal(target_date, strategy_name: str, trade_res: Dict[str, Any]):
+def log_trade_to_journal(target_date, strategy_name: str, trade_res: Dict[str, Any], *, book="A"):
     """
     Appends a closed trade to trade_journal.csv without duplicates,
     and updates paper_trading_ledger.csv and trade_journal.md.
     """
     os.makedirs(DATA_DIR, exist_ok=True)
     df_j = pd.DataFrame()
-    if os.path.exists(TRADE_JOURNAL_CSV):
+    from src.paper_books import filename
+    journal_csv = TRADE_JOURNAL_CSV if book == "A" else os.path.join(DATA_DIR, filename("trade_journal.csv",book))
+    if os.path.exists(journal_csv):
         try:
-            df_j = pd.read_csv(TRADE_JOURNAL_CSV)
+            df_j = pd.read_csv(journal_csv)
         except Exception as exc:
             raise ValueError("Cannot read existing trade journal") from exc
 
@@ -270,9 +272,11 @@ def log_trade_to_journal(target_date, strategy_name: str, trade_res: Dict[str, A
                 row[side + "_" + field] = execution.get(field)
     df_j = pd.concat([df_j, pd.DataFrame([row])], ignore_index=True)
     df_j.sort_values(by=["date", "entry_time"], inplace=True)
-    df_j.to_csv(TRADE_JOURNAL_CSV + ".tmp", index=False)
-    os.replace(TRADE_JOURNAL_CSV + ".tmp", TRADE_JOURNAL_CSV)
+    df_j.to_csv(journal_csv + ".tmp", index=False)
+    os.replace(journal_csv + ".tmp", journal_csv)
 
+    if book == "B":
+        return
     # Sync ledger
     if os.path.exists(LEDGER_CSV):
         try:

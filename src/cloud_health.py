@@ -27,6 +27,10 @@ def now_ist():
 DAY = str(now_ist().date())
 
 def telegram(message=None):
+    if isinstance(message, list):
+        for report_text in message:
+            telegram(report_text)
+        return
     if message and len(message) > 3600:
         for part in chunks(message):
             telegram(part)
@@ -50,14 +54,21 @@ def telegram(message=None):
     raise RuntimeError("Telegram did not confirm " + method)
 
 
-def journal():
-    with (DATA/"trade_journal.csv").open(encoding="utf-8-sig", newline="") as f:
+from src.paper_books import LABEL, filename
+
+
+def accounts():
+    return "AB" if (DATA/"trade_journal_b.csv").exists() else "A"
+
+
+def journal(account="A"):
+    with (DATA/filename("trade_journal.csv",account)).open(encoding="utf-8-sig", newline="") as f:
         rows = [r for r in csv.DictReader(f) if r.get("date") == DAY
                 and r.get("record_type") == "forward_paper" and r["strategy"].startswith("Portfolio P")]
-    active = json.loads((DATA/"active_positions.json").read_text(encoding="utf-8-sig"))
+    active = json.loads((DATA/filename("active_positions.json",account)).read_text(encoding="utf-8-sig"))
     positions = [active[k] for k in SLOTS if active.get(k)]
     alerts = json.loads((DATA/"sent_alerts.json").read_text(encoding="utf-8-sig"))
-    today = [v for k,v in alerts.items() if DAY in k and isinstance(v,dict)]
+    today = [v for k,v in alerts.items() if DAY in k and isinstance(v,dict) and k.startswith("B:") == (account == "B")]
     return rows, positions, today
 
 
@@ -67,14 +78,16 @@ def orders(path):
     return [json.loads(line) for line in path.read_text(encoding="utf8").splitlines() if line.strip()]
 
 
-def reconcile(events):
-    rows, positions, alerts = journal()
+def reconcile(events, account="A"):
+    rows, positions, alerts = journal(account)
     issues = []
     submitted = Counter()
     terminal = Counter()
     filled = []
     rejected = []
     for e in events:
+        if e.get("book","A") != account:
+            issues.append("Unexpected paper account")
         if not e["submitted"].startswith(DAY):
             continue
         if e.get("paper") is not True:
@@ -126,10 +139,10 @@ def reconcile(events):
             issues.append("Journal ID or net P&L discrepancy")
     pending = sum(bool(a.get("pending")) for a in alerts)
     accepted = sum(bool(a.get("message_id")) for a in alerts)
-    if pending or not accepted:
+    if pending or (not accepted and (account == "A" or filled)):
         issues.append("Check Telegram acknowledgements")
     counts = Counter(e["side"] for e in filled)
-    lines = [f"Paper orders {sum(submitted.values())} · buys {counts['BUY']} · sells {counts['SELL']} · rejected {len(rejected)}"]
+    lines = [f"🧾 Paper orders {sum(submitted.values())} · buys {counts['BUY']} · sells {counts['SELL']} · rejected {len(rejected)}"]
     if filled:
         lines.append(f"Max fill delay from submission {max(e['latency_ms'] for e in filled)} ms")
     else:
@@ -137,10 +150,10 @@ def reconcile(events):
     if rejected:
         lines.append("Latest rejection: " + rejected[-1]["reason"][:100])
     net = sum(float(r["net_pnl"]) for r in rows)
-    lines += [f"Journal {len(rows)} closed · {len(positions)} open · net ₹{net:,.2f}",
+    lines += [f"📒 Journal {len(rows)} closed · {len(positions)} open · net ₹{net:,.2f}",
               f"Telegram API acknowledgements {accepted} · pending {pending}"]
     if issues:
-        lines.append("Review: " + ", ".join(dict.fromkeys(issues)))
+        lines.append("⚠️ Review: " + ", ".join(dict.fromkeys(issues)))
     return lines
 
 
@@ -150,6 +163,7 @@ class FeedMonitor:
         self.depth = depth
         self.stop = threading.Event()
         self.sent = set()
+        self.delivered = set()
         self.messages = queue.Queue()
         self.start_time = now_ist()
         self.next_attempt = 0
@@ -200,6 +214,9 @@ class FeedMonitor:
             return
         scans = orders(DATA/"paper_scans.jsonl")
         counts = Counter(s["slot"] for s in scans if s["time"].startswith(DAY) and not s.get("warning"))
+        if getattr(trader,"shadow",None):
+            shadow = orders(DATA/"paper_scans_b.jsonl")
+            counts &= Counter(s["slot"] for s in shadow if s["time"].startswith(DAY) and not s.get("warning"))
         good = "/".join(str(counts[s]) for s in SLOTS)
         desc = f"{poll.isoformat() if poll else '-'} {good} {issue or 'ok'}"
         trader.shift.api("statuses/"+os.environ["GITHUB_SHA"],dict(
@@ -213,10 +230,13 @@ class FeedMonitor:
         if not path.exists():
             return
         positions = json.loads(path.read_text(encoding="utf-8-sig"))
+        if "B" in accounts():
+            extra = json.loads((DATA/"active_positions_b.json").read_text(encoding="utf-8-sig"))
+            positions.update({"B "+k:v for k,v in extra.items() if k in SLOTS})
         with self.depth.condition:
             books = self.depth.latest.copy()
         missing = set()
-        for slot in SLOTS:
+        for slot in list(SLOTS)+["B "+s for s in SLOTS]:
             pos = positions.get(slot)
             if not pos or pos.get("closed_record"):
                 continue
@@ -240,7 +260,7 @@ class FeedMonitor:
         self.stale = missing
 
     def warn(self, message):
-        self.messages.put("NF-OP-ANT · PAPER · " + message)
+        self.messages.put(("🔔 " if message.startswith(("🏁","🔄","✅")) else "⚠️ ") + "NF-OP-ANT · PAPER · " + message)
 
     def flush(self):
         while not self.messages.empty():
@@ -300,19 +320,23 @@ class FeedMonitor:
         due = [m for m in milestones if m <= minute and m not in self.sent]
         if not due:
             return
-        lines = [f"NF-OP-ANT · {DAY} {minute} IST · {s['session']}",
-                 "PAPER guard passed · real orders disabled", book,
-                 f"Checks with fresh quotes {s['fresh']}/{s['samples']}"]
-        lines += reconcile(orders(DATA/"paper_orders.jsonl"))
-        scans = orders(DATA/"paper_scans.jsonl")
-        lines.append(f"Session checks {len(scans)} · warnings {sum(bool(e.get('warning')) for e in scans)}")
-        if DAY >= DETAIL_DAY and minute >= "10:05":
-            lower = self.start_time.strftime("%H:%M") if s["session"] == "afternoon" else "09:15"
-            if self.sent:
-                lower = max(lower, (datetime.strptime(max(self.sent),"%H:%M")+timedelta(minutes=1)).strftime("%H:%M"))
-            if any(lower <= event["time"][11:16] <= minute for event in scans) or "15:05" in due or "13:01" in due or "12:20" in due:
-                lines.extend(report(DAY,scans,lower,minute))
-        telegram("\n".join(lines))
+        for account in accounts():
+            if all((account,m) in self.delivered for m in due):
+                continue
+            lines = [f"📡 {LABEL[account]} · NF-OP-ANT · {DAY} {minute} IST · {s['session']}",
+                     "PAPER guard passed · real orders disabled", book,
+                     f"Checks with fresh quotes {s['fresh']}/{s['samples']}"]
+            lines += reconcile(orders(DATA/filename("paper_orders.jsonl",account)),account)
+            scans = orders(DATA/filename("paper_scans.jsonl",account))
+            lines.append(f"Session checks {len(scans)} · warnings {sum(bool(e.get('warning')) for e in scans)}")
+            if DAY >= DETAIL_DAY and minute >= "10:05":
+                lower = self.start_time.strftime("%H:%M") if s["session"] == "afternoon" else "09:15"
+                if self.sent:
+                    lower = max(lower, (datetime.strptime(max(self.sent),"%H:%M")+timedelta(minutes=1)).strftime("%H:%M"))
+                if any(lower <= event["time"][11:16] <= minute for event in scans) or "15:05" in due or "13:01" in due or "12:20" in due:
+                    lines.extend(report(DAY,scans,lower,minute))
+            telegram("\n".join(lines))
+            self.delivered.update((account,m) for m in due)
         self.sent.update(due)
 
     def run(self):
@@ -343,10 +367,11 @@ class FeedMonitor:
         self.stats["end"] = now_ist().isoformat()
         self.stats["outcome"] = outcome
         try:
-            rows,positions,_ = journal()
-            self.warn(f"{self.stats['session'].title()} session {outcome} at {now_ist():%H:%M:%S} IST. "
-                      f"Journal today · {len(rows)} closed · {len(positions)} open · "
-                      f"realized net ₹{sum(float(r['net_pnl']) for r in rows):,.2f}. Real orders disabled.")
+            for account in accounts():
+                rows,positions,_ = journal(account)
+                self.warn(f"🏁 {LABEL[account]} · " f"{self.stats['session'].title()} session {outcome} at {now_ist():%H:%M:%S} IST. "
+                          f"Journal today · {len(rows)} closed · {len(positions)} open · "
+                          f"realized net ₹{sum(float(r['net_pnl']) for r in rows):,.2f}. Real orders disabled.")
             if not self.thread.is_alive():
                 self.flush()
         except Exception:
@@ -382,7 +407,18 @@ def day_runs():
 
 
 def final_report(runs):
-    lines = [f"NF-OP-ANT · {DAY} · closing audit (IST)"]
+    cache = {}
+    reports = [account_report(runs,account,cache) for account in accounts()]
+    return reports if len(reports)>1 else reports[0]
+
+
+def account_report(runs,account,cache):
+    def fetch(path, binary=False):
+        if path not in cache:
+            cache[path] = github(path,True) if binary else github(path)
+        return cache[path]
+
+    lines = [f"🏁 {LABEL[account]} · NF-OP-ANT · {DAY} · closing audit (IST)"]
     sessions = set()
     events = []
     verified = []
@@ -390,16 +426,16 @@ def final_report(runs):
     for r in runs:
         lines.append(f"Run {r['id']} · {r['conclusion'] or r['status']}")
         name = f"paper-orders-{r['id']}-{r['run_attempt']}"
-        items = github(f"actions/runs/{r['id']}/artifacts")["artifacts"]
+        items = fetch(f"actions/runs/{r['id']}/artifacts")["artifacts"]
         item = next((a for a in items if a["name"] == name and not a["expired"]),None)
         if not item:
             lines.append("No archive (inactive backup or missing evidence).")
             continue
-        with ZipFile(BytesIO(github(f"actions/artifacts/{item['id']}/zip",True))) as z:
-            if "paper_orders.jsonl" in z.namelist():
-                events.extend(json.loads(line) for line in z.read("paper_orders.jsonl").splitlines() if line.strip())
-            if "paper_scans.jsonl" in z.namelist():
-                scans.extend(json.loads(line) for line in z.read("paper_scans.jsonl").splitlines() if line.strip())
+        with ZipFile(BytesIO(fetch(f"actions/artifacts/{item['id']}/zip",True))) as z:
+            if filename("paper_orders.jsonl",account) in z.namelist():
+                events.extend(json.loads(line) for line in z.read(filename("paper_orders.jsonl",account)).splitlines() if line.strip())
+            if filename("paper_scans.jsonl",account) in z.namelist():
+                scans.extend(json.loads(line) for line in z.read(filename("paper_scans.jsonl",account)).splitlines() if line.strip())
             if "paper_health.json" not in z.namelist():
                 lines.append("Feed evidence missing")
                 continue
@@ -440,8 +476,8 @@ def final_report(runs):
         lines.append("Missing coverage: " + ", ".join(sorted(missing)))
     lines.append("Real orders disabled · both paper guards verified" if not missing and all(verified)
                  else "Paper guard coverage incomplete. Review runner logs.")
-    lines += reconcile(events)
-    rows,positions,alerts = journal()
+    lines += reconcile(events,account)
+    rows,positions,alerts = journal(account)
     windows = set(expected(DAY))
     actual = [(e["slot"],e["time"][11:16]) for e in scans if e["time"][:10] == DAY]
     clean = (set(actual) == windows and len(actual) == len(windows)

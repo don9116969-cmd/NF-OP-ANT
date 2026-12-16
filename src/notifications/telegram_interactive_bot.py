@@ -826,7 +826,14 @@ def handle_incoming_update(update: dict, api=None):
         cmd = text_raw.lower()
         _maybe_pull_cloud_state()
 
-        if any(cmd.startswith(x) for x in ["/status", "/pnl", "status", "pnl", "📊 live status & pnl", "📊"]):
+        if cmd in ("/compare","/a","/b"):
+            from src.paper_books import card
+            from src.data.paper_depth import ist_now
+            for book in ("AB" if cmd == "/compare" else cmd[-1].upper()):
+                reply_telegram_message(chat_id, card(book,ist_now().date()),reply_to_message_id=msg_id)
+        elif cmd == "/journalb":
+            send_telegram_document("data/trade_journal_b.csv","🅱️ Pause · Paper journal")
+        elif any(cmd.startswith(x) for x in ["/status", "/pnl", "status", "pnl", "📊 live status & pnl", "📊"]):
             resp, markup = format_live_status_card(api=api)
             reply_telegram_message(chat_id, resp, reply_markup=markup, reply_to_message_id=msg_id)
 

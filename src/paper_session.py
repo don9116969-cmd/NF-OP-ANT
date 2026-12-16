@@ -26,6 +26,7 @@ def main():
     os.environ["NFOP_SESSION"] = slot
     from live_paper_trader import LivePaperTrader
     trader = LivePaperTrader("portfolio",max_runtime_mins=320)
+    trader.enable_parallel()
     shift = None
     outcome = "failed"
     if lane:

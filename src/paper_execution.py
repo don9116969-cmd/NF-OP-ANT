@@ -39,7 +39,8 @@ def sweep(levels, quantity):
 
 
 def audit(order):
-    path = Path("data/paper_orders.jsonl")
+    from src.paper_books import filename
+    path = Path("data") / filename("paper_orders.jsonl", order.get("book","A"))
     path.parent.mkdir(exist_ok=True)
     with path.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(order, allow_nan=False) + "\n")
@@ -63,7 +64,7 @@ class PaperBroker:
         start = self.now()
         slot = pos["slot_key"]
         buying = side == "BUY"
-        order = dict(order_id=uuid4().hex, slot=slot, side=side, symbol=pos["symbol"],
+        order = dict(book=pos.get("book","A"), order_id=uuid4().hex, slot=slot, side=side, symbol=pos["symbol"],
                      token=token, submitted=start.isoformat(), status="SUBMITTED",
                      reference=reference, filled_qty=0, paper=True)
         if not isinstance(reference, (int, float)) or not math.isfinite(reference):
@@ -117,7 +118,7 @@ class PaperBroker:
                     raise ValueError("entry kill switch")
                 cost = price*qty
                 reserve = cost+option_charges(cost,0,str(now.date()))
-                if price < config.DYNAMIC_MIN_PREMIUM or cost > getattr(config, slot.upper()+"_MAX_BUDGET"):
+                if price < config.DYNAMIC_MIN_PREMIUM or (reserve if order["book"] == "B" else cost) > getattr(config, slot.upper()+"_MAX_BUDGET"):
                     raise ValueError("premium outside budget")
                 if free_cash is None or not math.isfinite(free_cash) or reserve > free_cash:
                     raise ValueError("insufficient cash")
@@ -160,6 +161,8 @@ def apply_entry(pos, order):
     for _ in range(pos.get("max_hold_days",0)):
         final = get_next_trading_day(final)
     deadline = datetime.combine(min(final,datetime.fromisoformat(pos["expiry_date"]).date()),time(15,15))
+    if pos.get("book") == "B" and slot == "P2":
+        deadline = min(deadline, datetime.combine(get_next_trading_day(moment.date()), time(9,15)))
     if pos.get("max_hold_mins"):
         deadline = min(deadline,moment+timedelta(minutes=pos["max_hold_mins"]))
     pos["deadline"] = deadline.isoformat()

@@ -1,0 +1,184 @@
+"""Offline fixtures for routing and timing only. No exchange or alert connections."""
+import json
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+import pandas as pd
+
+import live_paper_trader as live
+from config import config
+from src import paper_handoff as handoff, cloud_health as health
+from src.data.paper_depth import Depth, MarketDepth
+from src.data.session_feed import CandleFeed
+from src.data.real_option_feed import select_real_portfolio_strike
+from src.notifications import notifier
+from src.paper_execution import PaperBroker, apply_entry, close_record
+from src.paper_books import card
+from src.utils import journal_manager as journal
+
+
+class ParallelPaper(unittest.TestCase):
+    def setUp(self):
+        temp = self.enterContext(TemporaryDirectory())
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(temp)
+        Path("data").mkdir()
+        self.enterContext(patch.object(journal,"DATA_DIR","data"))
+        self.enterContext(patch.object(live,"git_sync_push"))
+        self.a = live.LivePaperTrader("portfolio")
+        self.a.enable_parallel()
+        self.b = self.a.shadow
+        self.now = datetime(2026,12,16,15)
+        self.day = self.now.date()
+        self.depth = MarketDepth(Mock())
+        self.price = 80.
+        self.depth.snapshot = lambda token,arrival: Depth(token,arrival,((self.price-.05,65),),
+                                                         ((self.price,65),),"WS")
+
+    def broker(self):
+        def advance(delay):
+            self.now += timedelta(seconds=delay)
+        return PaperBroker(self.depth,now=lambda:self.now,sleep=advance)
+
+    def position(self, book):
+        return dict(book=book,slot_key="p2",strategy_name=config.P2_STRATEGY_NAME,
+                    contract=dict(token="42",lotsize=65,symbol="TEST"),symbol="TEST",
+                    entry_time=str(self.now),signal_time="14:59:00",expiry_date="2026-12-29",
+                    strike=25000,opt_type="CE",max_hold_days=1)
+
+    def test_irreversible_guard_and_reserve(self):
+        pos = self.position("B")
+        broker = self.broker()
+        with patch.dict(os.environ,ALLOW_REAL_ORDERS="1"), self.assertRaises(RuntimeError):
+            broker.execute(pos,"BUY",80,free_cash=38000)
+        self.price = 92
+        self.assertIsNone(broker.execute(pos,"BUY",92,free_cash=38000))
+        self.assertIn("budget",broker.last_rejection)
+        self.assertTrue(broker.execute(self.position("A"),"BUY",92,free_cash=38000))
+        self.now += timedelta(minutes=1)
+        self.assertIsNone(broker.execute(pos,"BUY",80,free_cash=38000))
+        self.assertIn("deadline",broker.last_rejection)
+
+    def test_fill_exit_restart_and_pause(self):
+        for engine in self.a.books():
+            engine.broker = self.broker()
+            pos = self.position(engine.book)
+            apply_entry(pos,engine.broker.execute(pos,"BUY",80,free_cash=38000))
+            engine.active_positions["p2"] = pos
+            engine.save_active_positions()
+        self.assertTrue(Path("data/paper_orders_b.jsonl").exists())
+        self.assertTrue(self.a.active_positions["p2"]["deadline"].endswith("15:15:00"))
+        self.assertTrue(pos["deadline"].endswith("09:15:00"))
+        self.now = datetime.fromisoformat(pos["deadline"])
+        self.assertFalse(self.b.note_bid(pos,self.now-timedelta(seconds=1),80))
+        self.assertTrue(self.b.note_bid(pos,self.now,None))
+        self.price = 85.
+        sell = self.b.broker.execute(pos,"SELL",None)
+        closed = close_record(pos,sell)
+        self.b.on_trade_exit("p2",config.P2_STRATEGY_NAME,closed)
+        self.assertFalse(Path(self.a.journal_path).exists())
+        self.assertFalse(Path("data/trade_journal.md").exists())
+        self.assertTrue(json.loads(Path(self.a.position_path).read_text())["p2"])
+        self.assertIn("1 closed",card("B",self.now.date()))
+        other = live.LivePaperTrader("portfolio",book="B")
+        other.init_today_state(self.now.date())
+        self.assertEqual(other.swing_exit_day,self.now.date())
+        self.assertEqual(other.daily_trade_count["p2"],0)
+        self.assertGreater(other._available_option_equity(),38000)
+        self.assertEqual(self.a._available_option_equity(),38000)
+        other.broker = self.broker()
+        other.feed = CandleFeed(Mock())
+        other._scan_pillar("p2",pd.DataFrame(),self.now.date(),self.now.replace(hour=15,minute=0),25000)
+        self.assertIn("Pause",Path("data/paper_scans_b.jsonl").read_text())
+        self.assertEqual(other.feed.book,"A")
+
+    def test_brief_bid_crossing_survives_busy_poll_for_both(self):
+        stamp = self.now+timedelta(seconds=1)
+        for engine in self.a.books():
+            engine.broker = self.broker()
+            pos = self.position(engine.book)
+            pos.update(entry_order={"order_id":engine.book},entry_p=80,sl_p=60,tp_p=120,
+                       deadline="2026-12-17T09:15:00")
+            engine.active_positions["p2"] = pos
+            engine._track_open("p2",pos)
+        self.depth.transfer["42"].extend([(stamp,58),(stamp+timedelta(seconds=1),80)])
+        for engine in self.a.books():
+            pos = engine.active_positions["p2"]
+            with patch.object(engine.broker,"execute",return_value=None):
+                engine._check_depth_exit("p2",pos,stamp+timedelta(seconds=2))
+            self.assertEqual(pos["pending_exit"]["reference"],58)
+
+    def test_both_accounts_must_match_handoff(self):
+        for engine in self.a.books():
+            engine.active_positions["p2"] = dict(contract=dict(token=engine.book),
+                                                 entry_order=dict(order_id=engine.book))
+        self.assertEqual(handoff.account_tokens(self.a),{"A","B"})
+        state = dict(previous="old",orders=["A"],shadow_orders=["wrong"],shadow_last_scan={})
+        with patch.object(handoff,"_resume",return_value="ok") as resume:
+            with self.assertRaises(RuntimeError):
+                handoff.resume(self.a,state)
+            resume.assert_not_called()
+            state["shadow_orders"] = ["B"]
+            handoff.resume(self.a,state)
+            self.assertEqual(resume.call_count,2)
+            self.assertEqual(resume.call_args.args[1]["orders"],["B"])
+
+    def test_signal_ranking_and_open_interest(self):
+        sig = self.now-timedelta(minutes=1)
+        feed = CandleFeed(Mock())
+        feed.depth = self.depth
+        chain = {}
+        for k,price,vol in [(25000,85,500),(25050,88,300),(25100,90,100),(25150,70,3000)]:
+            contract = dict(token=str(k),lotsize=65)
+            self.depth.boundaries[str(k)] = ((sig,price,sig,vol,11000),(self.now,price,self.now,vol,0))
+            frame = pd.DataFrame(dict(open=[price-2,price,price],low=[price-3,price-1,price],
+                                      high=[price-1,price+1,price],close=[price-2,price,price],
+                                      volume=[100,vol,100000 if price==90 else 1]),
+                                 index=[sig-timedelta(minutes=1),sig,self.now])
+            chain[k] = frame,str(k),"WS",contract
+        feed.chain = Mock(return_value=chain)
+        def choose(target=None):
+            feed.scan = dict(received=4,liquid=0)
+            return select_real_portfolio_strike(feed,self.day,25000,sig,"CE",
+                min_prem=65 if target else 80,max_budget=6000 if target else 9500,
+                target_prem=target,require_opt_vwap=True,require_live_contract=True)["strike"]
+        self.assertEqual(choose(),25100)
+        self.assertEqual(choose(85),25000)
+        feed.book = "B"
+        self.assertEqual(choose(),25000)
+        self.assertEqual(choose(85),25050)
+        del self.depth.boundaries["25000"]
+        self.assertEqual(choose(),25050)
+        self.assertEqual(feed.scan["oi_rejected"],1)
+
+    def test_telegram_ids_and_reports(self):
+        with patch.object(notifier,"send_telegram_alert") as send:
+            for engine in self.a.books():
+                notifier.send_trade_entry_alert(config.P2_STRATEGY_NAME,spot=25000,strike="TEST",
+                    opt_type="CE",entry_p=80,time_str="15:00:02",portfolio=engine.book)
+            a,b = send.call_args_list
+            self.assertEqual("B:"+a.kwargs["alert_key"],b.kwargs["alert_key"])
+            self.assertIn("Pause",b.args[0])
+        for engine in self.a.books():
+            Path(engine.journal_path).write_text("date,strategy,net_pnl\\n")
+            Path(engine.position_path).write_text("{}")
+        Path("data/sent_alerts.json").write_text("{}")
+        reports = health.final_report([])
+        self.assertEqual(len(reports),2)
+        self.assertIn("Original",reports[0])
+        self.assertIn("Pause",reports[1])
+        self.enterContext(patch.object(health,"DAY",str(self.day)))
+        with patch.dict(os.environ,NFOP_SESSION="morning"), patch.object(health,"telegram") as send:
+            monitor = health.FeedMonitor(self.depth)
+            send.side_effect = [None,RuntimeError("offline"),None]
+            now = self.now.replace(hour=9,minute=20)
+            with self.assertRaises(RuntimeError):
+                monitor.tick(now)
+            monitor.tick(now)
+            self.assertEqual(send.call_count,3)
+            self.assertIn("Original",send.call_args_list[0].args[0])
+            self.assertIn("Pause",send.call_args_list[2].args[0])

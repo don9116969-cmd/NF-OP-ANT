@@ -178,7 +178,7 @@ class CandleFeed:
                 return None
             p = observed.get(k)
             if p is not None and (not floor <= p <= budget/lot or
-                                  (winner is not None and score(p) > winner)):
+                                  (getattr(self,"book","A") == "A" and winner is not None and score(p) > winner)):
                 continue
             df = self.bars(c,start,end,deadline)
             if df is None or end not in df.index:
@@ -246,7 +246,8 @@ def entry_due(slot, now):
 
 
 def audit_scan(event):
-    path = Path("data/paper_scans.jsonl")
+    from src.paper_books import filename
+    path = Path("data") / filename("paper_scans.jsonl", event.get("book","A"))
     path.parent.mkdir(exist_ok=True)
     with path.open("a",encoding="utf8") as out:
         out.write(json.dumps(event,allow_nan=False)+"\n")

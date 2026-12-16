@@ -49,6 +49,18 @@ def instruments(positions):
             if k in ("p1","p2","p3","p4") and p and p.get("entry_order")}
 
 
+def account_tokens(trader):
+    tokens = instruments(trader.active_positions)
+    if getattr(trader,"shadow",None):
+        tokens.update(instruments(trader.shadow.active_positions))
+    return tokens
+
+
+def order_ids(engine):
+    return sorted(p["entry_order"]["order_id"] for p in engine.active_positions.values()
+                  if p and p.get("entry_order"))
+
+
 def fingerprint(tokens):
     return hashlib.sha256(",".join(sorted(tokens)).encode()).hexdigest()[:24]
 
@@ -173,6 +185,8 @@ class Shift:
                 trader._warm_depth(now.date())
             positions = json.loads(Path("data/active_positions.json").read_text(encoding="utf8"))
             tokens = instruments(positions)
+            if getattr(trader,"shadow",None):
+                tokens.update(instruments(json.loads(Path(trader.shadow.position_path).read_text(encoding="utf8"))))
             depth.watch_transfer(tokens)
             now = ist_now()
             if (now.time() >= time(13,1,45) and clock.monotonic()-last_ready >= 8
@@ -203,7 +217,7 @@ class Shift:
             return False
         try:
             head = git("rev-parse","HEAD")
-            tokens = instruments(trader.active_positions)
+            tokens = account_tokens(trader)
             with ThreadPoolExecutor(max_workers=1) as pool:
                 check = pool.submit(self.candidate,head,tokens)
                 while not check.done():
@@ -214,7 +228,7 @@ class Shift:
                 state = refresh()
                 if state.get("owner") != self.identity:
                     raise RuntimeError("Lost paper ownership")
-                target = matched(status,self.identity,instruments(trader.active_positions),ist_now())
+                target = matched(status,self.identity,account_tokens(trader),ist_now())
                 if target and head == git("rev-parse","HEAD") and 2 <= ist_now().minute % 15 <= 10:
                     return self.transfer(trader,target,since)
         except (requests.RequestException, subprocess.SubprocessError) as exc:
@@ -238,12 +252,29 @@ class Shift:
                      last_scan={s:v.isoformat() for s,v in trader.last_scan.items()},
                      orders=sorted(p["entry_order"]["order_id"] for p in trader.active_positions.values()
                                    if p and p.get("entry_order")))
+        if getattr(trader,"shadow",None):
+            other = trader.shadow
+            other.save_active_positions()
+            state.update(shadow_orders=order_ids(other),
+                         shadow_last_scan={s:v.isoformat() for s,v in other.last_scan.items()})
         publish(state, checkpoint=True)
         print("[HANDOFF] Published positions and journal to",target)
         return True
 
 
 def resume(trader, state):
+    other = getattr(trader,"shadow",None)
+    if state.get("previous") and not state.get("recovery"):
+        if (bool(other) != ("shadow_orders" in state) or order_ids(trader) != state["orders"]
+                or (other and order_ids(other) != state["shadow_orders"])):
+            raise RuntimeError("Handoff order IDs do not match")
+        if other:
+            b_state = dict(state,orders=state["shadow_orders"],last_scan=state["shadow_last_scan"])
+            return "🔄 🅰️ " + _resume(trader,state) + "\n🅱️ " + _resume(other,b_state)
+    return _resume(trader,state)
+
+
+def _resume(trader, state):
     """Recheck every recorded bid, including a short-lived stop crossing during Git sync."""
     paper_only()
     if state.get("recovery"):

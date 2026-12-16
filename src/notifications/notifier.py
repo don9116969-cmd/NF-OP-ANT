@@ -290,6 +290,7 @@ def send_trade_entry_alert(
     date_str: str = "",
     alert_key: str = None,
     force: bool = False,
+    portfolio=None,
     sl_p: float = 0.0,
     tp_p: float = 0.0,
     capital_used: float = 0.0,
@@ -391,6 +392,14 @@ def send_trade_entry_alert(
             t_part = extract_time_hhmm(time_str)
             alert_key = f"ENTRY:{norm_date}:{s_code}:{contract_k}:{t_part}"
 
+    if portfolio:
+        from src.paper_books import LABEL
+        if portfolio == "B":
+            alert_key = "B:" + alert_key
+        msg = (f"🟢 BUY · {LABEL[portfolio]} · PAPER\n{strategy}\n"
+               f"⏱ {time_str} IST · {strike} × {qty}\n"
+               f"🛒 Ask fill ₹{entry_p:.2f} · Debit ₹{capital_used:,.2f}\n"
+               f"🛑 SL ₹{sl_p:.2f}   🎯 TP ₹{tp_p:.2f}\n📡 {data_feed}")
     return send_telegram_alert(msg, alert_key=alert_key, force=force)
 
 def send_trade_exit_alert(
@@ -406,7 +415,8 @@ def send_trade_exit_alert(
     strike: str = "",
     opt_type: str = "",
     alert_key: str = None,
-    force: bool = False
+    force: bool = False,
+    portfolio=None
 ) -> bool:
     """Formats and sends an instant Trade Exit alert with canonical duplicate prevention."""
     if not time_str:
@@ -455,6 +465,14 @@ def send_trade_exit_alert(
         t_part = e_ref if e_ref else extract_time_hhmm(time_str)
         alert_key = f"EXIT:{norm_date}:{s_code}:{contract_k}:{t_part}"
 
+    if portfolio:
+        from src.paper_books import LABEL
+        if portfolio == "B":
+            alert_key = "B:" + alert_key
+        badge = "🟢" if net_pnl > 0 else "🔴" if net_pnl < 0 else "⚪"
+        msg = (f"🏁 SELL · {LABEL[portfolio]} · PAPER\n{strategy}\n"
+               f"📌 {exit_reason}\n{details}\n"
+               f"💵 Gross ₹{gross_pnl:+,.2f} · Fees ₹{charges:,.2f}\n{badge} Net ₹{net_pnl:+,.2f}")
     return send_telegram_alert(msg, alert_key=alert_key, force=force)
 
 def send_futures_entry_alert(

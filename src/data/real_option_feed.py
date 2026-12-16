@@ -713,7 +713,16 @@ def select_real_portfolio_strike(
             if lot_size <= 0:
                 continue
             max_prem = float(max_budget) / lot_size
-        if not is_liquid_real_bar(row, min_volume=lot_size, allow_zero_oi=allow_zero_oi):
+        shadow = getattr(api,"book","A") == "B"
+        if shadow:
+            if chain is not None and "oi" not in row:
+                row = row.copy()
+                row["oi"] = api.depth.signal_oi(contract["token"], t_end)
+            if pd.isna(row.get("oi")) or row.get("oi",0) < 10000:
+                if chain is not None:
+                    api.scan["oi_rejected"] = api.scan.get("oi_rejected",0)+1
+                continue
+        if not is_liquid_real_bar(row, min_volume=max(65,lot_size) if shadow else lot_size, allow_zero_oi=allow_zero_oi):
             continue
         if chain is not None:
             api.scan["liquid"] += 1
@@ -730,7 +739,15 @@ def select_real_portfolio_strike(
             "feed": feed_lbl,
             "sig_close": close_p,
         }
-        if target_prem is None:
+        if shadow and require_opt_vwap:
+            debit = close_p * lot_size
+            if debit > .965 * max_budget or not close_p > compute_option_vwap_at(df_idx,sig_ts):
+                continue
+            window = df_idx.loc[(df_idx.index > sig_ts-pd.Timedelta(minutes=10)) & (df_idx.index <= sig_ts)]
+            score = (window["volume"].sum() if target_prem is None else -abs(debit-.95*max_budget))
+            if best_score is None or score > best_score:
+                best_score, best = score, cand
+        elif target_prem is None:
             score = close_p  # Highest premium (highest delta <= max_budget)
             if best_score is None or score > best_score:
                 best_score = score

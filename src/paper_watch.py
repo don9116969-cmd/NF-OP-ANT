@@ -25,7 +25,7 @@ def progress(phase, marker, runs, now):
     stamp, counts, result = row["description"].split(" ",2)
     if stamp == "-" or not 0 <= (now-datetime.fromisoformat(stamp)).total_seconds() < 150:
         return "Scanner heartbeat is stale.",True
-    text = f"Last completed poll {stamp[11:19]} IST · P1/P2/P3/P4 clean checks {counts}."
+    text = f"Last completed poll {stamp[11:19]} IST · A/B minimum P1/P2/P3/P4 clean checks {counts}."
     if row["state"] != "success" or result != "ok":
         return text+" Review "+result, "scanner stale" in result
     p1,p2,p3,p4 = map(int,counts.split("/"))
@@ -94,7 +94,8 @@ def check(phase):
         # claim a still-running owner's positions. A clean checkout retries on failure.
         dispatch("trading_bot.yml",verify_only="false")
         message += " Requested a backup paper runner."
-    health.telegram(f"NF-OP-ANT · PAPER · {health.now_ist():%H:%M} IST · {message}")
+    badge = "⚠️" if recover else "🔄" if phase in ("handover","standby") else "📡"
+    health.telegram(f"{badge} NF-OP-ANT · PAPER · {health.now_ist():%H:%M} IST · {message}")
 
 
 def main():
@@ -123,7 +124,7 @@ def main():
     try:
         check(phase)
     except Exception:
-        health.telegram(f"NF-OP-ANT · PAPER · {phase} audit failed. Check GitHub Actions. Coverage unverified.")
+        health.telegram(f"🚨 NF-OP-ANT · PAPER · {phase} audit failed. Check GitHub Actions. Coverage unverified.")
         raise
 
 
