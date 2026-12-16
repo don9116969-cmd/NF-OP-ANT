@@ -1,6 +1,6 @@
 # 📈 Live Options + Futures Trading Journal & Paper Execution Log
 
-*Last Updated: 2026-12-15 09:57:01 IST*
+*Last Updated: 2026-12-16 08:50:40 IST*
 
 ---
 
@@ -16,8 +16,8 @@
 - **Starting Options Pool**: INR 38,000.00
 - **Total Executed Option Trades**: 1
 - **Win Rate**: 0.0% (0 Wins / 1 Losses)
-- **Net Realized Options PnL**: **INR -1,428.41**
-- **Current Options Balance**: **INR +36,571.59** (-3.8% Return)
+- **Net Realized Options PnL**: **INR -1,230.36**
+- **Current Options Balance**: **INR +36,769.64** (-3.2% Return)
 
 ---
 
@@ -37,11 +37,11 @@
 
 | Strategy | Closed trades | Net paper P&L | Trades with paired quotes | Net at sampled quotes |
 |---|---:|---:|---:|---:|
-| Portfolio P3: Nifty Daily IBS Swing | 1 | INR -1,428.41 | 1 | INR -1,428.41 |
+| Portfolio P1: Nifty 15M Afternoon SuperTrend+VWAP | 1 | INR -1,230.36 | 1 | INR -1,230.36 |
 
 ## 📜 Complete Historical Option Trade Ledger
 
 | Date | Strategy | Leg | Strike | Entry | Exit | Entry P | Exit P | Capital | Net PnL | Exit Reason | Data Feed |
 |:---|:---|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---|:---|
-| 2026-12-11 | Portfolio P3: Nifty Daily IBS Swing | CE | 25000 | 15:00:02 | 15:01:12 | ₹80.10 | ₹59.00 | ₹5206.50 | **-₹1428.41** | SL Hit | PAPER NFO depth WS |
+| 2026-12-16 | Portfolio P1: Nifty 15M Afternoon SuperTrend+VWAP | CE | 25900 | 12:45:05 | 13:02:06 | ₹100.00 | ₹82.00 | ₹6500.00 | **-₹1230.36** | SL Hit | PAPER NFO depth WS |
 
