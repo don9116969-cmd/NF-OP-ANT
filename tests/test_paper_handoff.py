@@ -154,7 +154,10 @@ class HandoffTests(unittest.TestCase):
                                             (self.now+timedelta(seconds=.1),75),
                                             (self.now+timedelta(seconds=.4),83)])
             self.advance(1)
-        with chdir("afternoon"), patch.object(h.clock,"sleep",side_effect=exchange):
+        # Linux subprocess.wait also sleeps while Git exits. Only simulate the
+        # standby loop's wait, never the process-wide time.sleep function.
+        with chdir("afternoon"), patch.object(h,"clock",wraps=h.clock) as standby_clock:
+            standby_clock.sleep.side_effect = exchange
             self.assertEqual(self.b.admit(),"standby")
             state=self.b.standby(standby)
         with chdir("afternoon"):

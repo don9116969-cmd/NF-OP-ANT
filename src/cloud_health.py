@@ -449,10 +449,12 @@ def account_report(runs,account,cache):
             elif s["session"] == "afternoon":
                 lines.append("No verified takeover receipt. Review session continuity.")
             if s.get("last_heartbeat"):
-                lines.append("Last scanner check (P1/P2/P3/P4) · "+s["last_heartbeat"])
+                lines.append("Shared scanner check (A/B minimum P1/P2/P3/P4) · "+s["last_heartbeat"])
             if s.get("end"):
                 lines.append(f"{s['session']} · {s['outcome']} at {s['end'][11:19]} IST")
             for key,book in s.get("held_books",{}).items():
+                if key.startswith("B ") != (account == "B"):
+                    continue
                 lines.append(f"{key} · fresh open-position books {book['fresh']}/{book['samples']} samples")
             verified.append(s.get("guard") is True and s["samples"] > 0)
             lines.append(f"{s['session']} · fresh bid/ask {s['fresh']}/{s['samples']} samples · "
