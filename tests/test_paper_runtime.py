@@ -159,6 +159,27 @@ class PaperRuntimeTests(unittest.TestCase):
         self.assertNotIn("s2", saved)
         self.assertIn("f1", saved)
 
+    def test_paper_telegram_outage_does_not_block_scans_or_starve_other_book(self):
+        path = Path(self.work.name) / "pending.json"
+        env = {"TELEGRAM_CHAT_ID":"123","TELEGRAM_BOT_TOKEN":"fixture","NFOP_SESSION":"morning"}
+        with patch.object(notifier,"SENT_ALERTS_FILE",str(path)), patch.dict(os.environ,env), \
+                patch("requests.post",side_effect=TimeoutError) as post, \
+                patch("urllib.request.urlopen") as fallback, patch("time.sleep") as sleep:
+            for key in ("A","B"):
+                self.assertFalse(notifier.send_telegram_alert(key,alert_key=key))
+            notifier.retry_pending_alerts()
+            self.assertEqual(post.call_count,3)
+            self.assertEqual(post.call_args.kwargs["timeout"],2)
+            fallback.assert_not_called()
+            sleep.assert_not_called()
+            self.assertEqual(list(json.loads(path.read_text())),["B","A"])
+            post.side_effect = None
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = {"ok":True,"result":{"message_id":42}}
+            notifier.retry_pending_alerts()
+            self.assertTrue(notifier.is_alert_already_sent("B"))
+            self.assertFalse(notifier.is_alert_already_sent("A"))
+
     def test_telegram_restart_retry_and_legacy_dedup(self):
         self.assertEqual(notifier.normalize_strategy_code("Strategy 1: BankNIFTY 15M Directional Breakout"), "S1")
         self.assertEqual(notifier.normalize_strategy_code("Strategy 2: BankNIFTY 15M Directional Breakout"), "S1")

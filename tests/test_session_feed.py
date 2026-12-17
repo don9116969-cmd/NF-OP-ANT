@@ -141,6 +141,43 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.feed.requests,before)
         self.assertEqual(self.feed.scan["received"],12)
 
+    def test_intraday_stale_strike_cannot_silently_drop_out(self):
+        for rank, hour, target in [(1,13,None),(2,11,85.)]:
+            with self.subTest(rank=rank):
+                self.t = self.t.replace(hour=hour,minute=15,second=3)
+                end = self.t.replace(second=0,microsecond=0)-timedelta(minutes=1)
+                start = end.replace(hour=9,minute=15)
+                def stale(params):
+                    if params["symboltoken"] == "25850":
+                        params = dict(params,todate=str(end-timedelta(minutes=1)))
+                    return self.read(params)
+                self.api.getCandleData.side_effect = stale
+                self.feed.parallel_books = True
+                rows = self.feed.chain(end.date(),[25800,25850],"CE",rank,start,end,
+                                       target=target,floor=65,budget=6000)
+                self.assertFalse(rows)
+                self.assertEqual(self.feed.scan["missing_strikes"],[25850])
+                self.assertEqual(self.feed.scan["received"],1)
+                self.assertIn("incomplete",self.feed.scan["reason"])
+
+    def test_parallel_intraday_grid_keeps_vwap_history_and_reuses_complete_rows(self):
+        self.t = self.t.replace(hour=12,minute=15)
+        end = self.t.replace(second=0)-timedelta(minutes=1)
+        start = end.replace(hour=9,minute=15)
+        self.feed.parallel_books = True
+        def minute(params):
+            self.assertEqual(params["fromdate"],"2026-12-14 09:15")
+            response = self.read(params)
+            response["data"].insert(0,[start.isoformat(),70.,72.,68.,70.,20])
+            return response
+        self.api.getCandleData.side_effect = minute
+        for book in ("A","B"):
+            self.feed.book = book
+            rows = self.feed.chain(end.date(),[25800,25850],"CE",1,start,end,floor=80.,budget=9500.)
+            self.assertEqual(list(rows[25800][0].index),[start,end])
+            self.assertEqual(self.feed.scan["shared_grid"],book=="B")
+        self.assertEqual(self.feed.requests,2)
+
     def test_all_strikes_and_reuse(self):
         self.assertIsNotNone(self.select())
         self.assertEqual(self.feed.requests,13)

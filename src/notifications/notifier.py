@@ -149,6 +149,8 @@ def _save_alert(alert_key, record):
                 data = json.load(f)
         except Exception:
             data = {}
+    if record.get("pending"):
+        data.pop(alert_key, None)  # Move a failed retry behind other pending alerts.
     data[alert_key] = record
     # Prune old keys to keep maximum 2000 records
     if len(data) > 2000:
@@ -166,6 +168,10 @@ def mark_alert_as_sent(alert_key, message_id=None):
     _save_alert(alert_key, {"sent_at": datetime.now().astimezone().isoformat(), "message_id": message_id})
 
 
+def _paper_session():
+    return os.getenv("NFOP_SESSION") in ("morning", "afternoon")
+
+
 def retry_pending_alerts():
     try:
         with open(SENT_ALERTS_FILE, encoding="utf-8") as stream:
@@ -174,7 +180,14 @@ def retry_pending_alerts():
         return
     for key, record in records.items():
         if isinstance(record, dict) and record.get("pending"):
-            send_telegram_alert(record["message"], record.get("markup"), key, retry=True)
+            if not isinstance(record.get("message"), str):
+                continue
+            sent = send_telegram_alert(record["message"], record.get("markup"), key, retry=True)
+            if _paper_session():
+                if not sent:
+                    _save_alert(key, record)
+                # At most one delayed send per scanner pass, even during outages.
+                break
 
 
 def send_telegram_alert(
@@ -229,16 +242,20 @@ def send_telegram_alert(
 
     message_id = None
     delivered = False
-    for attempt in range(4):
+    # The scanner must not wait through long HTTP retries. Keyed alerts
+    # are already durable and retried after the decision window.
+    bounded = bool(alert_key and _paper_session())
+    timeout = 2 if bounded else 15
+    for attempt in range(1 if bounded else 4):
         try:
-            r = requests.post(url, json=payload, headers=headers, timeout=15)
+            r = requests.post(url, json=payload, headers=headers, timeout=timeout)
             if r.status_code == 200 and r.json().get("ok"):
                 message_id = r.json()["result"]["message_id"]
                 delivered = True
                 break
             elif "can't parse entities" in r.text or "Bad Request" in r.text:
                 payload["parse_mode"] = ""
-                r2 = requests.post(url, json=payload, headers=headers, timeout=15)
+                r2 = requests.post(url, json=payload, headers=headers, timeout=timeout)
                 if r2.status_code == 200 and r2.json().get("ok"):
                     message_id = r2.json()["result"]["message_id"]
                     delivered = True
@@ -248,6 +265,8 @@ def send_telegram_alert(
         except Exception as e:
             pass
 
+        if bounded:
+            break
         # Urllib fallback attempt
         try:
             req = urllib.request.Request(url, data=data_bytes, headers=headers_req)

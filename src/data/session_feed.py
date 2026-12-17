@@ -36,7 +36,7 @@ class CandleFeed:
     def __init__(self, api, now=ist_now, sleep=time.sleep, clock=time.monotonic):
         self.read = api.getCandleData
         self.pacing = threading.Lock()
-        self.swing_batch = None
+        self.shared_batch = None
         self.parallel_books = False
         self.now, self.sleep, self.clock = now, sleep, clock
         self.ready = 0.
@@ -117,10 +117,11 @@ class CandleFeed:
         first = start
         key = (start.date(), start.time(), contract.get("symbol"), int(contract.get("lotsize") or 0))
         if old and old[0] == key:
-            if old[1] >= end:
+            if old[1] >= end and end in old[2].index:
                 self.hits += 1
                 return old[2].loc[start:end]
-            first = max(start, old[1]-timedelta(minutes=1))
+            if old[1] < end:
+                first = max(start, old[1]-timedelta(minutes=1))
         result = self.request(dict(exchange="NFO", symboltoken=token, interval="ONE_MINUTE",
                                    fromdate=first.strftime("%Y-%m-%d %H:%M"),
                                    todate=end.strftime("%Y-%m-%d %H:%M")), deadline)
@@ -134,7 +135,7 @@ class CandleFeed:
             frame = pd.concat([old[2],frame])
         frame = frame[~frame.index.duplicated(keep="last")].sort_index()
         if end in frame.index:
-            self.cache[token] = (key,end,frame)
+            self.cache[token] = (key,frame.index[-1],frame)
         return frame
 
     def warm(self, today, spot, now, depth):
@@ -232,12 +233,12 @@ class CandleFeed:
         return checked
 
 
-    def swing_grid(self, date, strikes, side, rank, end, deadline):
+    def completed_grid(self, date, strikes, side, rank, start, end, deadline):
         """Share completed minute data only. Each book ranks and fills independently."""
         from src.data.real_option_feed import get_option_contract_by_rank
-        key = (date,tuple(strikes),side,rank,end)
-        if self.swing_batch and self.swing_batch[0] == key:
-            _,rows,stats = self.swing_batch
+        key = (date,tuple(strikes),side,rank,start,end)
+        if self.shared_batch and self.shared_batch[0] == key:
+            _,rows,stats = self.shared_batch
             self.scan.update(stats,shared_grid=True)
             self.hits += len(rows)
             if self.now() >= deadline:
@@ -254,8 +255,7 @@ class CandleFeed:
             c = contracts[k]
             before = self.clock()
             try:
-                # Include one previous bar for APIs with exclusive/empty single-minute queries.
-                bars = self.bars(c,end-timedelta(minutes=1),end,deadline)
+                bars = self.bars(c,start,end,deadline)
                 if bars is None or end not in bars.index:
                     return None
                 return bars,c["symbol"],"Real Option Tick",c
@@ -287,7 +287,7 @@ class CandleFeed:
             stats["missing"] = len(missing)
             stats["reason"] = f"Strike scan incomplete or late ({len(rows)}/{len(strikes)} read)"
             rows = {}
-        self.swing_batch = (key,rows,stats)
+        self.shared_batch = (key,rows,stats)
         self.scan.update(stats,shared_grid=False)
         return rows
 
@@ -299,7 +299,8 @@ class CandleFeed:
                          reason="No eligible option", signal=end.isoformat())
         if (self.parallel_books and rank == 2 and end.hour == 14 and end.minute == 59
                 and target is not None and floor == config.DYNAMIC_MIN_PREMIUM):
-            return self.swing_grid(date,strikes,side,rank,end,deadline)
+            # Swing rankings only need the completed signal minute.
+            return self.completed_grid(date,strikes,side,rank,end-timedelta(minutes=1),end,deadline)
         pending = list(strikes)
         try:
             if self.depth is not None and budget:
@@ -308,23 +309,27 @@ class CandleFeed:
                 short = self.shortlist(valid,start,end,deadline,target,floor,budget)
                 if short and self.now() < deadline:
                     return short
-            for attempt in range(3):
+            if self.parallel_books:
+                # VWAP and volume ranking require the full session. Never share a
+                # book-specific shortlist, only the unranked full fallback grid.
+                return self.completed_grid(date,strikes,side,rank,start,end,deadline)
+            for _ in range(3):
                 for k in pending.copy():
                     contract = get_option_contract_by_rank(date,k,side,expiry_rank=rank)
                     if not contract or not str(contract.get("token","")).isdigit():
                         continue
                     df = self.bars(contract,start,end,deadline)
-                    if df is None or (end not in df.index and attempt == 0):
+                    if df is None or end not in df.index:
                         continue
                     pending.remove(k)
-                    if end in df.index:
-                        self.scan["received"] += 1
+                    self.scan["received"] += 1
                     results[k] = (df,contract["symbol"],"Real Option Tick",contract)
                 if not pending:
                     break
         except Deadline:
             self.scan["reason"] = "Strike scan reached safety deadline"
         if pending or self.now() >= deadline:
+            self.scan["missing_strikes"] = pending
             self.scan["missing"] = len(pending)
             self.scan["reason"] = f"Strike scan incomplete or late ({len(results)}/{len(strikes)} read)"
             return {}
