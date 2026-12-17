@@ -79,6 +79,56 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(any(entry_due(k,late) for k in ("p1","p2","p3","p4")))
         self.assertIsNone(session(late.replace(minute=30)))
 
+    def test_swing_batch_is_shared_but_oi_rules_are_independent(self):
+        self.feed.parallel_books=True
+        self.feed.depth=Mock()
+        self.feed.depth.signal_oi.return_value=None
+        self.assertIsNotNone(self.select())
+        self.assertEqual(self.feed.requests,13)
+        for call in self.api.getCandleData.call_args_list:
+            self.assertEqual(call.args[0]["fromdate"],"2026-12-14 14:58")
+            self.assertEqual(call.args[0]["todate"],"2026-12-14 14:59")
+        self.feed.book="B"
+        self.assertIsNone(self.select())
+        self.assertTrue(self.feed.scan["shared_grid"])
+        self.assertEqual(self.feed.scan["oi_missing"],13)
+        self.feed.depth.signal_oi.return_value=20000
+        self.assertIsNotNone(self.select())
+        self.assertEqual(self.feed.requests,13)
+        self.t=self.t.replace(second=56)
+        self.assertIsNone(self.select())
+        self.assertIn("late",self.feed.scan["reason"])
+
+    def test_swing_retries_throttles_within_original_budget(self):
+        self.feed.parallel_books = True
+        starts = []
+        seen = set()
+        def limited(params):
+            starts.append(self.seconds)
+            token = params["symboltoken"]
+            if token not in seen and len(seen) < 11:
+                seen.add(token)
+                raise ValueError("429 rate limit")
+            return self.read(params)
+        self.api.getCandleData.side_effect = limited
+        self.assertIsNotNone(self.select())
+        self.assertEqual((self.feed.requests,self.feed.throttles),(24,11))
+        self.assertNotIn("missing",self.feed.scan)
+        self.assertTrue(all(b-a >= 1.149 for a,b in zip(starts,starts[1:])))
+        self.assertLess(self.seconds,52)
+
+    def test_incomplete_swing_is_never_ranked_or_retried_by_second_book(self):
+        self.feed.parallel_books=True
+        self.api.getCandleData.side_effect=lambda p: self.read(p) if p["symboltoken"]!="25850" else None
+        self.assertIsNone(self.select())
+        self.assertEqual(self.feed.scan["missing_strikes"],[25850])
+        self.assertEqual(self.feed.scan["received"],12)
+        before=self.feed.requests
+        self.feed.book="B"
+        self.assertIsNone(self.select())
+        self.assertEqual(self.feed.requests,before)
+        self.assertEqual(self.feed.scan["received"],12)
+
     def test_all_strikes_and_reuse(self):
         self.assertIsNotNone(self.select())
         self.assertEqual(self.feed.requests,13)

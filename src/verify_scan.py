@@ -31,6 +31,7 @@ def verify_scan(api):
     def clock():
         return decision + timedelta(seconds=5+time.monotonic()-start)
     feed = CandleFeed(api,now=clock)
+    feed.parallel_books = True
     end = decision-timedelta(minutes=1)
     opening = end.replace(hour=9,minute=15)
     response = feed.spot(dict(exchange="NSE",symboltoken="99926000",interval="ONE_MINUTE",
@@ -53,7 +54,9 @@ def verify_scan(api):
     if feed.scan is None:
         # Exercise identical data reads even on a day with no P3 setup.
         atm = round(frame.close.iloc[-1]/50)*50
-        feed.chain(now.date(),[atm-i*50 for i in range(-2,11)],"PE",2,opening,end)
+        feed.chain(now.date(),[atm-i*50 for i in range(-2,11)],"PE",2,opening,end,
+                   target=config.P3_TARGET_PREMIUM, floor=config.DYNAMIC_MIN_PREMIUM,
+                   budget=config.P3_MAX_BUDGET)
     count = feed.scan["received"]
     print(f"Historical P3 diagnostic: 345 spot bars, {count}/13 option signal bars, "
           f"{feed.requests} requests, {feed.throttles} throttles, {time.monotonic()-start:.2f}s elapsed, "

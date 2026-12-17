@@ -3,6 +3,8 @@ from datetime import timedelta
 from pathlib import Path
 import json
 import time
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 
@@ -33,6 +35,9 @@ class CandleFeed:
     """One session, one rate budget. No broker or order operations."""
     def __init__(self, api, now=ist_now, sleep=time.sleep, clock=time.monotonic):
         self.read = api.getCandleData
+        self.pacing = threading.Lock()
+        self.swing_batch = None
+        self.parallel_books = False
         self.now, self.sleep, self.clock = now, sleep, clock
         self.ready = 0.
         self.throttles = 0
@@ -45,15 +50,20 @@ class CandleFeed:
         self.spot_status = "no current candle"
 
     def request(self, params, deadline):
-        wait = max(0., self.ready - self.clock())
-        if self.now() + timedelta(seconds=wait) >= deadline:
-            raise Deadline
-        if wait:
+        # Serialize request starts, including retries. Only network waits overlap.
+        while True:
+            with self.pacing:
+                wait = max(0., self.ready - self.clock())
+                if self.now() + timedelta(seconds=wait) >= deadline:
+                    raise Deadline
+                if not wait:
+                    self.requests += 1
+                    swing = (self.parallel_books and params["exchange"] == "NFO"
+                             and params["todate"].endswith(" 14:59"))
+                    self.ready = self.clock() + (1.15 if swing else .55)
+                    break
+            # A throttled response may extend the cooldown while we sleep.
             self.sleep(wait)
-        if self.now() >= deadline:
-            raise Deadline
-        self.requests += 1
-        self.ready = self.clock() + .55
         start = self.clock()
         status = "ok"
         try:
@@ -63,8 +73,9 @@ class CandleFeed:
             return result
         except Exception as exc:
             if any(x in str(exc).lower() for x in ("exceeding access", "too many", "rate limit", "429")):
-                self.throttles += 1
-                self.ready = self.clock() + 2.6
+                with self.pacing:
+                    self.throttles += 1
+                    self.ready = max(self.ready,self.clock() + 2.6)
                 status = "throttled"
             else:
                 status = type(exc).__name__
@@ -219,12 +230,72 @@ class CandleFeed:
         return checked
 
 
+    def swing_grid(self, date, strikes, side, rank, end, deadline):
+        """Share completed minute data only. Each book ranks and fills independently."""
+        from src.data.real_option_feed import get_option_contract_by_rank
+        key = (date,tuple(strikes),side,rank,end)
+        if self.swing_batch and self.swing_batch[0] == key:
+            _,rows,stats = self.swing_batch
+            self.scan.update(stats,shared_grid=True)
+            self.hits += len(rows)
+            if self.now() >= deadline:
+                self.scan["reason"] = "Shared strike scan late"
+                return {}
+            return rows
+
+        started = self.clock()
+        requests_before = self.requests
+        contracts = {k:get_option_contract_by_rank(date,k,side,expiry_rank=rank) for k in strikes}
+        rows = {}
+        durations = {}
+        def read(k):
+            c = contracts[k]
+            before = self.clock()
+            try:
+                # Include one previous bar for APIs with exclusive/empty single-minute queries.
+                bars = self.bars(c,end-timedelta(minutes=1),end,deadline)
+                if bars is None or end not in bars.index:
+                    return None
+                return bars,c["symbol"],"Real Option Tick",c
+            except Deadline:
+                return None
+            finally:
+                durations[str(k)] = round((self.clock()-before)*1000)
+
+        valid = [k for k,c in contracts.items() if c and str(c.get("token","")).isdigit()]
+        if len({str(contracts[k]["token"]) for k in valid}) != len(valid):
+            self.scan["reason"] = "Duplicate strike tokens"
+            self.scan["missing"] = len(strikes)
+            return {}
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for _ in range(3):
+                pending = [k for k in valid if k not in rows]
+                if not pending or self.now() >= deadline:
+                    break
+                for k,result in zip(pending,pool.map(read,pending)):
+                    if result is not None:
+                        rows[k] = result
+        missing = [k for k in strikes if k not in rows]
+        stats = dict(received=len(rows),missing_strikes=missing,
+                     grid_requests=self.requests-requests_before,grid_ms=round((self.clock()-started)*1000),
+                     strike_elapsed_ms=durations)
+        if missing or self.now() >= deadline:
+            stats["missing"] = len(missing)
+            stats["reason"] = f"Strike scan incomplete or late ({len(rows)}/{len(strikes)} read)"
+            rows = {}
+        self.swing_batch = (key,rows,stats)
+        self.scan.update(stats,shared_grid=False)
+        return rows
+
     def chain(self, date, strikes, side, rank, start, end, *, target=None, floor=0., budget=None):
         from src.data.real_option_feed import get_option_contract_by_rank
         deadline = end + timedelta(minutes=1,seconds=config.PAPER_MAX_ENTRY_SECONDS-config.PAPER_TIMEOUT_SECONDS-1)
         results = {}
         self.scan = dict(direction=side, expected=len(strikes), received=0, liquid=0,
                          reason="No eligible option", signal=end.isoformat())
+        if (self.parallel_books and rank == 2 and end.hour == 14 and end.minute == 59
+                and target is not None and floor == config.DYNAMIC_MIN_PREMIUM):
+            return self.swing_grid(date,strikes,side,rank,end,deadline)
         pending = list(strikes)
         try:
             if self.depth is not None and budget:

@@ -1176,6 +1176,7 @@ class LivePaperTrader:
         if self.broker:
             if self.shadow:
                 self.shadow.smart_api = self.smart_api
+                self.feed.parallel_books = True
                 self.shadow.feed = self.feed
                 self.shadow.broker = PaperBroker(self.broker.depth,now=get_ist_now)
                 self.shadow.init_today_state(today_date)
