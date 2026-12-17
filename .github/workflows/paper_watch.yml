@@ -7,6 +7,10 @@ on:
         description: Target trading date in IST (YYYY-MM-DD)
         type: string
         required: true
+      defer:
+        description: Wait for the configured paper-watch-evening timer before starting the seven phase timers
+        type: boolean
+        default: false
       arm:
         description: Run the timed checks with Telegram and paper-only recovery
         type: boolean
@@ -22,7 +26,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  prepare:
+    # Phase timers are relative to approximately 22:31 IST the preceding day.
+    # No secrets or trading process are needed while waiting.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.arm && inputs.defer && 'paper-watch-evening' || 'paper-watch-verify' }}
+    permissions: {}
+    timeout-minutes: 3
+    steps:
+      - name: Validate the phase timer window
+        if: inputs.arm && inputs.defer
+        env:
+          TARGET_DAY: ${{ inputs.day }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from datetime import date, datetime, timedelta, timezone
+          now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+          if date.fromisoformat(os.environ["TARGET_DAY"]) != now.date()+timedelta(days=1) or not "22:26" <= now.strftime("%H:%M") <= "22:36":
+              raise SystemExit("Outside the scheduled watch preparation window")
+          PY
+      - run: echo "Watch phase timers ready"
   watch:
+    needs: prepare
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     strategy:

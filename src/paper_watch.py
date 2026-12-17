@@ -79,6 +79,18 @@ def inspect(phase, active, marker):
     return "Afternoon coverage unconfirmed.",True
 
 
+def notify(message):
+    """Retry just the status notification, never the runner dispatch."""
+    for attempt in range(3):
+        try:
+            return health.telegram(message)
+        except RuntimeError:
+            if attempt == 2:
+                raise
+            print("Telegram status unconfirmed. Retrying notification only.")
+            time.sleep(3 * (attempt + 1))
+
+
 def check(phase):
     if phase == "report":
         if health.report_delivered():
@@ -105,7 +117,7 @@ def check(phase):
         dispatch("trading_bot.yml",verify_only="false")
         message += " Requested a backup paper runner."
     badge = "⚠️" if recover else "🔄" if phase in ("handover","standby") else "📡"
-    health.telegram(f"{badge} NF-OP-ANT · PAPER · {health.now_ist():%H:%M} IST · {message}")
+    notify(f"{badge} NF-OP-ANT · PAPER · {health.now_ist():%H:%M} IST · {message}")
 
 
 def main():
@@ -134,7 +146,7 @@ def main():
     try:
         check(phase)
     except Exception:
-        health.telegram(f"🚨 NF-OP-ANT · PAPER · {phase} audit failed. Check GitHub Actions. Coverage unverified.")
+        notify(f"🚨 NF-OP-ANT · PAPER · {phase} audit failed. Check GitHub Actions. Coverage unverified.")
         raise
 
 

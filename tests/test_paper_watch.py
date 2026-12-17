@@ -29,6 +29,20 @@ class WatchTests(unittest.TestCase):
         self.dispatch.assert_called_once_with("trading_bot.yml",verify_only="false")
         self.assertIn("unconfirmed",self.send.call_args.args[0])
 
+    def test_watch_retry_does_not_repeat_recovery(self):
+        self.send.side_effect = [RuntimeError("unconfirmed"), None]
+        with patch.object(health,"day_runs",return_value=[]), patch.object(watch.time,"sleep"):
+            watch.check("start")
+        self.dispatch.assert_called_once_with("trading_bot.yml",verify_only="false")
+        self.assertEqual(self.send.call_count,2)
+        self.assertEqual(self.send.call_args_list[0],self.send.call_args_list[1])
+
+    def test_watch_reports_permanent_telegram_failure(self):
+        self.send.side_effect = RuntimeError("unconfirmed")
+        with patch.object(watch.time,"sleep"), self.assertRaises(RuntimeError):
+            watch.notify("offline")
+        self.assertEqual(self.send.call_count,3)
+
     def test_shift_checks(self):
         self.assertFalse(watch.inspect("start",{"123-1"},self.marker)[1])
         self.assertTrue(watch.inspect("standby",{"123-1"},self.marker)[1])
