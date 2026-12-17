@@ -117,6 +117,17 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(all(b-a >= 1.149 for a,b in zip(starts,starts[1:])))
         self.assertLess(self.seconds,52)
 
+    def test_last_strike_recovers_after_three_throttles(self):
+        self.feed.parallel_books = True
+        def limited(params):
+            if params["symboltoken"] == "25850" and self.feed.throttles < 3:
+                raise ValueError("429 rate limit")
+            return self.read(params)
+        self.api.getCandleData.side_effect = limited
+        self.assertIsNotNone(self.select())
+        self.assertEqual((self.feed.requests,self.feed.throttles),(16,3))
+        self.assertEqual(self.feed.scan["received"],13)
+
     def test_incomplete_swing_is_never_ranked_or_retried_by_second_book(self):
         self.feed.parallel_books=True
         self.api.getCandleData.side_effect=lambda p: self.read(p) if p["symboltoken"]!="25850" else None

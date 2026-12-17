@@ -268,7 +268,9 @@ class CandleFeed:
             self.scan["missing"] = len(strikes)
             return {}
         with ThreadPoolExecutor(max_workers=3) as pool:
-            for _ in range(3):
+            # A single contract can be throttled repeatedly while time remains.
+            # Pace every retry and keep the original hard cutoff for both books.
+            for _ in range(7):
                 pending = [k for k in valid if k not in rows]
                 if not pending or self.now() >= deadline:
                     break
