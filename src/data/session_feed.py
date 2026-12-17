@@ -75,7 +75,9 @@ class CandleFeed:
             if any(x in str(exc).lower() for x in ("exceeding access", "too many", "rate limit", "429")):
                 with self.pacing:
                     self.throttles += 1
-                    self.ready = max(self.ready,self.clock() + 2.6)
+                    # Count network transit toward the swing retry interval.
+                    retry = max(start + 2.6, self.clock() + 1.15) if swing else self.clock() + 2.6
+                    self.ready = max(self.ready, retry)
                 status = "throttled"
             else:
                 status = type(exc).__name__

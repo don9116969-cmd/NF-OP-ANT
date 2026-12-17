@@ -1,4 +1,4 @@
-"""Read-only same-day historical check of the full P3 strike grid. No order methods."""
+"""Read-only same-day historical check of the actual swing strike grid. No order methods."""
 from datetime import timedelta
 import time
 
@@ -51,27 +51,34 @@ def verify_scan(api):
           f"spot_trigger={feed.scan is not None}")
     if result:
         print("Recheck evaluate_p3_entry 15:00 result="+describe(result))
+    history = pd.read_csv("data/nifty_1min_real.csv",parse_dates=["timestamp"])
+    history = history[(history.timestamp < pd.Timestamp(opening).normalize()) &
+                      (history.timestamp > opening-timedelta(days=111))]
+    complete = pd.concat([history,frame],ignore_index=True)
+    pillar = "P3"
     if feed.scan is None:
-        # Exercise identical data reads even on a day with no P3 setup.
+        pillar = "P2"
+        result = evaluate_p2_entry(feed,complete,now.date(),clock(),signal_only=True,max_entry_lag_mins=1)
+        print("Recheck evaluate_p2_entry 15:00 result="+(describe(result) if result else
+              feed.scan["reason"] if feed.scan else "no spot setup"))
+    if feed.scan is None:
+        pillar = "fallback"
+        # Only probe a non-signal grid when neither swing setup triggered.
         atm = round(frame.close.iloc[-1]/50)*50
         feed.chain(now.date(),[atm-i*50 for i in range(-2,11)],"PE",2,opening,end,
                    target=config.P3_TARGET_PREMIUM, floor=config.DYNAMIC_MIN_PREMIUM,
                    budget=config.P3_MAX_BUDGET)
     count = feed.scan["received"]
-    print(f"Historical P3 diagnostic: 345 spot bars, {count}/13 option signal bars, "
+    print(f"Historical {pillar} diagnostic: 345 spot bars, {count}/13 option signal bars, "
           f"{feed.requests} requests, {feed.throttles} throttles, {time.monotonic()-start:.2f}s elapsed, "
           f"candidate={result is not None}. No execution attempted.")
     if not count or "missing" in feed.scan:
         raise RuntimeError("Incomplete option scan or deadline exceeded")
     # Recheck the disputed decision windows against finalized spot bars. No fills inferred.
-    history = pd.read_csv("data/nifty_1min_real.csv",parse_dates=["timestamp"])
-    history = history[(history.timestamp < pd.Timestamp(opening).normalize()) &
-                      (history.timestamp > opening-timedelta(days=111))]
-    complete = pd.concat([history,frame],ignore_index=True)
     from src.scan_report import expected
-    evaluators = {"p1":evaluate_p1_entry,"p2":evaluate_p2_entry,"p4":evaluate_p4_entry}
+    evaluators = {"p1":evaluate_p1_entry,"p4":evaluate_p4_entry}
     for slot,minute_str in expected(str(now.date())):
-        if slot == "p3":
+        if slot in ("p3","p2"):
             continue
         fn = evaluators[slot]
         hour,minute = map(int,minute_str.split(":"))
@@ -82,9 +89,8 @@ def verify_scan(api):
         feed.now = replay_clock
         feed.cache.clear()
         feed.scan = None
-        kwargs = {"p3_entered_today":False} if fn == evaluate_p2_entry else {}
         candidate = fn(feed,complete[complete.timestamp < boundary],now.date(),replay_clock(),
-                       signal_only=True,max_entry_lag_mins=1,**kwargs)
+                       signal_only=True,max_entry_lag_mins=1)
         reason = "no spot setup" if feed.scan is None else feed.scan["reason"]
         print(f"Recheck {fn.__name__} {boundary:%H:%M} "
               f"result={describe(candidate) if candidate else reason}")

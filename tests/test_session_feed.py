@@ -108,6 +108,7 @@ class SessionTests(unittest.TestCase):
             token = params["symboltoken"]
             if token not in seen and len(seen) < 11:
                 seen.add(token)
+                self.advance(.75)
                 raise ValueError("429 rate limit")
             return self.read(params)
         self.api.getCandleData.side_effect = limited
