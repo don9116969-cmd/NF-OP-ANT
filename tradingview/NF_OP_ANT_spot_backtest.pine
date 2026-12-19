@@ -1,0 +1,227 @@
+//@version=6
+strategy("NF-OP-ANT | NIFTY spot backtest", overlay=true, pyramiding=4, close_entries_rule="ANY", initial_capital=1000000, default_qty_type=strategy.fixed, default_qty_value=1, process_orders_on_close=false, calc_on_every_tick=false, calc_on_order_fills=false)
+// Standard NSE:NIFTY one-minute bars only. No option fills or trade recommendations.
+// Signals mark the final minute of each completed bar, e.g. 14:59 closes at 15:00 IST.
+if not (timeframe.isminutes and timeframe.multiplier == 1 and chart.is_standard)
+    runtime.error("Use standard 1-minute NSE:NIFTY candles.")
+
+string tz = "Asia/Kolkata"
+bool showMean = input.bool(true, "Show running spot HLC3 mean")
+string mode = input.string("All", "Test strategy", options=["All","P1","P2","P3","P4"])
+bool brackets = input.bool(false, "Use optional spot SL and TP")
+float stopPts = input.float(50.0, "Stop in index points", minval=0.05, step=5.0)
+float targetPts = input.float(100.0, "Target in index points", minval=0.05, step=5.0)
+bool showStats = input.bool(true, "Show win rate table")
+if syminfo.prefix != "NSE" or syminfo.ticker != "NIFTY"
+    runtime.error("Select NSE:NIFTY, the spot index.")
+int m = hour(time, tz) * 60 + minute(time, tz) - 555
+int dayKey = year(time, tz)*10000 + month(time, tz)*100 + dayofmonth(time, tz)
+bool regular = m >= 0 and m < 375
+bool opening = m == 0
+int n = m + 1
+var int sessionKey = 0
+var int count = 0
+var float dayOpen = na
+var float hi = na
+var float lo = na
+var float typicalSum = 0.0
+var float dailyEMA = na
+var int sessions = 0
+
+// Wilder smoothing seeded with the first 14 completed observations.
+// Each call site has independent state.
+smooth14(float x) =>
+    var float value = na
+    var float total = 0.0
+    var int size = 0
+    if not na(x)
+        if size < 14
+            total += x
+            size += 1
+            if size == 14
+                value := total / 14.0
+        else
+            value := (13.0 * value + x) / 14.0
+    value
+
+emaStep(float prior, float x, int length) =>
+    na(prior) ? x : prior + 2.0 / (length + 1) * (x - prior)
+
+if regular and barstate.isconfirmed
+    if opening
+        sessionKey := dayKey
+        count := 0
+        dayOpen := open
+        hi := high
+        lo := low
+        typicalSum := 0.0
+    count += 1
+    hi := math.max(high, hi)
+    lo := math.min(low, lo)
+    typicalSum += hlc3
+
+bool valid = regular and barstate.isconfirmed and sessionKey == dayKey and count == n
+float mean = valid ? typicalSum / count : na
+float rng = valid ? (hi - lo) / math.max(close, 1.0) : na
+float ibs = valid ? (close - lo) / math.max(hi - lo, 0.000001) : na
+plot(showMean ? mean : na, "Spot mean", color=color.new(color.blue, 20), style=plot.style_linebr)
+
+// No partial 15:25-15:29 bin in the 10-minute series.
+bool ten = valid and n % 10 == 0
+bool fifteen = valid and n % 15 == 0
+var float c10 = na
+var float e9 = na
+var float e20 = na
+var float e50 = na
+float change10 = ten ? close - c10 : na
+float gain = smooth14(math.max(change10, 0.0))
+float loss = smooth14(math.max(-change10, 0.0))
+float rsi = 100.0 - 100.0 / (1.0 + gain / math.max(loss, 0.000000000001))
+bool p4c = false
+bool p4p = false
+if ten
+    float prev9 = e9
+    e9 := emaStep(e9, close, 9)
+    e20 := emaStep(e20, close, 20)
+    e50 := emaStep(e50, close, 50)
+    if n >= 45 and n <= 180
+        p4c := e20 > e50 and close > mean and c10 <= prev9 and close > e9 and close > open[9] and rsi >= 48 and rsi <= 68
+        p4p := e20 < e50 and close < mean and c10 >= prev9 and close < e9 and close < open[9] and rsi >= 32 and rsi <= 52
+    c10 := close
+
+// Python SuperTrend convention: +1 up, -1 down. Carry bands across sessions.
+float h15 = ta.highest(high, 15)
+float l15 = ta.lowest(low, 15)
+var float c15 = na
+float prev15 = nz(c15, close)
+float tr15 = math.max(h15 - l15, math.abs(h15 - prev15), math.abs(l15 - prev15))
+float atr = smooth14(fifteen ? tr15 : na)
+var float upper = na
+var float lower = na
+var int direction = 1
+bool p1c = false
+bool p1p = false
+if fifteen
+    float mid = (h15 + l15) / 2.0
+    float u = mid + 2.0 * nz(atr)
+    float l = mid - 2.0 * nz(atr)
+    int previous = direction
+    upper := na(atr) or na(upper) or u < upper or prev15 > upper ? u : upper
+    lower := na(atr) or na(lower) or l > lower or prev15 < lower ? l : lower
+    if not na(atr)
+        direction := close > upper ? 1 : close < lower ? -1 : direction
+    if n >= 180 and n <= 315 and rng >= 0.004
+        p1c := previous == -1 and direction == 1 and close > mean
+        p1p := previous == 1 and direction == -1 and close < mean
+    c15 := close
+
+bool swing = valid and m == 344
+bool p3c = swing and rng >= 0.003 and ibs > 0.75
+bool p3p = swing and rng >= 0.003 and ibs < 0.25
+bool priority = p3c or p3p
+bool p2c = swing and sessions > 0 and close > dailyEMA and close > dayOpen
+bool p2p = swing and sessions > 0 and close < dailyEMA and close < dayOpen
+if valid and m == 374
+    dailyEMA := emaStep(dailyEMA, close, 20)
+    sessions += 1
+
+
+// Time-only exits by default. No option premiums, simulated leverage or option fees.
+// Session IDs count trading days, including weeks with holidays.
+var int sessionNo = 0
+if opening and barstate.isconfirmed
+    sessionNo += 1
+
+var array<string> ids = array.from("P1","P2","P3","P4")
+var array<int> entered = array.new_int(4,-1)
+var array<int> dueDay = array.new_int(4,-1)
+var array<int> dueMinute = array.new_int(4,-1)
+var array<int> skipped = array.new_int(4,0)
+var array<int> totals = array.new_int(4,0)
+var array<int> wins = array.new_int(4,0)
+var array<int> losses = array.new_int(4,0)
+var array<float> net = array.new_float(4,0.0)
+var int processed = 0
+
+// Count each closed leg once, even when two different legs exit together.
+if strategy.closedtrades > processed
+    for j = processed to strategy.closedtrades - 1
+        int slot = array.indexof(ids, strategy.closedtrades.entry_id(j))
+        if slot >= 0
+            float pnl = strategy.closedtrades.profit(j)
+            array.set(totals, slot, array.get(totals, slot) + 1)
+            array.set(wins, slot, array.get(wins, slot) + (pnl > 0 ? 1 : 0))
+            array.set(losses, slot, array.get(losses, slot) + (pnl < 0 ? 1 : 0))
+            array.set(net, slot, array.get(net, slot) + pnl)
+    processed := strategy.closedtrades
+
+isHeld(string id) =>
+    bool found = false
+    if strategy.opentrades > 0
+        for j = 0 to strategy.opentrades - 1
+            if strategy.opentrades.entry_id(j) == id
+                found := true
+    found
+
+// Submit at 15:14 close for the 15:15 open. Missing bars exit at the next opportunity.
+if barstate.isconfirmed and regular and strategy.opentrades > 0
+    for j = 0 to strategy.opentrades - 1
+        string id = strategy.opentrades.entry_id(j)
+        int slot = array.indexof(ids, id)
+        if slot >= 0
+            int due = array.get(dueDay, slot)
+            if sessionNo > due or (sessionNo == due and n >= array.get(dueMinute, slot))
+                strategy.cancel("X" + id)
+                strategy.close(id, comment=id + " time")
+
+// One entry per pillar per session. Never reverse another pillar's position.
+// At 12:15 P4 has priority. P2 remains a backup in standalone mode, too.
+int bias = strategy.position_size > 0 ? 1 : strategy.position_size < 0 ? -1 : 0
+int stopTicks = math.max(1, int(math.round(stopPts / syminfo.mintick)))
+int targetTicks = math.max(1, int(math.round(targetPts / syminfo.mintick)))
+if valid and (ten or fifteen or swing)
+    for k = 0 to 3
+        int slot = 3 - k
+        string id = array.get(ids, slot)
+        int side = switch slot
+            0 => p1c ? 1 : p1p ? -1 : 0
+            1 => priority ? 0 : p2c ? 1 : p2p ? -1 : 0
+            2 => p3c ? 1 : p3p ? -1 : 0
+            => p4c ? 1 : p4p ? -1 : 0
+        if (mode == "All" or mode == id) and side != 0 and array.get(entered,slot) != sessionNo and not isHeld(id)
+            if bias != 0 and bias != side
+                array.set(skipped,slot,array.get(skipped,slot)+1)
+            else
+                bias := side
+                array.set(entered,slot,sessionNo)
+                int days = slot == 1 ? 1 : slot == 2 ? 3 : 0
+                int deadline = slot == 0 ? math.min(360,n+180) : slot == 3 ? math.min(360,n+210) : 360
+                array.set(dueDay,slot,sessionNo+days)
+                array.set(dueMinute,slot,deadline)
+                strategy.entry(id,side == 1 ? strategy.long : strategy.short,qty=1,comment=id + (side == 1 ? " Long" : " Short"))
+                if brackets
+                    strategy.exit("X"+id,from_entry=id,loss=stopTicks,profit=targetTicks,comment_loss=id+" SL",comment_profit=id+" TP")
+
+var table dashboard = table.new(position.top_right,7,6,border_width=1)
+cell(int col, int row, string value, color bg) =>
+    table.cell(dashboard,col,row,value,text_color=color.white,bgcolor=bg,text_size=size.small)
+
+if barstate.islast and showStats
+    array<string> headings = array.from("Spot","Closed","Win","Loss","Win %","Net","Opp. skips")
+    for col = 0 to 6
+        cell(col,0,array.get(headings,col),color.rgb(19,53,80))
+    for i = 0 to 4
+        bool allRows = i == 4
+        int cnt = allRows ? strategy.closedtrades : array.get(totals,i)
+        int won = allRows ? strategy.wintrades : array.get(wins,i)
+        int lost = allRows ? strategy.losstrades : array.get(losses,i)
+        int conflicts = allRows ? array.sum(skipped) : array.get(skipped,i)
+        float result = allRows ? strategy.netprofit : array.get(net,i)
+        color bg = allRows ? color.rgb(19,53,80) : color.rgb(38,42,50)
+        cell(0,i+1,allRows ? "Total" : array.get(ids,i),bg)
+        cell(1,i+1,str.tostring(cnt),bg)
+        cell(2,i+1,str.tostring(won),bg)
+        cell(3,i+1,str.tostring(lost),bg)
+        cell(4,i+1,cnt > 0 ? str.tostring(100.0*won/cnt,"#.##")+"%" : "—",bg)
+        cell(5,i+1,str.tostring(result,"#.##"),result > 0 ? color.teal : result < 0 ? color.maroon : bg)
+        cell(6,i+1,str.tostring(conflicts),bg)
