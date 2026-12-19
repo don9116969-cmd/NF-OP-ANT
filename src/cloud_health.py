@@ -352,8 +352,23 @@ class FeedMonitor:
                 lines = [f"📡 {LABEL[account]} · NF-OP-ANT · {DAY} {minute} IST · {s['session']}",
                          "PAPER guard passed · real orders disabled", book,
                          f"Checks with fresh quotes {s['fresh']}/{s['samples']}"]
+                from src.data.stream_minutes import StreamMinutes
+                stream = getattr(self.depth,"minutes",None)
+                if isinstance(stream,StreamMinutes):
+                    summary = stream.summary()
+                    self.stats["stream_minutes"] = summary
+                    last = summary["last"]
+                    lines.append(f"Latest WS spot {last.get('spot','—')} · options {last.get('option','—')} IST "
+                                 + ("· spot calibrated" if summary["spot_ready"] else "· spot REST fallback"))
+                    lines.append(f"🕯 WS minutes · spot {summary.get('spot',0)} · options {summary.get('option',0)} "
+                                 f"· calibrated {summary['calibrated']} · mismatches {summary.get('mismatch',0)} "
+                                 f"· OHL drift {summary.get('ohl_drift',0)} · discarded {summary.get('discarded',0)} · reconnects {summary['reconnects']}")
                 lines += reconcile(orders(DATA/filename("paper_orders.jsonl",account)),account)
                 scans = orders(DATA/filename("paper_scans.jsonl",account))
+                if isinstance(stream,StreamMinutes):
+                    lines.append(f"Signal data · {sum(e.get('spot_status','').startswith('WS') for e in scans)} WS spot checks "
+                                 f"· {sum(e.get('ws_rows',0) for e in scans)} WS option rows "
+                                 f"· {sum(e.get('throttles',0) for e in scans)} strike throttles")
                 lines.append(f"Session checks {len(scans)} · warnings {sum(bool(e.get('warning')) for e in scans)}")
                 if DAY >= DETAIL_DAY and minute >= "10:05":
                     lower = self.start_time.strftime("%H:%M") if s["session"] == "afternoon" else "09:15"

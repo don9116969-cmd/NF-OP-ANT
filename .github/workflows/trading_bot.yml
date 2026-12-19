@@ -204,6 +204,28 @@ jobs:
             git push origin HEAD:main
           fi
 
+      - name: Reconstruct flagged scans after close (no orders or journal writes)
+        if: success() && inputs.verify_only != true && needs.route.outputs.lane == 'afternoon' && steps.bot.outputs.owner == 'true'
+        timeout-minutes: 16
+        env:
+          TZ: Asia/Kolkata
+          GH_TOKEN: ${{ github.token }}
+          ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+          ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
+          ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD || secrets.ANGEI_PASSWORD }}
+          ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -m src.missed_scans
+
+      - name: Archive missed scan estimates separately
+        if: always() && inputs.verify_only != true && hashFiles('missed-scans.txt') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: missed-scans-${{ github.run_id }}-${{ github.run_attempt }}
+          path: missed-scans.txt
+          retention-days: 60
+
       - name: Report paper runner failure
         if: failure() && inputs.verify_only != true
         env:

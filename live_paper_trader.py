@@ -1669,7 +1669,7 @@ class LivePaperTrader:
                         warn = feed.spot_reason.startswith("UNVERIFIED")
                     if feed.scan:
                         event.update(feed.scan)
-                        warn = bool(feed.scan.get("missing") or not feed.scan["received"]
+                        warn = bool(feed.scan.get("missing") or not (feed.scan["received"] or feed.scan.get("screened"))
                                     or "deadline" in feed.scan["reason"] or "late" in feed.scan["reason"])
                     if result:
                         event["reason"] = result

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from config import config
+from src.data.stream_minutes import SPOT, StreamMinutes
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -65,6 +66,7 @@ class Depth:
 
 class MarketDepth:
     def __init__(self, api):
+        self.minutes = StreamMinutes()
         self.fetch = api.getMarketData
         self.tokens = set()
         self.latest = {}
@@ -136,7 +138,22 @@ class MarketDepth:
             return None
         return price
 
+    def confirmed_close(self,token,end):
+        boundary = end + timedelta(minutes=1)
+        with self.condition:
+            pair = self.boundaries.get(str(token))
+            if not pair:
+                return None
+            before,after = pair
+            if (boundary-timedelta(seconds=2) <= before[0] < boundary <= after[0] < boundary+timedelta(seconds=3)
+                    and end <= before[2] <= before[0] and before[1:4] == after[1:4]):
+                return before[1]
+        return None
+
     def signal_oi(self, token, end):
+        bar = self.minutes.signal(str(token),end)
+        if bar and bar[5] is not None:
+            return bar[5]
         with self.condition:
             pair = self.boundaries.get(str(token))
             if pair and len(pair[0]) >= 5 and end <= pair[0][0] < end + timedelta(minutes=1):
@@ -168,6 +185,8 @@ class MarketDepth:
                                                  header=headers, timeout=8)) as ws:
                     self.socket = ws
                     ws.settimeout(.25)
+                    ws.send(json.dumps({"correlationID":"niftyspot","action":1,
+                                        "params":{"mode":1,"tokenList":[{"exchangeType":1,"tokens":[SPOT]}]}}))
                     self.connected.set()
                     subscribed = set()
                     heartbeat = received = time.monotonic()
@@ -193,9 +212,12 @@ class MarketDepth:
                         received = time.monotonic()
                         if isinstance(data, bytes):
                             try:
+                                self.minutes.packet(data,ist_now(),IST)
+                                if data[:2] == bytes((1,1)):
+                                    continue
                                 quote = Depth.packet(data)
                                 quote.validate(ist_now())
-                            except (ValueError, OverflowError, OSError):
+                            except (ValueError, OverflowError, OSError, struct.error):
                                 continue
                             if quote.token in subscribed:
                                 with self.condition:
@@ -210,6 +232,7 @@ class MarketDepth:
                 print("[PAPER] Depth reconnect:", type(exc).__name__)
             finally:
                 with self.condition:
+                    self.minutes.reset()
                     self.trades.clear()
                     self.boundaries.clear()
                 self.connected.clear()

@@ -10,6 +10,7 @@ import pandas as pd
 
 from config import config
 from src.data.paper_depth import ist_now
+from src.data.stream_minutes import SPOT, MIN, StreamMinutes
 
 
 class Deadline(Exception):
@@ -46,6 +47,8 @@ class CandleFeed:
         self.hits = 0
         self.scan = None
         self.spot_seeded = False
+        self.calibration = {}
+        self.ws_hits = 0
         self.depth = None
         self.spot_status = "no current candle"
 
@@ -89,10 +92,26 @@ class CandleFeed:
         # Exit bars share the same pacing as spot, warming and strike selection.
         return self.request(params,self.now()+timedelta(seconds=5))
 
+    def stream(self):
+        bars = getattr(self.depth,"minutes",None)
+        return bars if self.parallel_books and isinstance(bars,StreamMinutes) else None
+
     def spot(self, params):
         boundary = pd.Timestamp(params["todate"]).to_pydatetime()+timedelta(minutes=1)
         decision = any(entry_due(k,boundary) for k in ("p1","p2","p3","p4"))
         deadline = min(self.now()+timedelta(seconds=30),boundary+timedelta(seconds=35)) if decision else self.now()+timedelta(seconds=14)
+        stream = self.stream() if params.get("symboltoken")==SPOT else None
+        if stream and decision and self.spot_seeded and self.now() >= boundary:
+            rows = stream.lookup(SPOT,pd.Timestamp(params["fromdate"]).to_pydatetime(),boundary-MIN)
+            if rows:
+                self.spot_status = f"WS confirmed {len(rows)} completed minutes"
+                return {"status":True,"data":[[row[0].isoformat()+"+05:30",*row[1:]] for row in rows]}
+        if stream:
+            # Reconcile provisional index highs/lows (including prior WS signals)
+            # against broker history at checkpoints and on any gap.
+            opening = boundary.replace(hour=9,minute=15)
+            if opening < boundary and pd.Timestamp(params["fromdate"]) > opening:
+                params = dict(params,fromdate=opening.strftime("%Y-%m-%d %H:%M"))
         before = self.throttles
         for attempt in range(9 if decision else 3):
             try:
@@ -103,20 +122,36 @@ class CandleFeed:
                 # A successful API response can still lag by a minute.
                 last = pd.Timestamp(result["data"][-1][0]).tz_localize(None)
                 if last >= pd.Timestamp(params["todate"]):
+                    if stream:
+                        samples = [(pd.Timestamp(r[0]).tz_localize(None),float(r[4]),0,tuple(map(float,r[1:4])))
+                                   for r in result["data"][-12:] if pd.Timestamp(r[0]).tz_localize(None)<boundary]
+                        stream.reconcile(SPOT,samples,1)
                     self.spot_status = f"confirmed on attempt {attempt+1}"
                     return result
                 self.ready = self.clock()+1.0
         self.spot_status = f"spot unavailable after {self.throttles-before} throttles"
         return None
 
-    def bars(self, contract, start, end, deadline):
+    def bars(self, contract, start, end, deadline, *, refresh=False):
         token = str(contract["token"])
         if end >= self.now().replace(second=0, microsecond=0):
             raise ValueError("Incomplete minute")
         old = self.cache.get(token)
         first = start
         key = (start.date(), start.time(), contract.get("symbol"), int(contract.get("lotsize") or 0))
-        if old and old[0] == key:
+        stream = self.stream()
+        prefix = old and old[0] == key
+        if stream and not refresh and (not prefix or old[1] < end):
+            # A REST prefix supplies VWAP history after late startup or handover.
+            begin = old[1]+MIN if prefix else start
+            if (start.hour,start.minute,end.hour,end.minute)==(14,58,14,59):
+                begin = end
+            local = stream.lookup(token,begin,end)
+            if local:
+                df = pd.DataFrame(local,columns=["timestamp","open","high","low","close","volume"]).set_index("timestamp")
+                self.ws_hits += 1
+                return pd.concat([old[2],df]) if prefix else df
+        if prefix and not refresh:
             if old[1] >= end and end in old[2].index:
                 self.hits += 1
                 return old[2].loc[start:end]
@@ -131,12 +166,53 @@ class CandleFeed:
         frame.index = pd.to_datetime(frame.pop("timestamp")).dt.tz_localize(None)
         frame = frame[(frame.index >= first) & (frame.index <= end)]
         frame["volume"] = nfo_quantity(frame["volume"],contract)
-        if old and old[0] == key:
+        if stream and not frame.empty:
+            samples = [(r.Index,r.close,r.volume,(r.open,r.high,r.low)) for r in frame.sort_index().tail(6).itertuples()]
+            stream.reconcile(token,samples,int(contract["lotsize"]))
+        if prefix and not refresh:
             frame = pd.concat([old[2],frame])
         frame = frame[~frame.index.duplicated(keep="last")].sort_index()
         if end in frame.index:
             self.cache[token] = (key,frame.index[-1],frame)
         return frame
+
+    def calibrate(self, today, spot, now, depth, lookup):
+        """Rotate one historical read outside scan windows. Prefer near-budget contracts."""
+        stream = self.stream()
+        if (not stream or now.second >= 28 or now.hour < 9 or now.strftime("%H:%M") < "09:18"
+                or now.hour >= 15 or any(entry_due(k,now) for k in ("p1","p2","p3","p4"))):
+            return
+        end = now.replace(second=0,microsecond=0)-MIN
+        opening = end.replace(hour=9,minute=15)
+        # Keep P4 warm until its last window, overlapping P1 preparation.
+        rank = 2 if now.hour < 11 or (now.strftime("%H:%M")<"12:15" and now.minute%2) or now.strftime("%H:%M") >= "14:30" else 1
+        atm = round(spot/config.STRIKE_STEP)*config.STRIKE_STEP
+        choices = []
+        with depth.condition:
+            latest = depth.latest.copy()
+        for side,sign in (("CE",1),("PE",-1)):
+            for i in range(-6,16):
+                c = lookup(today,atm+sign*i*config.STRIKE_STEP,side,expiry_rank=rank)
+                if not c:
+                    continue
+                token = str(c["token"])
+                q = latest.get(token)
+                if not q or not q.asks or abs((now-q.timestamp).total_seconds()) > 8:
+                    continue
+                price = q.asks[0][0]
+                if not 20 <= price <= 180:
+                    continue
+                last = self.calibration.get((stream.generation,token))
+                if last and end-last < 12*MIN:
+                    continue
+                choices.append((abs(price-(83 if rank==2 else 130)),token,c))
+        if choices:
+            _,token,c = min(choices,key=lambda item:item[0])
+            generation = stream.generation
+            frame = self.bars(c,opening,end,now.replace(second=35,microsecond=0),refresh=True)
+            # A throttled or mismatched read gets another chance before the next window.
+            success = frame is not None and end in frame.index and stream.signal(token,end)
+            self.calibration[generation,token] = end if success else end-9*MIN
 
     def warm(self, today, spot, now, depth):
         from src.data.real_option_feed import get_option_contract_by_rank
@@ -149,7 +225,7 @@ class CandleFeed:
         elif due == config.P3_SIGNAL_MIN+1:
             rank, target = 2, config.P3_TARGET_PREMIUM
         else:
-            return
+            return self.calibrate(today,spot,now,depth,get_option_contract_by_rank)
         step = config.STRIKE_STEP
         atm = round(spot/step)*step
         contracts = []
@@ -233,10 +309,12 @@ class CandleFeed:
         return checked
 
 
-    def completed_grid(self, date, strikes, side, rank, start, end, deadline):
+    def completed_grid(self, date, strikes, side, rank, start, end, deadline, floor=0., budget=None):
         """Share completed minute data only. Each book ranks and fills independently."""
         from src.data.real_option_feed import get_option_contract_by_rank
-        key = (date,tuple(strikes),side,rank,start,end)
+        stream = self.stream()
+        generation = stream.generation if stream else None
+        key = (date,tuple(strikes),side,rank,start,end,floor,budget,generation)
         if self.shared_batch and self.shared_batch[0] == key:
             _,rows,stats = self.shared_batch
             self.scan.update(stats,shared_grid=True)
@@ -249,6 +327,8 @@ class CandleFeed:
         started = self.clock()
         requests_before = self.requests
         contracts = {k:get_option_contract_by_rank(date,k,side,expiry_rank=rank) for k in strikes}
+        ws_before = self.ws_hits
+        screened = []
         rows = {}
         durations = {}
         def read(k):
@@ -269,6 +349,20 @@ class CandleFeed:
             self.scan["reason"] = "Duplicate strike tokens"
             self.scan["missing"] = len(strikes)
             return {}
+        if stream and budget:
+            # Price bounds are common to A and B. Never use A's score to prune B.
+            for k in valid:
+                c = contracts[k]
+                token = str(c["token"])
+                bar = stream.signal(token,end)
+                price = bar[3] if bar else None
+                if price is None and token not in stream.rejected:
+                    # An uncalibrated token can only be ruled out when the first
+                    # post-boundary snapshot confirms the identical prior trade.
+                    price = self.depth.confirmed_close(token,end)
+                if price is not None and int(c.get("lotsize") or 0)>0 and (price < floor or price*int(c["lotsize"]) > budget):
+                    screened.append(k)
+            valid = [k for k in valid if k not in screened]
         with ThreadPoolExecutor(max_workers=3) as pool:
             # A single contract can be throttled repeatedly while time remains.
             # Pace every retry and keep the original hard cutoff for both books.
@@ -279,13 +373,20 @@ class CandleFeed:
                 for k,result in zip(pending,pool.map(read,pending)):
                     if result is not None:
                         rows[k] = result
-        missing = [k for k in strikes if k not in rows]
-        stats = dict(received=len(rows),missing_strikes=missing,
+        missing = [k for k in strikes if k not in rows and k not in screened]
+        if stream and generation != stream.generation:
+            missing = list(strikes)
+        if stream:
+            self.scan["ws_state"] = stream.summary()
+        stats = dict(received=len(rows),missing_strikes=missing,screened=len(screened),
+                     ws_rows=self.ws_hits-ws_before,screened_strikes=screened,
                      grid_requests=self.requests-requests_before,grid_ms=round((self.clock()-started)*1000),
                      strike_elapsed_ms=durations)
+        if len(screened) == len(strikes):
+            stats["reason"] = "All confirmed strike prices outside premium limits"
         if missing or self.now() >= deadline:
             stats["missing"] = len(missing)
-            stats["reason"] = f"Strike scan incomplete or late ({len(rows)}/{len(strikes)} read)"
+            stats["reason"] = f"Strike scan incomplete or late ({len(rows)+len(screened)}/{len(strikes)} checked)"
             rows = {}
         self.shared_batch = (key,rows,stats)
         self.scan.update(stats,shared_grid=False)
@@ -300,7 +401,9 @@ class CandleFeed:
         if (self.parallel_books and rank == 2 and end.hour == 14 and end.minute == 59
                 and target is not None and floor == config.DYNAMIC_MIN_PREMIUM):
             # Swing rankings only need the completed signal minute.
-            return self.completed_grid(date,strikes,side,rank,end-timedelta(minutes=1),end,deadline)
+            return self.completed_grid(date,strikes,side,rank,end-MIN,end,deadline,floor,budget)
+        if self.stream():
+            return self.completed_grid(date,strikes,side,rank,start,end,deadline,floor,budget)
         pending = list(strikes)
         try:
             if self.depth is not None and budget:
