@@ -1,6 +1,6 @@
 """
 Multi-Index Options + Futures Daily Result Checker & Portfolio Auditor.
-Options Core (INR 38,000 Pool):
+Options Core (INR 100,000 Pool):
 1. Strategy 1: BankNIFTY 15M Directional Breakout (Trend Aligned 100-pt OTM, SL -25%, TP +80%)
 2. Strategy 2: Nifty 1M Pullback Option Scalper (Paper Only, Target +10%, SL -11.5%, 1-Loss Kill Switch)
 

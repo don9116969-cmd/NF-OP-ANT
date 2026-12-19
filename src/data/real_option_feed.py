@@ -713,7 +713,7 @@ def select_real_portfolio_strike(
             if lot_size <= 0:
                 continue
             max_prem = float(max_budget) / lot_size
-        shadow = getattr(api,"book","A") == "B"
+        shadow = getattr(api,"book","A") in ("B","E")
         if chain is not None and "oi" not in row and api.depth is not None:
             # Use only pre-boundary OI. Original retains the narrow-bar fallback
             # for absent OI, while Pause requires positive evidence.

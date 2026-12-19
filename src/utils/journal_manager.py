@@ -370,7 +370,7 @@ def refresh_markdown_journal():
     """
     Regenerates data/trade_journal.md with:
     1. Live Active Open Positions (Options + Overnight Futures)
-    2. Options Core Performance Summary (INR 38,000 Pool: S1, S2 Paper-Only)
+    2. Options Core Performance Summary (INR 100,000 Pool: S1, S2 Paper-Only)
     3. Futures Trend F1 Performance Summary & Ledger (INR 3,50,000 Pool)
     4. Complete Chronological Option Trade Ledger
     """
@@ -462,7 +462,7 @@ def refresh_markdown_journal():
         f.write("---\n\n")
 
         # 2. Options Core Performance Summary
-        f.write("## 📊 Options Portfolio Summary (P1–P4 · ₹38,000 Pool)\n\n")
+        f.write("## 📊 Options Portfolio Summary (P1–P4 · ₹1,00,000 Pool)\n\n")
         tot = len(df_j) if not df_j.empty else 0
         wins = len(df_j[df_j["net_pnl"] > 0]) if not df_j.empty and "net_pnl" in df_j.columns else 0
         losses = len(df_j[df_j["net_pnl"] <= 0]) if not df_j.empty and "net_pnl" in df_j.columns else 0

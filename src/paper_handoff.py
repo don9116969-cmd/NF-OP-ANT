@@ -252,6 +252,8 @@ class Shift:
                      last_scan={s:v.isoformat() for s,v in trader.last_scan.items()},
                      orders=sorted(p["entry_order"]["order_id"] for p in trader.active_positions.values()
                                    if p and p.get("entry_order")))
+        if getattr(trader,"book",None) == "E":
+            state["risk_sha256"] = hashlib.sha256(Path("data/final_e.json").read_bytes()).hexdigest()
         if getattr(trader,"shadow",None):
             other = trader.shadow
             other.save_active_positions()
@@ -265,6 +267,10 @@ class Shift:
 def resume(trader, state):
     other = getattr(trader,"shadow",None)
     if state.get("previous") and not state.get("recovery"):
+        if getattr(trader,"book",None) == "E":
+            digest = hashlib.sha256(Path("data/final_e.json").read_bytes()).hexdigest()
+            if digest != state.get("risk_sha256"):
+                raise RuntimeError("Final E handoff risk checkpoint mismatch")
         if (bool(other) != ("shadow_orders" in state) or order_ids(trader) != state["orders"]
                 or (other and order_ids(other) != state["shadow_orders"])):
             raise RuntimeError("Handoff order IDs do not match")

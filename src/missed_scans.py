@@ -27,7 +27,7 @@ EVALUATE = dict(p1=evaluate_p1_entry,p2=evaluate_p2_entry,p3=evaluate_p3_entry,p
 
 
 def archives():
-    scans = {"A":[],"B":[]}
+    scans = {"E":[]}
     for run in health.day_runs():
         name = f"paper-orders-{run['id']}-{run['run_attempt']}"
         items = health.github(f"actions/runs/{run['id']}/artifacts")["artifacts"]
@@ -111,7 +111,7 @@ def estimate(feed,pos,book):
         raise ValueError("Unverified entry liquidity")
     buy = round(float(entry.open)*(1+config.SLIPPAGE_PCT),2)
     cost = round(buy*qty,2)
-    debit = cost + (option_charges(cost,0,feed.day) if book=="B" else 0)
+    debit = cost + (option_charges(cost,0,feed.day) if book in ("B","E") else 0)
     if buy < config.DYNAMIC_MIN_PREMIUM or debit > getattr(config,slot+"_MAX_BUDGET"):
         return "Opening price outside budget",False
     pos.update(cost=cost,entry_p=buy,peak_p=buy,lot_size=qty,

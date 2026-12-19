@@ -413,8 +413,8 @@ def send_trade_entry_alert(
 
     if portfolio:
         from src.paper_books import LABEL
-        if portfolio == "B":
-            alert_key = "B:" + alert_key
+        if portfolio in ("B","E"):
+            alert_key = portfolio + ":" + alert_key
         msg = (f"🟢 BUY · {LABEL[portfolio]} · PAPER\n{strategy}\n"
                f"⏱ {time_str} IST · {strike} × {qty}\n"
                f"🛒 Ask fill ₹{entry_p:.2f} · Debit ₹{capital_used:,.2f}\n"
@@ -486,8 +486,8 @@ def send_trade_exit_alert(
 
     if portfolio:
         from src.paper_books import LABEL
-        if portfolio == "B":
-            alert_key = "B:" + alert_key
+        if portfolio in ("B","E"):
+            alert_key = portfolio + ":" + alert_key
         badge = "🟢" if net_pnl > 0 else "🔴" if net_pnl < 0 else "⚪"
         msg = (f"🏁 SELL · {LABEL[portfolio]} · PAPER\n{strategy}\n"
                f"📌 {exit_reason}\n{details}\n"

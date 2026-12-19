@@ -8,8 +8,7 @@ import time
 
 LIVE_STATE_FILES = [
     "data/trade_journal.csv",
-    "data/trade_journal_b.csv",
-    "data/active_positions_b.json",
+    "data/final_e.json",
     "data/trade_journal.md",
     "data/futures_journal.csv",
     "data/futures_state.json",

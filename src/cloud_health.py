@@ -63,11 +63,11 @@ def telegram(message=None):
     raise RuntimeError("Telegram did not confirm " + method)
 
 
-from src.paper_books import LABEL, filename
+from src.paper_books import LABEL, filename, risk_card
 
 
 def accounts():
-    return "AB" if (DATA/"trade_journal_b.csv").exists() else "A"
+    return "E"
 
 
 def journal(account="A"):
@@ -148,7 +148,7 @@ def reconcile(events, account="A"):
             issues.append("Journal ID or net P&L discrepancy")
     pending = sum(bool(a.get("pending")) for a in alerts)
     accepted = sum(bool(a.get("message_id")) for a in alerts)
-    if pending or (not accepted and (account == "A" or filled)):
+    if pending or (not accepted and (account in ("A","E") or filled)):
         issues.append("Check Telegram acknowledgements")
     counts = Counter(e["side"] for e in filled)
     lines = [f"🧾 Paper orders {sum(submitted.values())} · buys {counts['BUY']} · sells {counts['SELL']} · rejected {len(rejected)}"]
@@ -239,7 +239,7 @@ class FeedMonitor:
         key = (poll,issue)
         if self.last_sent == key:
             return
-        good = scan_counts("A")
+        good = scan_counts("E")
         if getattr(trader,"shadow",None):
             good += "|" + scan_counts("B")
         desc = f"{poll.isoformat() if poll else '-'} {good} {issue or 'ok'}"
@@ -254,13 +254,10 @@ class FeedMonitor:
         if not path.exists():
             return
         positions = json.loads(path.read_text(encoding="utf-8-sig"))
-        if "B" in accounts():
-            extra = json.loads((DATA/"active_positions_b.json").read_text(encoding="utf-8-sig"))
-            positions.update({"B "+k:v for k,v in extra.items() if k in SLOTS})
         with self.depth.condition:
             books = self.depth.latest.copy()
         missing = set()
-        for slot in list(SLOTS)+["B "+s for s in SLOTS]:
+        for slot in SLOTS:
             pos = positions.get(slot)
             if not pos or pos.get("closed_record"):
                 continue
@@ -363,6 +360,8 @@ class FeedMonitor:
                     lines.append(f"🕯 WS minutes · spot {summary.get('spot',0)} · options {summary.get('option',0)} "
                                  f"· calibrated {summary['calibrated']} · mismatches {summary.get('mismatch',0)} "
                                  f"· OHL drift {summary.get('ohl_drift',0)} · discarded {summary.get('discarded',0)} · reconnects {summary['reconnects']}")
+                if account == "E":
+                    lines.append(risk_card(DATA))
                 lines += reconcile(orders(DATA/filename("paper_orders.jsonl",account)),account)
                 scans = orders(DATA/filename("paper_scans.jsonl",account))
                 if isinstance(stream,StreamMinutes):
@@ -571,6 +570,8 @@ def account_report(runs,account,cache):
         lines.append("Missing coverage: " + ", ".join(sorted(missing)))
     lines.append("Real orders disabled · both paper guards verified" if not missing and all(verified)
                  else "Paper guard coverage incomplete. Review runner logs.")
+    if account == "E":
+        lines.append(risk_card(DATA))
     lines += reconcile(events,account)
     rows,positions,alerts = journal(account)
     windows = set(expected(DAY))

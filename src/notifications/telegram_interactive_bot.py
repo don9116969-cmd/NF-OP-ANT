@@ -139,7 +139,7 @@ def format_live_status_card(api=None) -> tuple[str, dict]:
     inline_kb = get_inline_status_markup()
 
     if active_pos is None:
-        return "⚠️ Original position file unavailable. Open positions unverified.", inline_kb
+        return "⚠️ Final E position file unavailable. Open positions unverified.", inline_kb
     if not active_pos:
         today_str = str(ist_now.date())
         df_opt = _read_csv_safe(JOURNAL_CSV_FILE)
@@ -246,7 +246,7 @@ def format_live_status_card(api=None) -> tuple[str, dict]:
 
         if pos.get("entry_order"):
             from src.paper_books import bid_mark
-            msg += (f"🅰️ Original · {s_name} · PAPER\n{pos['symbol']} · Entry ₹{pos['entry_p']:.2f}\n"
+            msg += (f"🟢 Final E · {s_name} · PAPER\n{pos['symbol']} · Entry ₹{pos['entry_p']:.2f}\n"
                     f"{bid_mark(pos,api,ist_now)}\n🛑 Base SL ₹{pos['sl_p']:.2f} · 🎯 TP ₹{pos['tp_p']:.2f}\n")
             continue
         is_banknifty = "bank" in s_name.lower() or s_key == "s1"
@@ -317,7 +317,7 @@ def format_today_trades_card() -> tuple[str, dict]:
             f"📜 *TODAY'S TRADE SUMMARY: {ist_now.strftime('%A, %d-%b-%Y')}*\n"
             f"━━━━━━━━━━━━━━━━━━━━━━\n"
             f"ℹ️ *No closed trades executed yet today.*\n\n"
-            f"Bot is monitoring live candles during market hours (09:15 to 15:05 IST).\n"
+            f"Bot is monitoring live candles during market hours (09:15 to 15:30 IST).\n"
             f"Tap *'📊 Live Status & PnL'* to check active open Options or Overnight Futures."
         )
         return msg, inline_kb
@@ -392,14 +392,14 @@ def format_portfolio_summary_card() -> tuple[str, dict]:
     msg = (
         f"💼 *PORTFOLIO ACCOUNT BALANCES*\n"
         f"━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"📊 *OPTIONS CORE (S1, S2 Paper-Only):*\n"
+        f"📊 *FINAL E (P1–P4 Paper-Only):*\n"
         f"   • Starting Capital: INR {config.INITIAL_CAPITAL:,.2f}\n"
         f"   • Cumulative Net PnL: *{pnl_str}*\n"
         f"   • Current Balance: *₹{current_bal:,.2f}* ({ret_str})\n"
         f"   • Trades: {tot_trades} | WR: *{wr:.1f}%* ({wins}W/{losses}L)\n"
         f"   • Max Cap/Trade: ₹{config.MAX_CAPITAL_PER_TRADE:,.0f}\n"
         f"━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"⚡ *FUTURES TREND F1 (15m SMA 10/30 · Overnight ON):*\n"
+        f"⚡ *FUTURES TREND F1 (separate, off in Final E):*\n"
         f"   • Futures Pool: INR {config.FUTURES_INITIAL_CAPITAL:,.2f}\n"
         f"   • Cumulative Net PnL: *{f_pnl_str}*\n"
         f"   • Current Balance: *₹{f_bal:,.2f}* ({f_ret_str})\n"
@@ -754,7 +754,7 @@ def answer_callback_query(callback_query_id: str, text: str = "") -> bool:
 def runtime_status():
     if not os.getenv("PAPER_LANE"):
         return "See the session monitor for live scan coverage."
-    return "🅰️ Original · /compare for both books · Futures F1 off · Real orders disabled."
+    return "🟢 Final E · /e · Futures F1 off · Real orders disabled."
 
 
 def handle_incoming_update(update: dict, api=None):
@@ -833,18 +833,15 @@ def handle_incoming_update(update: dict, api=None):
         cmd = text_raw.lower()
         _maybe_pull_cloud_state()
 
-        if cmd in ("/compare","/a","/b"):
+        if cmd in ("/e","/compare","/a","/b","/journalb"):
             from src.paper_books import card
             from src.data.paper_depth import ist_now
             now = ist_now()
-            for book in ("AB" if cmd == "/compare" else cmd[-1].upper()):
-                try:
-                    summary = card(book,now.date(),depth=api,now=now)
-                except (OSError, ValueError, KeyError, TypeError):
-                    summary = f"⚠️ Portfolio {book} state unavailable. Check journal and positions."
-                reply_telegram_message(chat_id,summary,reply_to_message_id=msg_id)
-        elif cmd == "/journalb":
-            send_telegram_document("data/trade_journal_b.csv","🅱️ Pause · Paper journal")
+            try:
+                summary = card("E",now.date(),depth=api,now=now)
+            except (OSError, ValueError, KeyError, TypeError):
+                summary = "⚠️ Final E state unavailable. Check journal and positions."
+            reply_telegram_message(chat_id,summary,reply_to_message_id=msg_id)
         elif any(cmd.startswith(x) for x in ["/status", "/pnl", "status", "pnl", "📊 live status & pnl", "📊"]):
             resp, markup = format_live_status_card(api=api)
             reply_telegram_message(chat_id, resp, reply_markup=markup, reply_to_message_id=msg_id)

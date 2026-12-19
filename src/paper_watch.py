@@ -28,14 +28,12 @@ def progress(phase, marker, runs, now):
     books = counts.split("|")
     text = f"Last completed poll {stamp[11:19]} IST · clean checks P1/P2/P3/P4"
     deficient = []
-    for label,values in zip(("🅰️ Original","🅱️ Pause"),books):
+    for label,values in zip(("🟢 Final E","🅱️ Pause"),books):
         text += f"\n{label} · {values}"
         p1,p2,p3,p4 = map(int,values.split("/"))
         if ((phase=="morning" and p4 < 2) or (phase=="afternoon" and p1 < 1)
                 or (phase=="swings" and (p1 < 6 or not p2 or not p3))):
             deficient.append(label)
-    if len(books) == 1 and "B" in health.accounts():
-        deficient.append("🅱️ Pause (no heartbeat)")
     if row["state"] != "success" or result != "ok":
         return text+"\n⚠️ Review "+result, "scanner stale" in result
     if deficient:
@@ -71,6 +69,8 @@ def inspect(phase, active, marker):
     if slot == "afternoon":
         if marker.get("previous"):
             count_a = len(marker.get("orders",[]))
+            if "shadow_orders" not in marker:
+                return f"🔄 Final E Transfer recorded · {count_a} open positions.",False
             count_b = len(marker["shadow_orders"]) if "shadow_orders" in marker else "unverified"
             return f"Transfer recorded · open positions 🅰️ {count_a} · 🅱️ {count_b}.",False
         return "Afternoon process running. Normal handover unconfirmed. Review coverage.",False

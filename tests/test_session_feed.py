@@ -69,9 +69,9 @@ class SessionTests(unittest.TestCase):
         self.api.getCandleData.side_effect = lambda p: dict(status=True,data=[[p["todate"],84,87,83,85,0]])
         self.assertIsNone(self.select())
 
-    def test_parallel_monitors_overnight_stops_after_squareoff(self):
+    def test_final_e_monitors_overnight_stops_after_squareoff(self):
         bot = live.LivePaperTrader("portfolio")
-        bot.enable_parallel()
+        bot.enable_final_e()
         late = self.t.replace(hour=15,minute=27)
         self.assertEqual(session(late),"afternoon")
         with patch.object(live,"get_ist_now",return_value=late):

@@ -21,7 +21,7 @@ class TradingConfig:
     BANKNIFTY_STRIKE_STEP: int = 100  # BankNifty strike intervals
     
     # Capital and risk controls (Options Core)
-    INITIAL_CAPITAL: float = 38000.0  # Options portfolio starting capital (shared historical baseline)
+    INITIAL_CAPITAL: float = 100000.0  # Final E options portfolio starting capital (shared historical baseline)
     MAX_CAPITAL_PER_TRADE: float = 9500.0  # Safe cap per option trade to preserve buffer
     MAX_CONCURRENT_POSITIONS: int = 2  # Maximum concurrent active option positions (S1, S2)
     DYNAMIC_STRIKE_ENABLED: bool = True  # Dynamically pick cheaper OTM strike if premium exceeds budget

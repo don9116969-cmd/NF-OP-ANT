@@ -1,3 +1,21 @@
+# Final E · NIFTY paper runner
+
+The scheduled runner uses one ₹1,00,000 paper account. P1 through P4 share cash and each entry buys one contract lot. Original and Pause are retired. Futures F1 is off in this workflow. Real orders are disabled.
+
+- P1 selects by recent volume and P4 targets 95% of its budget. Both require option VWAP confirmation. Entry budgets including fees are ₹9,500 for P1 and ₹6,000 for P2–P4.
+- P3 has priority over P2. P2 closes at the next session open and cannot reopen after a swing exit that day. Below ₹53,000 settled equity, new P3 positions protect half of a marked peak once it reaches ₹1,200.
+- New entries stop at ₹3,500 realised daily profit. A weekly dip to −₹900 blocks entries while the week has recovered to breakeven or better. A dip to −₹6,500 blocks entries for the rest of the week. Open positions still receive exit checks.
+- At ₹9,000 marked monthly profit, the first loss closed in a later minute triggers a pause. Resume on the 12th subsequent trading session or calendar month reset, whichever comes first. One activation per month.
+- Marks use fresh full-lot WebSocket bids and estimated charges. Quotes and fill times may differ from historical minute candles. Missing marks block buys. Do not reset data/final_e.json independently of the journal and positions. The weekly limit does not cap gap losses.
+- Telegram /e shows the account and last risk mark. /journal and /download use the primary journal. The morning owner publishes the risk checkpoint with positions and the afternoon owner verifies its digest.
+- Run the Actions verification with verify_only enabled. The offline replay is a signal diagnostic. For portfolio gate parity run python tools/check_final_e.py with a trusted NF-OP scratch folder containing period_ab and E_final. The archive is private and does not ship with this repo.
+
+See [execution and operational checks](PAPER_EXECUTION.md).
+
+---
+
+## Archived reference for older, unscheduled tools
+
 # 🚀 Multi-Index Options (S1–S2) & NIFTY Futures (F1) Trading Bot
 
 Production algorithmic paper-trading and execution system for NSE derivatives. Built for SmartAPI real-time feeds, automated GitHub Actions scheduling, deterministic Telegram notifications, and strict Options vs Futures capital isolation.

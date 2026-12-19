@@ -1,7 +1,7 @@
 """
 Live Market Paper Trading Bot for BankNIFTY & Nifty Options + Nifty Futures Trend Engine.
 Portfolio Architecture:
-Options Core (INR 38,000 Pool, INR 9,500 Cap/Trade):
+Options Core (INR 100,000 Pool, INR 9,500 Cap/Trade):
 1. Strategy 1: BankNIFTY 15M Directional Breakout (Trend-Aligned 100-pt OTM, SL -25%, TP +80%)
 2. Strategy 2: Nifty 1M Pullback Option Scalper (Paper Only - Target +10%, SL -11.5%, 1-Loss Kill Switch)
 
@@ -34,6 +34,7 @@ from src.features.greeks import black_scholes_price, compute_calendar_dte
 from config import config, option_charges, futures_charges
 from src.data.paper_depth import MarketDepth
 from src.data.session_feed import CandleFeed, audit_scan, entry_due
+from src.final_e import FinalE, bid_value
 from src.paper_books import LABEL, filename, card
 from src.paper_execution import PaperBroker, apply_entry, close_record, paper_only, paused
 from src.strategies.nifty_1m_scalper import evaluate_strategy_2
@@ -101,7 +102,7 @@ def get_banknifty_dte(ist_now: datetime, target_date) -> float:
 
 class LivePaperTrader:
     """
-    Unified NIFTY Options Portfolio (P1-P4, INR 38,000 shared pool) + Futures (F1) Paper Trading Engine.
+    Unified NIFTY Options Portfolio (P1-P4, INR 100,000 shared pool) + Futures (F1) Paper Trading Engine.
     Preserves legacy S1/S2 methods for backwards-compatible unit verification.
     """
     LEGACY_OPTION_KEYS = ("s1", "s2")
@@ -117,12 +118,16 @@ class LivePaperTrader:
     def books(self):
         return (self, self.shadow) if self.shadow else (self,)
 
-    def enable_parallel(self):
+    risk = None
+
+    def enable_final_e(self):
         paper_only()
-        if self.target_strategy != "portfolio" or self.book != "A" or self.shadow:
-            raise ValueError("Parallel mode requires one original paper portfolio")
-        self.shadow = LivePaperTrader("portfolio", book="B")
-        self.parallel = self.shadow.parallel = True
+        if self.target_strategy != "portfolio" or self.shadow or self.book not in ("A", "E"):
+            raise ValueError("Final E requires a single portfolio")
+        self.book = "E"
+        self.parallel = True  # WebSocket minutes, bid buffer and 15:30 monitoring
+        # Load checkpoint only AFTER standby refreshes the morning owner's commit.
+        self.risk = None
 
     def _track_open(self, slot, pos):
         if self.parallel and pos and pos.get("entry_order"):
@@ -207,7 +212,7 @@ class LivePaperTrader:
                     if not np.isfinite(profits).all():
                         raise ValueError("Invalid portfolio P&L")
                     equity += float(profits.sum())
-                    if self.book == "B" and self.broker:
+                    if self.book in ("B", "E") and self.broker:
                         now = get_ist_now()
                         closed_now = (p_mask & df_j["date"].eq(str(now.date()))
                                       & df_j["exit_time"].str.startswith(now.strftime("%H:%M")))
@@ -309,7 +314,7 @@ class LivePaperTrader:
                 print(f"\n[PRE-MARKET STANDBY] Bot initialized early at {now.strftime('%I:%M:%S %p')} IST.")
                 print(f"Waiting {int(wait_secs)} seconds until NSE market opens at 09:15:00 AM IST...")
                 send_telegram_alert(
-                    f"⏳ *Paper Runner Initialized Early (Pre-Market)*\n"
+                    f"⏳ *Final E Paper Runner Initialized Early (Pre-Market)*\n"
                     f"━━━━━━━━━━━━━━━━━━━━━━\n"
                     f"⏰ *Current Time:* {now.strftime('%I:%M:%S %p')} IST\n"
                     f"📅 *Date:* {now.strftime('%A, %d-%b-%Y')}\n\n"
@@ -374,7 +379,7 @@ class LivePaperTrader:
             self.daily_trade_count[s_key] += 1
         self.save_active_positions()
         try:
-            if self.book == "A":
+            if self.book in ("A", "E"):
                 refresh_markdown_journal()
         except Exception as e:
             print(f"[WARN] Failed to refresh markdown journal: {e}")
@@ -407,17 +412,19 @@ class LivePaperTrader:
                                              - option_charges(buy_value, sell_value, tr_log["date"]), 2)
         tr_log["record_type"] = "forward_paper"
         try:
-            if self.book == "B":
+            if self.book in ("B", "E"):
                 if not pos.get("entry_order") or not tr_log.get("exit_order_id"):
-                    raise ValueError("Shadow journal requires two paper fills")
-                log_trade_to_journal(tr_log["date"], s_name, tr_log, book="B")
+                    raise ValueError("Paper journal requires two paper fills")
+                log_trade_to_journal(tr_log["date"], s_name, tr_log, book=self.book)
                 if s_key in ("p2","p3"):
                     self.swing_exit_day = datetime.fromisoformat(str(tr_log["date"])).date()
             else:
                 log_trade_to_journal(tr_log["date"], s_name, tr_log)
             self.active_positions[s_key] = None
             self.save_active_positions()
-            if self.book == "A":
+            if self.risk:
+                self.risk.refresh(self, get_ist_now())
+            if self.book in ("A", "E"):
                 refresh_markdown_journal()
         except Exception as e:
             raise RuntimeError("Could not persist the closed paper trade") from e
@@ -493,7 +500,7 @@ class LivePaperTrader:
                     data = json.load(f)
                 for s_key, p in data.items():
                     if p and (p.get("book","A") != self.book or
-                              (self.book == "B" and not p.get("entry_order"))):
+                              (self.book in ("B", "E") and not p.get("entry_order"))):
                         raise RuntimeError("Invalid paper account in checkpoint")
                     if s_key in self.active_positions and p:
                         if "entry_time" in p and isinstance(p["entry_time"], str):
@@ -565,7 +572,7 @@ class LivePaperTrader:
                             strategy_key = "s1"
 
                         if strategy_key:
-                            if self.book == "B" and strategy_key in ("p2","p3") and row.get("record_type") == "forward_paper":
+                            if self.book in ("B", "E") and strategy_key in ("p2","p3") and row.get("record_type") == "forward_paper":
                                 self.swing_exit_day = today_date
                             if (pd.notna(row.get("order_id")) and str(row.get("entry_date")) != str(today_date)):
                                 continue
@@ -593,6 +600,9 @@ class LivePaperTrader:
                     raise RuntimeError("Cannot restore daily paper counters")
         if self.parallel and not (os.path.isfile(self.position_path) and os.path.isfile(self.journal_path)):
             raise RuntimeError(f"Missing paper state for {self.book}")
+        if self.book == "E":
+            self.risk = FinalE()
+            self.risk_checkpoint = self.risk.checkpoint()
         self.load_active_positions(today_date)
         for key, position in self.active_positions.items():
             if position and key in self.daily_trade_count:
@@ -1174,6 +1184,11 @@ class LivePaperTrader:
                 pass
         self.init_today_state(today_date)
         if self.broker:
+            if self.book == "E":
+                self.feed.parallel_books = True
+                self.feed.book = "E"
+                for key, pos in self.active_positions.items():
+                    self._track_open(key, pos)
             if self.shadow:
                 self.shadow.smart_api = self.smart_api
                 self.feed.parallel_books = True
@@ -1189,6 +1204,8 @@ class LivePaperTrader:
             if not self.receipt.get("previous"):
                 self._warm_depth(today_date)
             self.health_monitor = start_monitor(self.broker.depth,self)
+            if self.risk:
+                self._paper_wait(.01)
             if self.shadow:
                 self.shadow.health_monitor = self.health_monitor
                 self._paper_wait(.01)
@@ -1211,7 +1228,7 @@ class LivePaperTrader:
                 f"🚀 NF-OP-ANT · PAPER ONLY · P1–P4 · {ist_now:%H:%M:%S} IST\n"
                 f"{os.getenv('NFOP_SESSION','local').title()} session · Real orders disabled.\n"
                 "Futures F1 is off in this workflow." +
-                ("\n🅰️ Original · 🅱️ Pause · ₹38,000 each\n📊 /compare   /a   /b   📥 /journalb" if self.shadow else ""),
+                "\n🟢 Final E · ₹1,00,000 · 1 lot\n🛡️ Weekly ₹6,500 · Monthly ₹9,000 / 12 sessions\n📊 /e   📥 /journal",
                 alert_key=f"PORTFOLIO:{today_date}:{os.getenv('NFOP_SESSION','local')}")
         else:
             send_telegram_alert(
@@ -1335,7 +1352,12 @@ class LivePaperTrader:
                         missed += timedelta(minutes=1)
                 self.last_poll = minute
                 complete = True
-                pending = [] if self.shadow else None
+                pending = [] if self.parallel else None
+                if self.risk:
+                    self.risk.refresh(self, get_ist_now())
+                    if self.health_monitor and self.risk.error != getattr(self, "_risk_issue", ""):
+                        self.health_monitor.warn(self.risk.error or "✅ Final E risk mark restored")
+                        self._risk_issue = self.risk.error
                 for engine in self.books():
                     engine.notifications = pending
                     try:
@@ -1353,6 +1375,8 @@ class LivePaperTrader:
                     engine._notify_entry(*args)
                 if complete:
                     self.completed_poll = minute
+                if self.risk:
+                    self._checkpoint_protection()
 
             run_legacy_s1 = (self.target_strategy in ["s1", "directional"]) or (config.LEGACY_OPTIONS_ENABLED_IN_ALL and self.target_strategy in ["all", "options"])
             if config.S1_ENABLED and run_legacy_s1 and not df_bn.empty:
@@ -1461,7 +1485,7 @@ class LivePaperTrader:
         except Exception:
             pass
 
-        if self.shadow:
+        if self.parallel:
             for engine in self.books():
                 try:
                     send_telegram_alert(card(engine.book,today),alert_key=f"{engine.book}:SUMMARY:{today}")
@@ -1611,6 +1635,17 @@ class LivePaperTrader:
             print(f"[EOD] Daily summary for {today} was already sent. Skipping duplicate.")
         mark_day_as_audited(str(today))
 
+    def _checkpoint_protection(self):
+        # Persist threshold crossings even when no order is submitted.
+        current = self.risk.checkpoint()
+        if self.risk.error or current == self.risk_checkpoint:
+            return
+        if self.health_monitor:
+            from src.paper_books import risk_card
+            self.health_monitor.warn("🔒 Final E protection update · " + risk_card())
+        if not self.shift or git_sync_push("Final E risk checkpoint"):
+            self.risk_checkpoint = current
+
     def _scan_pillar(self, slot, frame, today, observed, spot):
         if self.feed:
             self.feed.book = self.book
@@ -1618,7 +1653,7 @@ class LivePaperTrader:
             return self._scan_account(slot,frame,today,observed,spot)
         finally:
             if self.feed:
-                self.feed.book = "A"
+                self.feed.book = "E" if self.risk else "A"
 
     def _scan_account(self, slot, frame, today, observed, spot):
         # Manage positions every poll. Evaluate entries only at their completed boundary.
@@ -1644,9 +1679,11 @@ class LivePaperTrader:
             last = boundary-timedelta(minutes=1)
             if not self.broker or not feed:
                 event["reason"],warn = "Market data unavailable",True
+            elif self.risk and (block := self.risk.reason()):
+                event["reason"], warn = block, bool(self.risk.error)
             elif paused():
                 event["reason"] = "Entries paused"
-            elif slot == "p2" and self.book == "B" and self.swing_exit_day == today:
+            elif slot == "p2" and self.book in ("B", "E") and self.swing_exit_day == today:
                 event["reason"] = "Pause after P2/P3 exit today"
             elif slot == "p2" and self.p3_entered_today_date == today:
                 event["reason"] = "P3 already entered"
@@ -1761,6 +1798,20 @@ class LivePaperTrader:
         if pos.get("closed_record"):
             self._finish_portfolio_exit(slot, pos, pos["closed_record"])
             return True
+        if pos.get("protect_p3") and not pos.get("pending_exit"):
+            minute = now.isoformat(timespec="minutes")
+            if minute != pos.get("protect_minute"):
+                try:
+                    net = bid_value(pos, self.broker.depth, now)
+                except (ValueError, KeyError, TypeError):
+                    pass  # Ordinary stops and time exits must remain active.
+                else:
+                    pos["protect_minute"] = minute
+                    peak = pos["protect_peak"] = max(net, pos.get("protect_peak", 0))
+                    if peak >= 1200 and net <= peak / 2:
+                        pos["pending_exit"] = dict(reason="P3 capital protection", reference=None,
+                                                   triggered_at=now.isoformat())
+                    self.save_active_positions()
         if slot in self.buffered_from and not pos.get("pending_exit"):
             token = str(pos["contract"]["token"])
             for stamp,bid in self.broker.depth.since(token,self.buffered_from[slot]):
@@ -1839,7 +1890,7 @@ class LivePaperTrader:
         """
         Real-time & replay-parity lifecycle handler for NIFTY Portfolio Pillars (P1-P4):
         - Enforces zero BSM/synthetic fallback via get_real_only_candle_feed
-        - Enforces shared INR 38,000+ equity pool budget & PORTFOLIO_MAX_SLOTS=4
+        - Enforces shared INR 100,000+ equity pool budget & PORTFOLIO_MAX_SLOTS=4
         - Manages intraday exits (P1, P4) and multi-day overnight swings (P2, P3) cleanly.
         """
         pos = self.active_positions.get(slot_key)
@@ -1922,7 +1973,7 @@ class LivePaperTrader:
         elif slot_key == "p3":
             new_pos = evaluate_p3_entry(signal_api, df_nifty, today_date, ist_now, candles_override=candles_override, signal_only=live, max_entry_lag_mins=eff_lag)
         elif slot_key == "p2":
-            if self.book == "B" and self.swing_exit_day == today_date:
+            if self.book in ("B", "E") and self.swing_exit_day == today_date:
                 return "Pause after P2/P3 exit today"
             new_pos = evaluate_p2_entry(
                 signal_api, df_nifty, today_date, ist_now,
@@ -1944,6 +1995,12 @@ class LivePaperTrader:
                 return
 
         if live:
+            if self.risk:
+                block = self.risk.refresh(self, get_ist_now())
+                if block:
+                    return block
+                if slot_key == "p3":
+                    new_pos["protect_p3"] = self.capital + self.risk.state["realized"] < 53000
             new_pos["book"] = self.book
             new_pos["slot_key"] = slot_key
             free = self._available_option_equity() - self._deployed_option_capital()
@@ -2002,7 +2059,7 @@ class LivePaperTrader:
     def run_replay_demonstration(self):
         """Simulates Portfolio P1-P4 on the latest recorded NIFTY session using real cached options only."""
         print("=" * 85)
-        print("   NIFTY PORTFOLIO (P1-P4) & FUTURES (F1) REPLAY DEMONSTRATION")
+        print("   P1-P4 SIGNAL DIAGNOSTIC ONLY · NO FINAL E FILLS OR RISK STATE")
         print("=" * 85)
         df_n = pd.read_csv("data/nifty_1min_real.csv") if os.path.exists("data/nifty_1min_real.csv") else pd.DataFrame()
         if df_n.empty:
@@ -2281,6 +2338,10 @@ class LivePaperTrader:
             return
 
         print(f"\n[STARTUP] Option Trading Engine Initialized at {now.strftime('%Y-%m-%d %H:%M:%S')} IST.")
+        if self.target_strategy in ("portfolio","options","all","p1","p2","p3","p4"):
+            if self.target_strategy != "portfolio":
+                raise RuntimeError("Use --strategy portfolio for Final E paper trading")
+            self.enable_final_e()
         authenticated = bool(self.broker) or self.connect_angel_one()
         if self.target_strategy == "portfolio" and (not authenticated or not self.broker):
             raise RuntimeError("Paper portfolio requires authenticated Angel One market data")
@@ -2339,9 +2400,9 @@ if __name__ == "__main__":
     parser.add_argument(
         "--strategy",
         type=str,
-        default="all",
+        default="portfolio",
         choices=["all", "options", "futures", "portfolio", "p1", "p2", "p3", "p4", "s1", "s2", "f1"],
-        help="Strategy to trade (default: all)",
+        help="Strategy to trade (default: portfolio)",
     )
     parser.add_argument("--replay", action="store_true", help="Run offline replay on latest recorded day instead of live loop")
     parser.add_argument("--handoff-time", type=str, default=None, help="Optional HH:MM IST graceful exit before CI timeout (skips premature EOD)")

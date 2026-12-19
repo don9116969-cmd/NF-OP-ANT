@@ -32,6 +32,7 @@ def verify_scan(api):
         return decision + timedelta(seconds=5+time.monotonic()-start)
     feed = CandleFeed(api,now=clock)
     feed.parallel_books = True
+    feed.book = "E"
     end = decision-timedelta(minutes=1)
     opening = end.replace(hour=9,minute=15)
     response = feed.spot(dict(exchange="NSE",symboltoken="99926000",interval="ONE_MINUTE",

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "day": "",
+  "last": 0.0,
+  "month_base": 0.0,
+  "week_base": 0.0,
+  "week_low": 0.0,
+  "armed": "",
+  "trigger": "",
+  "restart": "",
+  "seen": [],
+  "realized": 0.0,
+  "daily": 0.0,
+  "updated": ""
+}

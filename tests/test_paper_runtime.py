@@ -62,10 +62,10 @@ class PaperRuntimeTests(unittest.TestCase):
 
     def test_budget_calendar_and_charges(self):
         self.assertEqual(config.MAX_CONCURRENT_POSITIONS, 2)
-        self.assertEqual(config.INITIAL_CAPITAL, 38000.0)
+        self.assertEqual(config.INITIAL_CAPITAL, 100000.0)
         self.assertEqual(config.FUTURES_INITIAL_CAPITAL, 350000.0)
         summary_txt = format_portfolio_summary_card()[0]
-        self.assertIn("38,000", summary_txt)
+        self.assertIn("100,000", summary_txt)
         self.assertIn("350,000", summary_txt)
         self.assertEqual(weekly_expiry(dt.date(2026, 11, 23)), dt.date(2026, 11, 23))
         self.assertTrue(is_trading_day(dt.date(2026, 11, 9)))
@@ -562,7 +562,7 @@ class PaperRuntimeTests(unittest.TestCase):
             drc_exit_alert.assert_not_called()
             dash_out = buf.getvalue()
             self.assertNotIn("Archived: Nifty 15M Breakout", dash_out)
-            self.assertIn("INR 36,070.85", dash_out)
+            self.assertIn("INR 98,070.85", dash_out)
 
 
 if __name__ == "__main__":

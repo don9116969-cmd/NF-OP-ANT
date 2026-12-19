@@ -30,7 +30,9 @@ class ParallelPaper(unittest.TestCase):
         self.enterContext(patch.object(journal,"DATA_DIR","data"))
         self.enterContext(patch.object(live,"git_sync_push"))
         self.a = live.LivePaperTrader("portfolio")
-        self.a.enable_parallel()
+        # Retired accounts are fixtures for legacy artifact and recovery tests only.
+        self.a.shadow = live.LivePaperTrader("portfolio", book="B")
+        self.a.parallel = self.a.shadow.parallel = True
         self.b = self.a.shadow
         self.now = datetime(2026,12,16,15)
         self.day = self.now.date()
@@ -49,6 +51,56 @@ class ParallelPaper(unittest.TestCase):
                     contract=dict(token="42",lotsize=65,symbol="TEST"),symbol="TEST",
                     entry_time=str(self.now),signal_time="14:59:00",expiry_date="2026-12-29",
                     strike=25000,opt_type="CE",max_hold_days=1)
+
+    def test_e_depth_to_journal_and_cold_restart(self):
+        from src.final_e import initial
+        self.enterContext(patch.object(live, "refresh_markdown_journal"))
+        self.enterContext(patch.object(live, "get_ist_now", side_effect=lambda: self.now))
+        self.enterContext(patch.object(journal, "LEDGER_CSV", "data/ledger.csv"))
+        Path("data/final_e.json").write_text(json.dumps(initial()))
+        Path("data/trade_journal.csv").write_text("date,strategy,record_type,net_pnl\n")
+        Path("data/active_positions.json").write_text("{}")
+        t = live.LivePaperTrader("portfolio")
+        t.enable_final_e()
+        t.broker = self.broker()
+        t.init_today_state(self.day)
+        self.assertFalse(t.risk.refresh(t, self.now))
+        pos = self.position("E")
+        apply_entry(pos, t.broker.execute(pos, "BUY", 80, free_cash=t.capital))
+        self.assertTrue(pos["deadline"].endswith("09:15:00"))
+        t.active_positions["p2"] = pos
+        t.save_active_positions()
+        self.now = datetime.fromisoformat(pos["deadline"])
+        self.assertTrue(t.note_bid(pos, self.now, None))
+        self.price = 85.
+        closed = close_record(pos, t.broker.execute(pos, "SELL", None))
+        t.on_trade_exit("p2", config.P2_STRATEGY_NAME, closed)
+        self.assertEqual(t.risk.state["daily"], closed["net_pnl"])
+        self.assertFalse(t.risk.error)
+        self.assertIn("Final E",card("E",self.now.date()))
+        other = live.LivePaperTrader("portfolio")
+        other.enable_final_e()
+        other.init_today_state(self.now.date())
+        self.assertEqual(other.swing_exit_day,self.now.date())
+        other.risk.refresh(other,self.now)
+        self.assertEqual(other.risk.state["daily"],closed["net_pnl"])
+        self.assertFalse(Path("data/trade_journal_b.csv").exists())
+        Path("data/sent_alerts.json").write_text("{}")
+        self.assertEqual(len(health.final_report([],strict=True).split("closing audit")),2)
+
+    def test_e_handoff_digest(self):
+        from src.final_e import initial
+        from hashlib import sha256
+        path = Path("data/final_e.json")
+        path.write_text(json.dumps(initial()))
+        t = live.LivePaperTrader("portfolio")
+        t.enable_final_e()
+        state = dict(previous="old",orders=[],risk_sha256=sha256(path.read_bytes()).hexdigest())
+        with patch.object(handoff,"_resume",return_value="resumed"):
+            self.assertEqual(handoff.resume(t,state),"resumed")
+            path.write_text("{}")
+            with self.assertRaisesRegex(RuntimeError,"risk checkpoint mismatch"):
+                handoff.resume(t,state)
 
     def test_status_needs_fresh_executable_depth(self):
         from src.paper_books import bid_mark
@@ -104,8 +156,8 @@ class ParallelPaper(unittest.TestCase):
         other.init_today_state(self.now.date())
         self.assertEqual(other.swing_exit_day,self.now.date())
         self.assertEqual(other.daily_trade_count["p2"],0)
-        self.assertGreater(other._available_option_equity(),38000)
-        self.assertEqual(self.a._available_option_equity(),38000)
+        self.assertGreater(other._available_option_equity(),100000)
+        self.assertEqual(self.a._available_option_equity(),100000)
         other.broker = self.broker()
         other.feed = CandleFeed(Mock())
         other._scan_pillar("p2",pd.DataFrame(),self.now.date(),self.now.replace(hour=15,minute=0),25000)
@@ -207,6 +259,7 @@ class ParallelPaper(unittest.TestCase):
             Path(engine.journal_path).write_text("date,strategy,net_pnl\\n")
             Path(engine.position_path).write_text("{}")
         Path("data/sent_alerts.json").write_text("{}")
+        self.enterContext(patch.object(health,"accounts",return_value="AB"))
         reports = health.final_report([])
         self.assertEqual(len(reports),2)
         self.assertIn("Original",reports[0])
