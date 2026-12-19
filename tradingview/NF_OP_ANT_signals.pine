@@ -1,0 +1,148 @@
+//@version=6
+indicator("NF-OP-ANT | NIFTY P1-P4 spot setups", overlay=true, max_labels_count=500)
+// Standard NSE:NIFTY one-minute bars only. No option fills or trade recommendations.
+// Signals mark the final minute of each completed bar, e.g. 14:59 closes at 15:00 IST.
+if not (timeframe.isminutes and timeframe.multiplier == 1 and chart.is_standard)
+    runtime.error("Use standard 1-minute NSE:NIFTY candles.")
+
+string tz = "Asia/Kolkata"
+bool showMean = input.bool(true, "Show running spot HLC3 mean")
+bool showBackup = input.bool(false, "Show conditional P2 if P3 also qualifies")
+int m = hour(time, tz) * 60 + minute(time, tz) - 555
+int dayKey = year(time, tz)*10000 + month(time, tz)*100 + dayofmonth(time, tz)
+bool regular = m >= 0 and m < 375
+bool opening = m == 0
+int n = m + 1
+var int sessionKey = 0
+var int count = 0
+var float dayOpen = na
+var float hi = na
+var float lo = na
+var float typicalSum = 0.0
+var float dailyEMA = na
+var int sessions = 0
+
+// Wilder smoothing seeded with the first 14 completed observations.
+// Each call site has independent state.
+smooth14(float x) =>
+    var float value = na
+    var float total = 0.0
+    var int size = 0
+    if not na(x)
+        if size < 14
+            total += x
+            size += 1
+            if size == 14
+                value := total / 14.0
+        else
+            value := (13.0 * value + x) / 14.0
+    value
+
+emaStep(float prior, float x, int length) =>
+    na(prior) ? x : prior + 2.0 / (length + 1) * (x - prior)
+
+if regular and barstate.isconfirmed
+    if opening
+        sessionKey := dayKey
+        count := 0
+        dayOpen := open
+        hi := high
+        lo := low
+        typicalSum := 0.0
+    count += 1
+    hi := math.max(high, hi)
+    lo := math.min(low, lo)
+    typicalSum += hlc3
+
+bool valid = regular and barstate.isconfirmed and sessionKey == dayKey and count == n
+float mean = valid ? typicalSum / count : na
+float rng = valid ? (hi - lo) / math.max(close, 1.0) : na
+float ibs = valid ? (close - lo) / math.max(hi - lo, 0.000001) : na
+plot(showMean ? mean : na, "Spot mean", color=color.new(color.blue, 20), style=plot.style_linebr)
+
+// No partial 15:25-15:29 bin in the 10-minute series.
+bool ten = valid and n % 10 == 0
+bool fifteen = valid and n % 15 == 0
+var float c10 = na
+var float e9 = na
+var float e20 = na
+var float e50 = na
+float change10 = ten ? close - c10 : na
+float gain = smooth14(math.max(change10, 0.0))
+float loss = smooth14(math.max(-change10, 0.0))
+float rsi = 100.0 - 100.0 / (1.0 + gain / math.max(loss, 0.000000000001))
+bool p4c = false
+bool p4p = false
+if ten
+    float prev9 = e9
+    e9 := emaStep(e9, close, 9)
+    e20 := emaStep(e20, close, 20)
+    e50 := emaStep(e50, close, 50)
+    if n >= 45 and n <= 180
+        p4c := e20 > e50 and close > mean and c10 <= prev9 and close > e9 and close > open[9] and rsi >= 48 and rsi <= 68
+        p4p := e20 < e50 and close < mean and c10 >= prev9 and close < e9 and close < open[9] and rsi >= 32 and rsi <= 52
+    c10 := close
+
+// Python SuperTrend convention: +1 up, -1 down. Carry bands across sessions.
+float h15 = ta.highest(high, 15)
+float l15 = ta.lowest(low, 15)
+var float c15 = na
+float prev15 = nz(c15, close)
+float tr15 = math.max(h15 - l15, math.abs(h15 - prev15), math.abs(l15 - prev15))
+float atr = smooth14(fifteen ? tr15 : na)
+var float upper = na
+var float lower = na
+var int direction = 1
+bool p1c = false
+bool p1p = false
+if fifteen
+    float mid = (h15 + l15) / 2.0
+    float u = mid + 2.0 * nz(atr)
+    float l = mid - 2.0 * nz(atr)
+    int previous = direction
+    upper := na(atr) or na(upper) or u < upper or prev15 > upper ? u : upper
+    lower := na(atr) or na(lower) or l > lower or prev15 < lower ? l : lower
+    if not na(atr)
+        direction := close > upper ? 1 : close < lower ? -1 : direction
+    if n >= 180 and n <= 315 and rng >= 0.004
+        p1c := previous == -1 and direction == 1 and close > mean
+        p1p := previous == 1 and direction == -1 and close < mean
+    c15 := close
+
+bool swing = valid and m == 344
+bool p3c = swing and rng >= 0.003 and ibs > 0.75
+bool p3p = swing and rng >= 0.003 and ibs < 0.25
+bool priority = p3c or p3p
+bool p2c = swing and sessions > 0 and close > dailyEMA and close > dayOpen
+bool p2p = swing and sessions > 0 and close < dailyEMA and close < dayOpen
+if valid and m == 374
+    dailyEMA := emaStep(dailyEMA, close, 20)
+    sessions += 1
+
+// Independent markers. Offset simultaneous setups so one cannot cover another.
+mark(bool fire, bool callSide, string caption, int level) =>
+    if fire
+        float pad = math.max(5.0, high-low) * level
+        label.new(bar_index, callSide ? low-pad : high+pad, caption, style=callSide ? label.style_label_up : label.style_label_down, color=callSide ? color.teal : color.maroon, textcolor=color.white, size=size.small)
+mark(p1c,true,"P1 CE",0)
+mark(p1p,false,"P1 PE",0)
+mark(p4c,true,"P4 CE",p1c ? 2 : 0)
+mark(p4p,false,"P4 PE",p1p ? 2 : 0)
+mark(p3c,true,"P3 CE",0)
+mark(p3p,false,"P3 PE",0)
+mark(p2c and (not priority or showBackup),true,priority ? "P2 CE if P3 skips" : "P2 CE",priority ? 2 : 0)
+mark(p2p and (not priority or showBackup),false,priority ? "P2 PE if P3 skips" : "P2 PE",priority ? 2 : 0)
+
+alertcondition(p1c,"P1 CE","P1 CE spot setup")
+alertcondition(p1p,"P1 PE","P1 PE spot setup")
+alertcondition(p4c,"P4 CE","P4 CE spot setup")
+alertcondition(p4p,"P4 PE","P4 PE spot setup")
+alertcondition(p3c,"P3 CE","P3 CE spot setup")
+alertcondition(p3p,"P3 PE","P3 PE spot setup")
+alertcondition(p2c and not priority,"P2 CE","P2 CE spot setup, subject to account rules")
+alertcondition(p2p and not priority,"P2 PE","P2 PE spot setup, subject to account rules")
+string signals = (p1c ? "P1 CE " : p1p ? "P1 PE " : "") + (p4c ? "P4 CE " : p4p ? "P4 PE " : "") + (p3c ? "P3 CE " : p3p ? "P3 PE " : "")
+if (p2c or p2p) and (not priority or showBackup)
+    signals += (p2c ? "P2 CE" : "P2 PE") + (priority ? " only if P3 skips" : "")
+if barstate.isconfirmed and signals != ""
+    alert("NIFTY spot | " + str.format_time(time_close, "HH:mm", tz) + " IST | " + signals + " | verify option and account rules", alert.freq_once_per_bar_close)

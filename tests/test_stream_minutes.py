@@ -152,3 +152,33 @@ class StreamTests(unittest.TestCase):
             result=review(feed,spot,[],"B")
             self.assertIn("P3 priority unresolved",result)
             EVALUATE["p2"].assert_not_called()
+
+    def test_noon_warm_covers_both_ranks_before_signal_minute(self):
+        def instrument(day,k,side,expiry_rank):
+            return dict(token=str(expiry_rank*1000000+k*10+(side=="PE")))
+        with patch("src.data.real_option_feed.get_option_contract_by_rank",instrument):
+            for minute in (13,14):
+                self.depth.tokens.clear()
+                self.feed.warm(self.now.date(),25600,self.now.replace(hour=12,minute=minute),self.depth)
+                self.assertEqual(len(self.depth.tokens),70)
+                self.assertEqual({token[0] for token in self.depth.tokens},{"1","2"})
+                self.api.getCandleData.assert_not_called()
+
+    def test_socket_watch_does_not_treat_heartbeat_as_market_data(self):
+        watch = self.depth.recovery_action
+        self.assertIsNone(watch(self.now.replace(hour=8),True,500,500))
+        self.assertIsNone(watch(self.now,False,0,80))
+        self.assertEqual(watch(self.now,True,0,26),"reconnect")
+        self.assertEqual(watch(self.now,True,46,0),"spot")
+        self.assertIsNone(watch(self.now,True,4,3))
+
+    def test_partial_spot_request_recovers_on_delayed_seal(self):
+        self.feed.spot_seeded = True
+        def late(params):
+            self.series(SPOT,25600.)
+            raise RuntimeError("429")
+        self.api.getCandleData.side_effect=late
+        self.feed.sleep=lambda _: self.fail("throttle sleep despite confirmed spot")
+        params=dict(exchange="NSE",symboltoken=SPOT,fromdate="2026-12-18 14:58",todate="2026-12-18 14:59")
+        self.assertEqual(self.feed.spot(params)["data"][-1][4],25600.)
+        self.assertEqual(self.feed.requests,1)

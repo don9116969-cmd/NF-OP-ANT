@@ -40,7 +40,9 @@ class StreamMinutes:
         if not 0 <= (now-ts).total_seconds() <= 3 or not time(9,15) <= ts.time() < time(15,30):
             return
         if index:
-            self.observe(token,ts,price,0,ts,None)
+            if price > 0:
+                self.observe(token,ts,price,0,ts,None)
+                return token
         else:
             last, oi = struct.unpack_from("<qq",raw,123)
             if last > 0:

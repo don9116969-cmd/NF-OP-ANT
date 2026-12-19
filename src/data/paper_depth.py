@@ -177,6 +177,16 @@ class MarketDepth:
         self.trades[quote.token] = sample
 
 
+    @staticmethod
+    def recovery_action(now, subscribed, spot_age, depth_age):
+        if not 555 <= now.hour*60+now.minute < 930:
+            return None
+        if subscribed and depth_age > 25:
+            return "reconnect"
+        if spot_age > 45:
+            return "spot"
+        return None
+
     def _stream(self, headers):
         import websocket
         while not self.stop.is_set():
@@ -185,8 +195,10 @@ class MarketDepth:
                                                  header=headers, timeout=8)) as ws:
                     self.socket = ws
                     ws.settimeout(.25)
-                    ws.send(json.dumps({"correlationID":"niftyspot","action":1,
-                                        "params":{"mode":1,"tokenList":[{"exchangeType":1,"tokens":[SPOT]}]}}))
+                    spot_request = json.dumps({"correlationID":"niftyspot","action":1,
+                                      "params":{"mode":1,"tokenList":[{"exchangeType":1,"tokens":[SPOT]}]}})
+                    ws.send(spot_request)
+                    last_spot = last_book = time.monotonic()
                     self.connected.set()
                     subscribed = set()
                     heartbeat = received = time.monotonic()
@@ -197,7 +209,19 @@ class MarketDepth:
                             ws.send(json.dumps({"correlationID": "paperdepth", "action": 1,
                                                 "params": {"mode": 3, "tokenList": [
                                                     {"exchangeType": 2, "tokens": sorted(new)}]}}))
+                            if not subscribed:
+                                last_book = time.monotonic()
                             subscribed.update(new)
+                        # Pong or index traffic cannot establish that derivatives are flowing.
+                        tick = time.monotonic()
+                        action = self.recovery_action(ist_now(),bool(subscribed),tick-last_spot,tick-last_book)
+                        if action == "reconnect":
+                            print("[PAPER] NFO depth stalled. Reconnecting.")
+                            break
+                        if action == "spot":
+                            ws.send(spot_request)
+                            last_spot = tick
+                            print("[PAPER] Refreshing silent spot subscription.")
                         if time.monotonic() - heartbeat >= 9:
                             ws.send("ping")
                             heartbeat = time.monotonic()
@@ -212,14 +236,17 @@ class MarketDepth:
                         received = time.monotonic()
                         if isinstance(data, bytes):
                             try:
-                                self.minutes.packet(data,ist_now(),IST)
+                                accepted = self.minutes.packet(data,ist_now(),IST)
                                 if data[:2] == bytes((1,1)):
+                                    if accepted == SPOT:
+                                        last_spot = time.monotonic()
                                     continue
                                 quote = Depth.packet(data)
                                 quote.validate(ist_now())
                             except (ValueError, OverflowError, OSError, struct.error):
                                 continue
                             if quote.token in subscribed:
+                                last_book = time.monotonic()
                                 with self.condition:
                                     prev = self.latest.get(quote.token)
                                     if not prev or quote.timestamp >= prev.timestamp:

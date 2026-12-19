@@ -101,11 +101,7 @@ class CandleFeed:
         decision = any(entry_due(k,boundary) for k in ("p1","p2","p3","p4"))
         deadline = min(self.now()+timedelta(seconds=30),boundary+timedelta(seconds=35)) if decision else self.now()+timedelta(seconds=14)
         stream = self.stream() if params.get("symboltoken")==SPOT else None
-        if stream and decision and self.spot_seeded and self.now() >= boundary:
-            rows = stream.lookup(SPOT,pd.Timestamp(params["fromdate"]).to_pydatetime(),boundary-MIN)
-            if rows:
-                self.spot_status = f"WS confirmed {len(rows)} completed minutes"
-                return {"status":True,"data":[[row[0].isoformat()+"+05:30",*row[1:]] for row in rows]}
+        ws_start = pd.Timestamp(params["fromdate"]).to_pydatetime() if stream and decision else None
         if stream:
             # Reconcile provisional index highs/lows (including prior WS signals)
             # against broker history at checkpoints and on any gap.
@@ -114,6 +110,12 @@ class CandleFeed:
                 params = dict(params,fromdate=opening.strftime("%Y-%m-%d %H:%M"))
         before = self.throttles
         for attempt in range(9 if decision else 3):
+            # The boundary packet can arrive during a throttled historical read.
+            if ws_start and self.spot_seeded and self.now() >= boundary:
+                rows = stream.lookup(SPOT,ws_start,boundary-MIN)
+                if rows:
+                    self.spot_status = f"WS confirmed {len(rows)} completed minutes"
+                    return {"status":True,"data":[[row[0].isoformat()+"+05:30",*row[1:]] for row in rows]}
             try:
                 result = self.request(params, deadline)
             except Deadline:
@@ -222,6 +224,30 @@ class CandleFeed:
     def warm(self, today, spot, now, depth):
         from src.data.real_option_feed import get_option_contract_by_rank
         m = now.hour*60+now.minute-555
+        if self.stream():
+            # Subscribe before the entire signal minute and refresh at its start.
+            # The 12:15 boundary needs both expiry ranks, including after spot drift.
+            step = config.STRIKE_STEP
+            atm = round(spot/step)*step
+            upcoming = [now+MIN,now+2*MIN]
+            ranks = set()
+            for stamp in upcoming:
+                if entry_due("p1",stamp):
+                    ranks.add(1)
+                if any(entry_due(k,stamp) for k in ("p2","p3","p4")):
+                    ranks.add(2)
+            if ranks:
+                tokens = set()
+                for rank in ranks:
+                    for side,sign in (("CE",1),("PE",-1)):
+                        for i in (range(-6,16) if rank==1 else range(-2,11)):
+                            c = get_option_contract_by_rank(today,atm+sign*i*step,side,expiry_rank=rank)
+                            if c and str(c["token"]).isdigit():
+                                tokens.add(str(c["token"]))
+                depth.subscribe(tokens)
+                if any(entry_due(k,upcoming[0]) for k in ("p1","p2","p3","p4")):
+                    return
+            return self.calibrate(today,spot,now,depth,get_option_contract_by_rank)
         due = m+1
         if config.P4_START_MIN <= due <= config.P4_END_MIN and due%10 == 0:
             rank, target = 2, config.P4_TARGET_PREMIUM
