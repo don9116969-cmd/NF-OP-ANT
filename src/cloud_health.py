@@ -501,6 +501,7 @@ def account_report(runs,account,cache):
     sessions = set()
     events = []
     verified = []
+    transfers = []
     scans = []
     for r in runs:
         lines.append(f"Run {r['id']} · {r['conclusion'] or r['status']}")
@@ -523,6 +524,8 @@ def account_report(runs,account,cache):
                 lines.append("Wrong session date")
                 continue
             sessions.add(s["session"])
+            if s["session"] == "afternoon":
+                transfers.append(s.get("handoff_verified") is True and bool(s.get("handoff")))
             if s.get("handoff"):
                 lines.append(s["handoff"])
             elif s["session"] == "afternoon":
@@ -535,7 +538,7 @@ def account_report(runs,account,cache):
                 if not stream.get("spot_ready") or not stream.get("option"):
                     lines.append("⚠️ WebSocket calibration or option coverage unconfirmed at session end.")
             if s.get("last_heartbeat"):
-                lines.append("Scanner poll · A|B by P1/P2/P3/P4 · "+s["last_heartbeat"])
+                lines.append("Scanner poll · P1/P2/P3/P4 · "+s["last_heartbeat"])
             if s.get("end"):
                 lines.append(f"{s['session']} · {s['outcome']} at {s['end'][11:19]} IST")
             for key,book in s.get("held_books",{}).items():
@@ -576,8 +579,11 @@ def account_report(runs,account,cache):
     rows,positions,alerts = journal(account)
     windows = set(expected(DAY))
     actual = [(e["slot"],e["time"][11:16]) for e in scans if e["time"][:10] == DAY]
-    clean = (not wrong and set(actual) == windows and len(actual) == len(windows)
-             and not any(e.get("warning") for e in scans) and not missing)
+    continuity = bool(transfers) and all(transfers)
+    if not continuity:
+        lines.append("⚠️ Handover incomplete, interrupted or unverified. Check position coverage.")
+    clean = (continuity and all(verified) and not wrong and set(actual) == windows and len(actual) == len(windows)
+             and not any(e.get("warning") or not e.get("reason") for e in scans) and not missing)
     fills = [e for e in events if e.get("status") == "FILLED"]
     if not fills:
         lines.insert(1,"No paper fills recorded · "+("all 26 decisions logged without warnings."

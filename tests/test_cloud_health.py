@@ -103,3 +103,41 @@ class HealthTests(unittest.TestCase):
             self.assertIn("both paper guards verified",text)
             self.assertIn("afternoon · fresh bid/ask 4/5",text)
             self.assertIn("Missing coverage",h.final_report([]))
+
+    def test_final_e_no_trade_report_reaches_telegram_with_all_decisions(self):
+        day = "2026-12-21"
+        self.enterContext(patch.object(h, "DAY", day))
+        scans = [dict(slot=k, book="E", time=f"{day}T{t}:00", reason="No setup " + k + " " + t)
+                 for k,t in h.expected(day)]
+        self.assertEqual(len(scans), 26)
+        runs = [dict(id=i,run_attempt=1,conclusion="success") for i in (1,2)]
+        verified = True
+
+        def fetch(path, binary=False):
+            i = 1 if "/1/" in path else 2
+            if not binary:
+                return {"artifacts":[dict(name=f"paper-orders-{i}-1",id=i,expired=False)]}
+            buf = BytesIO()
+            with ZipFile(buf, "w") as z:
+                stats = dict(self.monitor.stats,day=day,session="morning" if i==1 else "afternoon",
+                             guard=True,samples=5,fresh=5,last_heartbeat="test")
+                if i == 2:
+                    stats.update(handoff="Transfer checked",handoff_verified=verified)
+                z.writestr("paper_health.json",json.dumps(stats))
+                z.writestr("paper_scans.jsonl","\n".join(json.dumps(e) for e in scans
+                           if (e["time"][11:16] <= "13:00") == (i==1)))
+            return buf.getvalue()
+
+        with patch.object(h,"github",side_effect=fetch):
+            h.telegram(h.final_report(runs))
+            text = "\n".join(call.kwargs["json"]["text"] for call in self.http.call_args_list)
+            self.assertIn("all 26 decisions logged without warnings",text)
+            self.assertIn("Final E",text)
+            self.assertNotIn("A|B",text)
+            for e in scans:
+                self.assertIn(e["reason"],text)
+            verified = False
+            self.assertIn("coverage incomplete or flagged",h.final_report(runs))
+            verified = True
+            scans.pop()
+            self.assertIn("15:00 P2 · MISSING",h.final_report(runs))

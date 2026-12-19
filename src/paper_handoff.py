@@ -317,5 +317,6 @@ def _resume(trader, state):
             trader.save_active_positions()
         trader.buffered_from[slot] = last
         trader._check_depth_exit(slot,p,ist_now())
+    trader.handoff_verified = not gaps
     detail = "quote gaps in "+",".join(sorted(gaps)) if gaps else "no detected quote gaps"
     return f"Afternoon took over {len(held)} open positions at {ist_now():%H:%M:%S} IST · {detail}."

@@ -1213,6 +1213,7 @@ class LivePaperTrader:
                 print("[HANDOFF]",message)
                 if self.health_monitor:
                     self.health_monitor.stats["handoff"] = message
+                    self.health_monitor.stats["handoff_verified"] = getattr(self, "handoff_verified", False)
                     self.health_monitor.warn(message)
                 retry_pending_alerts()
 
