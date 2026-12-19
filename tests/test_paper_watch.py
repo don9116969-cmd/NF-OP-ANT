@@ -21,6 +21,18 @@ class WatchTests(unittest.TestCase):
         self.marker = dict(day=health.DAY,owner="123-1",slot="morning")
         self.enterContext(patch.object(health,"journal",return_value=([],[],[])))
 
+    def test_closing_ws_evidence_even_without_fills(self):
+        events = [dict(spot_status="WS confirmed 7 completed minutes"),
+                  dict(spot_status="confirmed on attempt 2"),dict(warning=True)]
+        lines = health.stream_evidence(events)
+        self.assertIn("WebSocket 1 · REST 1 · unconfirmed/other 1",lines[0])
+        self.assertIn("No option grid evidence",lines[1])
+        events.append(dict(grid_requests=2,slot="p3",time="2026-12-21T15:00:00",
+                           shared_grid=True,ws_rows=4,screened=7,missing=1))
+        detail = health.stream_evidence(events)[1]
+        self.assertIn("15:00 P3 grid · shared",detail)
+        self.assertIn("WS rows 4 · screened 7 · REST requests 2 · missing 1",detail)
+
     def test_missing_start_and_paused_jobs(self):
         runs = [dict(id=123,run_attempt=1,status="in_progress")]
         with patch.object(health,"day_runs",return_value=runs),patch.object(health,"github",return_value={

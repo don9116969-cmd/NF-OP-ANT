@@ -411,6 +411,10 @@ class FeedMonitor:
         self.stats["start"] = self.start_time.isoformat()
         self.stats["end"] = now_ist().isoformat()
         self.stats["outcome"] = outcome
+        from src.data.stream_minutes import StreamMinutes
+        stream = getattr(self.depth,"minutes",None)
+        if isinstance(stream,StreamMinutes):
+            self.stats["stream_minutes"] = stream.summary()
         try:
             for account in accounts():
                 rows,positions,_ = journal(account)
@@ -465,6 +469,29 @@ def final_report(runs, *, strict=False):
     return reports if len(reports)>1 else reports[0]
 
 
+def stream_evidence(scans):
+    """Count decision records, never infer data sources from a healthy socket."""
+    ws = rest = unknown = 0
+    for event in scans:
+        status = event.get("spot_status") or ""
+        if status.startswith("WS confirmed"):
+            ws += 1
+        elif status.startswith("confirmed on attempt"):
+            rest += 1
+        else:
+            unknown += 1
+    grids = [e for e in scans if "grid_requests" in e]
+    lines = [f"📡 Spot records · WebSocket {ws} · REST {rest} · unconfirmed/other {unknown}"]
+    if not grids:
+        lines.append("No option grid evidence. Check the decisions below.")
+    for e in grids:
+        shared = " · shared" if e.get("shared_grid") else ""
+        lines.append(f"{e['time'][11:16]} {e['slot'].upper()} grid{shared} · WS rows {e.get('ws_rows',0)} "
+                     f"· screened {e.get('screened',0)} · REST requests {e['grid_requests']} "
+                     f"· missing {e.get('missing',0)}")
+    return lines
+
+
 def account_report(runs,account,cache):
     def fetch(path, binary=False):
         if path not in cache:
@@ -501,6 +528,13 @@ def account_report(runs,account,cache):
                 lines.append(s["handoff"])
             elif s["session"] == "afternoon":
                 lines.append("No verified takeover receipt. Review session continuity.")
+            stream = s.get("stream_minutes")
+            if stream:
+                lines.append(f"🕯 {s['session']} WS minutes · spot {stream.get('spot',0)} · options {stream.get('option',0)} "
+                             f"· mismatches {stream.get('mismatch',0)} · OHL drift {stream.get('ohl_drift',0)} "
+                             f"· discarded {stream.get('discarded',0)} · reconnects {stream.get('reconnects',0)}")
+                if not stream.get("spot_ready") or not stream.get("option"):
+                    lines.append("⚠️ WebSocket calibration or option coverage unconfirmed at session end.")
             if s.get("last_heartbeat"):
                 lines.append("Scanner poll · A|B by P1/P2/P3/P4 · "+s["last_heartbeat"])
             if s.get("end"):
@@ -522,6 +556,8 @@ def account_report(runs,account,cache):
     if wrong:
         lines.append(f"🚨 {len(wrong)} wrong-account records excluded")
         scans = [e for e in scans if e.get("book","A") == account]
+    if scans:
+        lines.extend(stream_evidence(sorted(scans,key=lambda e:e["time"])))
     counts = Counter(e["slot"] for e in scans)
     lines.append("Window records (including failures) " + " · ".join(f"{slot.upper()} {counts[slot]}" for slot in SLOTS))
     if any(counts[s] < n for s,n in {"p1":10, "p4":14, "p2":1, "p3":1}.items()):
