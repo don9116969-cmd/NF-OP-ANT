@@ -113,6 +113,19 @@ class StreamTests(unittest.TestCase):
         self.feed.spot(params)
         self.api.getCandleData.assert_called_once()
 
+    def test_calibration_rotates_beyond_target_without_extra_requests(self):
+        self.now = self.end.replace(minute=42,second=5)
+        self.m.scale["25600"]=1
+        self.depth.latest = {token:Mock(asks=[(price,65)],timestamp=self.now)
+                             for token,price in [("25600",83),("25500",260)]}
+        with patch.object(self.feed,"bars",return_value=None) as read:
+            self.feed.calibrate(self.now.date(),25600,self.now,self.depth,self.lookup)
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[0]["token"],"25500")
+            self.assertTrue(read.call_args.kwargs["refresh"])
+            self.feed.calibrate(self.now.date(),25600,self.now.replace(hour=15,minute=0),self.depth,self.lookup)
+            read.assert_called_once()
+
     def test_rest_prefix_ws_tail_and_gap_repair(self):
         self.series("1",80)
         start = self.end.replace(hour=9,minute=15)

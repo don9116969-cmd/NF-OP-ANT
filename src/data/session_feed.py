@@ -188,10 +188,12 @@ class CandleFeed:
         rank = 2 if now.hour < 11 or (now.strftime("%H:%M")<"12:15" and now.minute%2) or now.strftime("%H:%M") >= "14:30" else 1
         atm = round(spot/config.STRIKE_STEP)*config.STRIKE_STEP
         choices = []
+        with stream.lock:
+            calibrated = set(stream.scale)
         with depth.condition:
             latest = depth.latest.copy()
         for side,sign in (("CE",1),("PE",-1)):
-            for i in range(-6,16):
+            for i in (range(-2,11) if rank == 2 else range(-6,16)):
                 c = lookup(today,atm+sign*i*config.STRIKE_STEP,side,expiry_rank=rank)
                 if not c:
                     continue
@@ -200,12 +202,15 @@ class CandleFeed:
                 if not q or not q.asks or abs((now-q.timestamp).total_seconds()) > 8:
                     continue
                 price = q.asks[0][0]
-                if not 20 <= price <= 180:
+                if not 0 < price < float("inf"):
                     continue
                 last = self.calibration.get((stream.generation,token))
                 if last and end-last < 12*MIN:
                     continue
-                choices.append((abs(price-(83 if rank==2 else 130)),token,c))
+                # Visit the entire signal grid before refreshing a healthy token.
+                # Repeated throttles on a favourite must not starve the remaining strikes.
+                priority = (token in calibrated, last is not None, abs(price-(83 if rank==2 else 130)))
+                choices.append((priority,token,c))
         if choices:
             _,token,c = min(choices,key=lambda item:item[0])
             generation = stream.generation
