@@ -1,1 +1,113 @@
-{}
+{
+  "p3": {
+    "slot_key": "p3",
+    "strategy_name": "Portfolio P3: Nifty Daily IBS Swing",
+    "instrument_type": "OPT_SWING",
+    "symbol": "NIFTY29DEC2625350PE",
+    "strike": 25350,
+    "opt_type": "PE",
+    "expiry_rank": 2,
+    "expiry_date": "2026-12-29",
+    "contract": {
+      "token": "63990",
+      "symbol": "NIFTY29DEC2625350PE",
+      "expiry": "29DEC2026",
+      "expiry_date": "2026-12-29",
+      "exch_seg": "NFO",
+      "lotsize": "65"
+    },
+    "lot_size": 65,
+    "entry_p": 82.9,
+    "cost": 5388.5,
+    "sl_p": 63.0,
+    "tp_p": 145.08,
+    "trail_trigger_pct": 0.35,
+    "trail_floor_pct": 0.2,
+    "trail_giveback_pct": 0.22,
+    "trail_armed": false,
+    "peak_p": 82.9,
+    "max_hold_mins": null,
+    "max_hold_days": 3,
+    "hold_days_elapsed": 0,
+    "entry_time": "2026-12-21 15:00:30.713954",
+    "signal_time": "14:59:00",
+    "last_checked_ts": "2026-12-21 15:00:30.713954",
+    "entry_bar_evaluated": true,
+    "feed": "PAPER NFO depth FULL",
+    "protect_p3": false,
+    "book": "E",
+    "entry_order": {
+      "book": "E",
+      "order_id": "60175e127ad4430eaef0f1ea647f05fe",
+      "slot": "p3",
+      "side": "BUY",
+      "symbol": "NIFTY29DEC2625350PE",
+      "token": "63990",
+      "submitted": "2026-12-21T15:00:28.862718",
+      "status": "FILLED",
+      "reference": 83.0,
+      "filled_qty": 65,
+      "paper": true,
+      "quantity": 65,
+      "signal_to_submit_ms": 28863,
+      "exchange_time": "2026-12-21T15:00:30",
+      "source": "FULL",
+      "quote_age_ms": 714,
+      "bid": 82.6,
+      "ask": 82.9,
+      "signal_to_fill_ms": 30714,
+      "price": 82.9,
+      "levels": [
+        [
+          82.9,
+          65
+        ]
+      ],
+      "filled_at": "2026-12-21T15:00:30.713954",
+      "latency_ms": 1851,
+      "adverse_bps": -12.05
+    },
+    "entry_depth": {
+      "observed_at": "2026-12-21T15:00:30.713954",
+      "side": "ask",
+      "quotes": {
+        "63990": 82.9
+      },
+      "execution": {
+        "book": "E",
+        "order_id": "60175e127ad4430eaef0f1ea647f05fe",
+        "slot": "p3",
+        "side": "BUY",
+        "symbol": "NIFTY29DEC2625350PE",
+        "token": "63990",
+        "submitted": "2026-12-21T15:00:28.862718",
+        "status": "FILLED",
+        "reference": 83.0,
+        "filled_qty": 65,
+        "paper": true,
+        "quantity": 65,
+        "signal_to_submit_ms": 28863,
+        "exchange_time": "2026-12-21T15:00:30",
+        "source": "FULL",
+        "quote_age_ms": 714,
+        "bid": 82.6,
+        "ask": 82.9,
+        "signal_to_fill_ms": 30714,
+        "price": 82.9,
+        "levels": [
+          [
+            82.9,
+            65
+          ]
+        ],
+        "filled_at": "2026-12-21T15:00:30.713954",
+        "latency_ms": 1851,
+        "adverse_bps": -12.05
+      }
+    },
+    "model_time": "2026-12-21 15:00:00",
+    "reserve": 5438.13,
+    "deadline": "2026-12-24T15:15:00",
+    "entry_alert_accepted": true
+  }
+}

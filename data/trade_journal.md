@@ -1,23 +1,24 @@
 # 📈 Live Options + Futures Trading Journal & Paper Execution Log
 
-*Last Updated: 2026-12-16 22:27:40 IST*
+*Last Updated: 2026-12-21 15:00:31 IST*
 
 ---
 
 ## 🟢 Live Active Open Positions (In-Flight)
 
-> No open positions recorded.
-> See the session audit for scanner coverage.
+| Strategy | Side | Strike / Contract | Entry Time | Entry Price | Target / Exit Rule | Stop Loss | Capital / Margin | Status |
+|:---|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Portfolio P3: Nifty Daily IBS Swing** | `PE` | 25350 | 2026-12-21 15:00:30.713954 | ₹82.90 | ₹145.08 | ₹63.00 | ₹5,388.50 | `🟢 ACTIVE / IN-PROGRESS` |
 
 ---
 
-## 📊 Options Portfolio Summary (P1–P4 · ₹38,000 Pool)
+## 📊 Options Portfolio Summary (P1–P4 · ₹1,00,000 Pool)
 
-- **Starting Options Pool**: INR 38,000.00
+- **Starting Options Pool**: INR 100,000.00
 - **Total Executed Option Trades**: 0
 - **Win Rate**: 0.0% (0 Wins / 0 Losses)
 - **Net Realized Options PnL**: **INR +0.00**
-- **Current Options Balance**: **INR +38,000.00** (+0.0% Return)
+- **Current Options Balance**: **INR +100,000.00** (+0.0% Return)
 
 ---
 
