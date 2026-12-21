@@ -229,7 +229,7 @@ class FeedMonitor:
             issues.append("scanner stale")
         if not last or time.monotonic()-last > 45:
             issues.append("Telegram polling stale")
-        if self.stale or not self.depth.connected.is_set() or self.empty_samples:
+        if self.stale or not self.depth.connected.is_set() or self.empty_samples >= 6:
             issues.append("quotes unconfirmed")
         issue = ", ".join(issues)
         if issue != self.last_issue:
@@ -324,7 +324,7 @@ class FeedMonitor:
         book = self.sample(now)
         s = self.stats
         self.empty_samples = self.empty_samples + 1 if book.startswith("No fresh") else 0
-        if self.empty_samples >= 6 and not self.warned:
+        if self.empty_samples >= 6 and not self.warned and not getattr(self.depth,"live",False):
             telegram("NF-OP-ANT · No fresh two-sided WebSocket quotes in six consecutive checks. "
                      "Check feed and subscriptions. Paper fills still require valid depth.")
             self.warned = True
@@ -354,11 +354,15 @@ class FeedMonitor:
                 if isinstance(stream,StreamMinutes):
                     summary = stream.summary()
                     self.stats["stream_minutes"] = summary
+                    if stream.live:
+                        lines.append(f"📶 WS only · readers {len(self.depth.readers)} · "
+                                     f"subscriptions {len(self.depth.tokens)+1} · token switches {self.depth.switches}")
                     last = summary["last"]
                     lines.append(f"Latest WS spot {last.get('spot','—')} · options {last.get('option','—')} IST "
-                                 + ("· spot calibrated" if summary["spot_ready"] else "· spot REST fallback"))
+                                 + (("· WS only" if summary["spot_ready"] else "· WS waiting for spot") if stream.live else
+                                    ("· spot calibrated" if summary["spot_ready"] else "· spot REST fallback")))
                     lines.append(f"🕯 WS minutes · spot {summary.get('spot',0)} · options {summary.get('option',0)} "
-                                 f"· calibrated {summary['calibrated']} · mismatches {summary.get('mismatch',0)} "
+                                 f"· ready tokens {summary['calibrated']} · mismatches {summary.get('mismatch',0)} "
                                  f"· OHL drift {summary.get('ohl_drift',0)} · discarded {summary.get('discarded',0)} · reconnects {summary['reconnects']}")
                 if account == "E":
                     lines.append(risk_card(DATA))
@@ -537,6 +541,15 @@ def account_report(runs,account,cache):
                              f"· discarded {stream.get('discarded',0)} · reconnects {stream.get('reconnects',0)}")
                 if not stream.get("spot_ready") or not stream.get("option"):
                     lines.append("⚠️ WebSocket calibration or option coverage unconfirmed at session end.")
+            if s.get("ws_audit"):
+                check = s["ws_audit"]
+                opt = check.get("options",{})
+                lines.append(f"🔎 Spot WS vs history · missing {check['missing']} · OHLC differences {check['drift']}")
+                if opt.get("samples"):
+                    lines.append(f"Option minutes checked {opt['samples']} · close differences {opt['close_drift']} "
+                                 f"· volume differences {opt['volume_drift']}")
+                else:
+                    lines.append("Option candle parity unverified.")
             if s.get("last_heartbeat"):
                 lines.append("Scanner poll · P1/P2/P3/P4 · "+s["last_heartbeat"])
             if s.get("end"):

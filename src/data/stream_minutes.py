@@ -9,8 +9,10 @@ MIN = timedelta(minutes=1)
 
 
 class StreamMinutes:
-    """Seal only on the next minute. Session history survives only within one connection."""
-    def __init__(self):
+    """Seal only on the next minute. Live reconnects retain sealed history only."""
+    def __init__(self, live=False):
+        self.live = live
+        self.totals = defaultdict(dict)
         self.lock = Lock()
         self.stats = Counter()
         self.latest_minute = {}
@@ -20,6 +22,10 @@ class StreamMinutes:
         with self.lock:
             self.current = {}
             self.latest_minute.clear()
+            if self.live and hasattr(self, "closed"):
+                # Retain sealed minutes only. The reconnect minute needs a new baseline.
+                self.generation += 1
+                return
             self.closed = defaultdict(dict)
             self.scale = {}
             self.rejected = set()
@@ -61,6 +67,8 @@ class StreamMinutes:
                 return
             new = not prev or prev["minute"] != minute
             gap = not prev or (ts-prev["stamp"]).total_seconds() > 5 or total < prev["total"]
+            opening = (self.live and not prev and minute.time() == time(9,15)
+                       and (ts-minute).total_seconds() <= 5 and trade >= minute)
             if new:
                 # A late prior-minute print makes the previous close and volume ambiguous.
                 late = prev and trade < minute and total != prev["total"]
@@ -68,6 +76,9 @@ class StreamMinutes:
                     volume = prev["total"]-prev["base"]
                     if index or volume > 0:
                         self.closed[token][prev["minute"]] = (*prev["prices"],volume,prev["oi"])
+                        if self.live:
+                            self.scale[token] = 1  # raw SNAP quantities, never multiply by lot
+                            self.totals[token][prev["minute"]] = prev["total"]
                         kind = "spot" if index else "option"
                         self.stats[kind] += 1
                         self.latest_minute[kind] = prev["minute"]
@@ -75,6 +86,8 @@ class StreamMinutes:
                     self.stats["discarded"] += 1
                 row = dict(minute=minute,base=prev["total"] if prev else total,
                            prices=None,valid=not gap and not late)
+                if opening:
+                    row.update(base=0,valid=True)
                 self.current[token] = row
             else:
                 row = prev

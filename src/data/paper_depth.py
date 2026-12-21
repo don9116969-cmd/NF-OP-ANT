@@ -1,4 +1,4 @@
-"""Read-only NFO Snap Quote stream with a rate-limited FULL fallback."""
+"""Read-only Snap Quote readers. Final E never requests REST depth."""
 from contextlib import closing
 from collections import deque
 import json
@@ -65,9 +65,10 @@ class Depth:
 
 
 class MarketDepth:
-    def __init__(self, api):
-        self.minutes = StreamMinutes()
-        self.fetch = api.getMarketData
+    def __init__(self, api, *, live=False):
+        self.live = live
+        self.minutes = StreamMinutes(live=live)
+        self.fetch = None if live else api.getMarketData
         self.tokens = set()
         self.latest = {}
         self.transfer = {}
@@ -78,15 +79,21 @@ class MarketDepth:
         self.connected = threading.Event()
         self.rest_at = 0.
         self.socket = None
+        self.readers = {}
+        self.last_packet = {}
+        self.switches = 0
 
     def start(self, api_key, client, jwt, feed):
         headers = {"Authorization": jwt, "x-api-key": api_key, "x-client-code": client, "x-feed-token": feed}
-        threading.Thread(target=self._stream, args=(headers,), daemon=True, name="paper-depth").start()
+        for lane in range(2 if self.live else 1):
+            threading.Thread(target=self._stream,args=(headers,lane),daemon=True,
+                             name=f"paper-depth-{lane}").start()
 
     def close(self):
         self.stop.set()
-        socket = self.socket
-        if socket:
+        with self.condition:
+            sockets = list(self.readers.values())
+        for socket in sockets:
             socket.close()
 
     def subscribe(self, tokens):
@@ -187,22 +194,64 @@ class MarketDepth:
             return "spot"
         return None
 
-    def _stream(self, headers):
+    @staticmethod
+    def backup_window(now):
+        # Reserve a connection for the overlapping afternoon process.
+        m = now.hour*60+now.minute
+        return 553 <= m < 774 or 795 <= m < 930
+
+    def accept_packet(self, token, lane, stamp, data):
+        # One exchange-time sequence per instrument. Accept distinct same-time
+        # packets on the selected socket, never replay an older backup tick.
+        prev = self.last_packet.get(token)
+        if prev:
+            old, reader, raw = prev
+            if stamp < old or (stamp == old and (lane != reader or raw == data)):
+                return False
+            if lane != reader:
+                if reader in self.readers and stamp-old < 1000:
+                    return False
+                self.switches += 1
+        self.last_packet[token] = stamp,lane,data
+        return True
+
+    def disconnect(self, lane):
+        with self.condition:
+            self.readers.pop(lane,None)
+            if lane == 0:
+                self.socket = None
+            if not self.readers:
+                self.connected.clear()
+                self.latest.clear()
+                self.minutes.reset()
+                self.last_packet.clear()
+                self.trades.clear()
+                self.boundaries.clear()
+
+    def _stream(self, headers, lane=0):
         import websocket
         while not self.stop.is_set():
+            if lane and not self.backup_window(ist_now()):
+                self.stop.wait(5)
+                continue
             try:
                 with closing(websocket.create_connection("wss://smartapisocket.angelone.in/smart-stream",
                                                  header=headers, timeout=8)) as ws:
-                    self.socket = ws
+                    if not lane:
+                        self.socket = ws
                     ws.settimeout(.25)
                     spot_request = json.dumps({"correlationID":"niftyspot","action":1,
                                       "params":{"mode":1,"tokenList":[{"exchangeType":1,"tokens":[SPOT]}]}})
                     ws.send(spot_request)
                     last_spot = last_book = time.monotonic()
-                    self.connected.set()
+                    with self.condition:
+                        self.readers[lane] = ws
+                        self.connected.set()
                     subscribed = set()
                     heartbeat = received = time.monotonic()
                     while not self.stop.is_set():
+                        if lane and not self.backup_window(ist_now()):
+                            break
                         with self.condition:
                             new = self.tokens - subscribed
                         if new:
@@ -236,10 +285,31 @@ class MarketDepth:
                         received = time.monotonic()
                         if isinstance(data, bytes):
                             try:
-                                accepted = self.minutes.packet(data,ist_now(),IST)
+                                if self.live:
+                                    if len(data) < 51:
+                                        continue
+                                    token = data[2:27].split(bytes(1),1)[0].decode("ascii")
+                                    stamp = struct.unpack_from("<q",data,35)[0]
+                                    now = ist_now()
+                                    if not 0 <= now.replace(tzinfo=IST).timestamp()*1000-stamp <= 3000:
+                                        continue
+                                    if token == SPOT and data[:2] == bytes((1,1)):
+                                        last_spot = received
+                                    elif token in subscribed and data[:2] == bytes((3,2)) and len(data)>=347:
+                                        last_book = received
+                                    else:
+                                        continue
+                                    with self.condition:
+                                        if not self.accept_packet(token,lane,stamp,data):
+                                            continue
+                                        accepted = self.minutes.packet(data,now,IST)
+                                else:
+                                    accepted = self.minutes.packet(data,ist_now(),IST)
                                 if data[:2] == bytes((1,1)):
                                     if accepted == SPOT:
                                         last_spot = time.monotonic()
+                                    continue
+                                if self.live and len(data) < 347:
                                     continue
                                 quote = Depth.packet(data)
                                 quote.validate(ist_now())
@@ -258,12 +328,7 @@ class MarketDepth:
             except Exception as exc:
                 print("[PAPER] Depth reconnect:", type(exc).__name__)
             finally:
-                with self.condition:
-                    self.minutes.reset()
-                    self.trades.clear()
-                    self.boundaries.clear()
-                self.connected.clear()
-                self.socket = None
+                self.disconnect(lane)
             self.stop.wait(3)
 
     def snapshot(self, token, after, fallback=True):
@@ -271,6 +336,10 @@ class MarketDepth:
         with self.condition:
             def ready():
                 return token in self.latest and self.latest[token].timestamp >= after
+            if self.live:
+                def fresh():
+                    return (self.connected.is_set() and ready() and self.latest[token].source == "WS")
+                return self.latest[token] if self.condition.wait_for(fresh, 2.5 if fallback else 0) else None
             if ready() or (fallback and self.condition.wait_for(ready, .65)):
                 return self.latest[token]
         if not fallback or time.monotonic() - self.rest_at < 1.05:

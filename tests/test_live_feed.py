@@ -1,0 +1,239 @@
+"""Protocol fixtures for Final E. No account access or order submission."""
+from datetime import datetime,timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from src.data.live_feed import LiveFeed, SPOT, MIN
+from src.data.paper_depth import Depth, MarketDepth
+from src.data.real_option_feed import select_real_portfolio_strike
+from src.paper_execution import PaperBroker
+
+
+class LiveTests(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(TemporaryDirectory()))
+        self.history = self.path/"history.csv"
+        self.history.write_text("timestamp,open,high,low,close,volume\n2026-12-17 15:29:00,25000,25010,24990,25000,0\n")
+        self.api = Mock()
+        for method in ("ltpData","getMarketData","getCandleData","placeOrder"):
+            getattr(self.api,method).side_effect = AssertionError(method)
+        self.end = datetime(2026,12,18,14,59)
+        self.now = self.end+MIN+timedelta(seconds=5)
+        self.depth = MarketDepth(self.api,live=True)
+        self.depth.connected.set()
+        self.feed = LiveFeed(self.depth,self.history,lambda:self.now)
+        self.feed.sleep = lambda seconds: None
+        self.m = self.depth.minutes
+
+    def tearDown(self):
+        self.assertEqual(self.api.mock_calls,[])
+
+    def minute(self,token,price,start,base=0):
+        for i in range(-1 if base else 0,61):
+            t = start+timedelta(seconds=i)
+            vol = 0 if token==SPOT else base+65*(i+1)
+            self.m.observe(token,t,price if i<60 else price+10,vol,t,11000 if i<60 else 10)
+
+    def test_opening_and_reconnect(self):
+        t = self.end.replace(hour=9,minute=15)
+        self.minute(SPOT,25000,t)
+        self.assertIn(t,self.feed.frame(t+MIN).attrs["confirmed"])
+        self.m.reset()
+        self.assertEqual(self.m.signal(SPOT,t)[3],25000)
+        self.minute(SPOT,25010,t+2*MIN)
+        self.assertIsNone(self.m.signal(SPOT,t+2*MIN))
+        self.depth.connected.clear()
+        self.assertFalse(self.feed.frame(t+MIN).attrs["confirmed"])
+
+    def test_handover(self):
+        self.end = self.end.replace(hour=9,minute=15)
+        self.now = self.end+MIN+timedelta(seconds=5)
+        self.minute(SPOT,25000,self.end,65)
+        self.minute("42",80,self.end,65)
+        check = self.path/"minutes.gz"
+        digest = self.feed.export(self.now.date(),check)
+        self.depth.minutes = MarketDepth(self.api,live=True).minutes
+        self.m = self.depth.minutes
+        with self.assertRaises(ValueError):
+            self.feed.restore(self.now.date(),digest,check)
+        self.minute(SPOT,25000,self.end,65)
+        self.feed.restore(self.now.date(),digest,check)
+        self.assertEqual(self.m.signal("42",self.end)[3],80)
+        self.assertEqual(self.m.totals["42"][self.end],3965)
+        with self.assertRaises(ValueError):
+            self.feed.restore(self.now.date(),"bad",check)
+
+    def select(self):
+        def contract(day,k,side,expiry_rank):
+            return dict(token=str(k),symbol=str(k)+side,lotsize=65,expiry_date=day+timedelta(days=10))
+        with patch("src.data.real_option_feed.get_option_contract_by_rank",contract):
+            return select_real_portfolio_strike(self.feed,self.end.date(),25600.,self.end,"CE",2,
+                    min_prem=25.,max_budget=6000.,target_prem=80.,require_live_contract=True)
+
+    def test_swing_grid_and_timeout(self):
+        for k in range(25500,26101,50):
+            self.minute(str(k),81 if k==26100 else 160,self.end,65)
+        self.assertEqual(self.select()["strike"],26100)
+        self.assertEqual(self.feed.scan["screened"],12)
+        self.assertEqual(self.feed.scan["grid_requests"],0)
+        self.assertEqual(self.feed.scan["ws_rows"],1)
+        self.assertEqual(self.depth.signal_oi("26100",self.end),11000)
+        self.now = self.now.replace(second=56)
+        self.assertIsNone(self.select())
+
+    def test_missing_grid(self):
+        self.minute("26100",81,self.end,65)
+        self.assertIsNone(self.select())
+        self.assertEqual(self.feed.scan["missing"],12)
+
+    def test_vwap_coverage(self):
+        first = self.end.replace(hour=9,minute=15)
+        self.minute("42",80,first)
+        c = dict(token="42",lotsize=65)
+        self.assertEqual(self.feed.bars(c,first,first,self.now+MIN,selection=True).volume.iloc[0],3900)
+        self.m.totals["42"][first] += 65
+        self.assertIsNone(self.feed.bars(c,first,first,self.now+MIN,selection=True))
+
+    def test_no_snapshot_fallback(self):
+        with patch.object(self.depth.condition,"wait_for",return_value=False):
+            self.assertIsNone(self.depth.snapshot("42",self.now))
+        self.depth.latest["42"] = Depth("42",self.now,((80,65),),((81,65),),"REST")
+        self.assertIsNone(self.depth.snapshot("42",self.now,fallback=False))
+
+    @patch("src.paper_execution.audit")
+    @patch("src.paper_execution.paused",return_value=False)
+    def test_buy_sell_and_deadline(self,paused,audit):
+        def advance(seconds):
+            self.now += timedelta(seconds=seconds)
+            self.depth.latest["42"] = Depth("42",self.now,((80,65),),((80.1,65),),"WS")
+        broker = PaperBroker(self.depth,lambda:self.now,advance)
+        pos = dict(slot_key="p3",entry_time="2026-12-18 15:00:00",entry_p=80.,signal_time="14:59:00",
+                   expiry_date="2026-12-29",symbol="TEST",opt_type="CE",strike=25000,lot_size=65,
+                   contract=dict(token="42",lotsize=65,symbol="TEST",exch_seg="NFO"))
+        for side in ("BUY","SELL"):
+            order = broker.execute(pos,side,80.,free_cash=100000)
+            self.assertEqual(order["status"],"FILLED",order)
+        self.now = self.end+2*MIN
+        self.assertIsNone(broker.execute(pos,"BUY",80.,free_cash=100000))
+        self.assertIn("deadline",broker.last_rejection)
+
+    def test_audit_forbidden_during_scans(self):
+        with self.assertRaises(ValueError):
+            self.feed.audit(self.api,self.now)
+
+    def test_duplicate_reader_loss_and_reconnect(self):
+        self.depth.readers.update({0:object(),1:object()})
+        accept = self.depth.accept_packet
+        self.assertTrue(accept("42",0,1000,b"a"))
+        self.assertFalse(accept("42",1,1000,b"a"))
+        self.assertFalse(accept("42",0,1000,b"a"))
+        self.assertFalse(accept("42",1,999,b"late"))
+        self.depth.disconnect(0)
+        self.assertTrue(self.depth.connected.is_set())
+        self.assertTrue(accept("42",1,1100,b"b"))
+        self.assertEqual(self.depth.switches,1)
+        self.depth.disconnect(1)
+        self.assertFalse(self.depth.connected.is_set())
+        self.assertFalse(self.depth.last_packet)
+        self.assertFalse(self.depth.backup_window(self.now.replace(hour=13,minute=2)))
+        self.assertTrue(self.depth.backup_window(self.now))
+
+    def test_full_subscription_grid(self):
+        def contract(day,k,side,expiry_rank):
+            return {"token":str(k*100+expiry_rank*10+(side=="CE"))}
+        with patch("src.data.real_option_feed.get_option_contract_by_rank",contract):
+            self.feed.warm(self.now.date(),0,self.now,self.depth)
+            self.assertEqual(len(self.depth.tokens),244)
+            self.feed.warm(self.now.date(),25300,self.now,self.depth)
+            self.assertGreater(len(self.depth.tokens),244)
+
+    def test_audit_retains_history_on_partial_download(self):
+        audit_api = Mock()
+        t = self.end.replace(hour=9,minute=15)
+        rows = [[(t+i*MIN).isoformat()+"+05:30",25000,25001,24999,25000,0] for i in range(375)]
+        audit_api.getCandleData.return_value = dict(status=True,data=rows[:-1])
+        after = self.now.replace(minute=31)
+        old = self.history.read_bytes()
+        with self.assertRaises(ValueError):
+            self.feed.audit(audit_api,after)
+        self.assertEqual(old,self.history.read_bytes())
+        audit_api.getCandleData.return_value["data"] = rows
+        self.minute(SPOT,25000,t)
+        report = self.feed.audit(audit_api,after)
+        self.assertEqual(report["missing"],374)
+        self.assertEqual(report["drift"],1)
+        self.assertEqual(len(self.history.read_text().splitlines()),377)
+
+    def test_premarket_guard(self):
+        self.feed.preflight(self.api,self.now)
+        with self.assertRaises(ValueError):
+            self.feed.audit(self.api,self.now,historical=(self.now-1440*MIN).date())
+        with self.assertRaises(RuntimeError):
+            self.feed.getCandleData({})
+
+    def test_p1_p4_option_vwap_uses_completed_bars(self):
+        first = self.end.replace(hour=9,minute=15)
+        def lookup(day,k,side,expiry_rank):
+            return dict(token=str(k),symbol=str(k)+side,lotsize=65,expiry_date=day+timedelta(days=10))
+        self.now = first+2*MIN+timedelta(seconds=5)
+        for k in range(25300,26351,50):
+            price = 80 if k==25600 else 180
+            self.minute(str(k),price,first)
+            for i in range(61,121):
+                t = first+timedelta(seconds=i)
+                self.m.observe(str(k),t,price+5,65*(i+1),t,11000)
+        with patch("src.data.real_option_feed.get_option_contract_by_rank",lookup):
+            for rank,limit,target in ((1,9500,None),(2,6000,85)):
+                result = select_real_portfolio_strike(self.feed,first.date(),25600.,first+MIN,"CE",rank,
+                        min_prem=65.,max_budget=limit,target_prem=target,
+                        require_live_contract=True,require_opt_vwap=True)
+                self.assertEqual(result["strike"],25600)
+                self.assertEqual(self.feed.scan["grid_requests"],0)
+
+    def test_final_e_login_and_runtime(self):
+        import os
+        import live_paper_trader as trader
+        self.api.generateSession.return_value = dict(status=True,data=dict(jwtToken="fixture",feedToken="fixture"))
+        def lookup(day,k,side,expiry_rank):
+            return dict(token=str(k*100+expiry_rank*10+(side=="CE")))
+        with patch.dict(os.environ,dict(ANGEL_API_KEY="fixture",ANGEL_CLIENT_CODE="fixture",
+                        ANGEL_PASSWORD="fixture",ANGEL_TOTP_SECRET="JBSWY3DPEHPK3PXP")), \
+                patch.object(trader,"SmartConnect",return_value=self.api), \
+                patch.object(trader,"get_ist_now",return_value=self.now), \
+                patch.object(trader,"CANDLE_FILE",str(self.history)), \
+                patch.object(MarketDepth,"start") as start, \
+                patch("src.data.real_option_feed.get_option_contract_by_rank",lookup):
+            engine = trader.LivePaperTrader("portfolio")
+            engine.enable_final_e()
+            self.assertTrue(engine.connect_angel_one())
+            start.assert_called_once()
+            self.assertIsInstance(engine.feed,LiveFeed)
+            self.assertEqual(len(engine.broker.depth.tokens),244)
+            self.assertIsNone(engine.broker.depth.fetch)
+            self.assertEqual(engine.get_nifty_spot_price(),0.)
+            self.assertEqual([call[0] for call in self.api.mock_calls],["generateSession"])
+            self.api.reset_mock()
+
+    def test_after_close_option_volume_comparison(self):
+        self.minute("42",80,self.end,65)
+        self.feed.bars(dict(token="42",lotsize=65),self.end,self.end,self.now+MIN,selection=True)
+        api = Mock()
+        api.getCandleData.return_value = dict(status=True,data=[[self.end.isoformat(),80,80,80,80,60]])
+        report = self.feed.option_audit(api,self.now.replace(minute=31))
+        self.assertEqual((report["samples"],report["volume_drift"],report["close_drift"]),(1,0,0))
+
+    def test_binary_snap_packet_uses_pre_boundary_oi(self):
+        import struct
+        from src.data.paper_depth import IST
+        for i in range(-1,61):
+            stamp = self.end+timedelta(seconds=i)
+            millis = int(stamp.replace(tzinfo=IST).timestamp()*1000)
+            data = bytearray(379)
+            data[:4] = bytes((3,2))+b"42"
+            struct.pack_into("<qq",data,35,millis,8100 if i<60 else 9000)
+            struct.pack_into("<q",data,67,(i+2)*65)
+            struct.pack_into("<qq",data,123,millis,12000 if i<60 else 0)
+            self.m.packet(data,stamp,IST)
+        self.assertEqual(self.m.signal("42",self.end),(81,81,81,81,3900,12000))

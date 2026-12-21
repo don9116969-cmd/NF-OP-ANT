@@ -1,6 +1,6 @@
 """Two data readers, one journal owner. Only for the paper Actions workflow."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 import hashlib
 import json
 import os
@@ -10,6 +10,7 @@ import time as clock
 
 import requests
 
+from src.data.live_feed import LiveFeed, CHECKPOINT
 from src.data.paper_depth import ist_now
 from src.paper_execution import paper_only
 from src.utils.git_sync import LIVE_STATE_FILES
@@ -36,6 +37,8 @@ def publish(record, checkpoint=False):
     """Non-forced fast-forward. Never rebase or retry a contested transfer."""
     paper_only()
     paths = [str(MARKER)]
+    if checkpoint and record.get("minutes_sha256"):
+        paths.append(str(CHECKPOINT))
     if checkpoint:
         paths += [p for p in LIVE_STATE_FILES + ["data/nifty_1min_real.csv"] if Path(p).exists()]
     MARKER.write_text(json.dumps(record, indent=2)+"\n", encoding="utf8")
@@ -189,8 +192,14 @@ class Shift:
                 tokens.update(instruments(json.loads(Path(trader.shadow.position_path).read_text(encoding="utf8"))))
             depth.watch_transfer(tokens)
             now = ist_now()
+            if isinstance(getattr(trader,"feed",None),LiveFeed):
+                price = trader.feed.index_price()
+                if price:
+                    trader.feed.warm(now.date(),price,now,depth)
             if (now.time() >= time(13,1,45) and clock.monotonic()-last_ready >= 8
-                    and fresh(depth,tokens,now)):
+                    and fresh(depth,tokens,now)
+                    and (not isinstance(getattr(trader,"feed",None),LiveFeed)
+                         or depth.minutes.signal("99926000",now.replace(second=0,microsecond=0)-timedelta(minutes=1)))):
                 body = dict(state="success", context="paper/ready/"+state["owner"],
                             description=f"{self.identity} {now.isoformat()} {fingerprint(tokens)}")
                 try:
@@ -259,6 +268,8 @@ class Shift:
             other.save_active_positions()
             state.update(shadow_orders=order_ids(other),
                          shadow_last_scan={s:v.isoformat() for s,v in other.last_scan.items()})
+        if isinstance(getattr(trader,"feed",None),LiveFeed):
+            state["minutes_sha256"] = trader.feed.export(since.date())
         publish(state, checkpoint=True)
         print("[HANDOFF] Published positions and journal to",target)
         return True
@@ -268,6 +279,13 @@ def resume(trader, state):
     other = getattr(trader,"shadow",None)
     if state.get("previous") and not state.get("recovery"):
         if getattr(trader,"book",None) == "E":
+            if isinstance(getattr(trader,"feed",None),LiveFeed):
+                try:
+                    trader.feed.restore(ist_now().date(),state["minutes_sha256"])
+                except (ValueError,KeyError,OSError,TypeError,EOFError) as exc:
+                    # Keep managing positions. Incomplete history must block entries.
+                    trader.feed.history_error = type(exc).__name__
+                    print("[HANDOFF] Invalid market history",type(exc).__name__)
             digest = hashlib.sha256(Path("data/final_e.json").read_bytes()).hexdigest()
             if digest != state.get("risk_sha256"):
                 raise RuntimeError("Final E handoff risk checkpoint mismatch")
@@ -317,6 +335,9 @@ def _resume(trader, state):
             trader.save_active_positions()
         trader.buffered_from[slot] = last
         trader._check_depth_exit(slot,p,ist_now())
-    trader.handoff_verified = not gaps
+    history_problem = getattr(getattr(trader,"feed",None),"history_error",None)
+    trader.handoff_verified = not gaps and not history_problem
     detail = "quote gaps in "+",".join(sorted(gaps)) if gaps else "no detected quote gaps"
+    if history_problem:
+        detail += " · market history unverified, entries blocked"
     return f"Afternoon took over {len(held)} open positions at {ist_now():%H:%M:%S} IST · {detail}."

@@ -366,7 +366,8 @@ class CandleFeed:
             c = contracts[k]
             before = self.clock()
             try:
-                bars = self.bars(c,start,end,deadline)
+                bars = (self.bars(c,start,end,deadline,selection=True)
+                        if getattr(self,"ws_only",False) else self.bars(c,start,end,deadline))
                 if bars is None or end not in bars.index:
                     return None
                 return bars,c["symbol"],"Real Option Tick",c
@@ -395,9 +396,11 @@ class CandleFeed:
                     screened.append(k)
             valid = [k for k in valid if k not in screened]
         with ThreadPoolExecutor(max_workers=3) as pool:
-            # A single contract can be throttled repeatedly while time remains.
-            # Pace every retry and keep the original hard cutoff for both books.
-            for _ in range(7):
+            # Live readers wait briefly for the minute boundary. Historical
+            # readers use their own paced retries under the same deadline.
+            for attempt in range(21 if getattr(self,"ws_only",False) else 7):
+                if attempt and getattr(self, "ws_only", False) and len(rows) < len(valid):
+                    self.sleep(.25)
                 pending = [k for k in valid if k not in rows]
                 if not pending or self.now() >= deadline:
                     break

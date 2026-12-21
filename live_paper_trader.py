@@ -33,6 +33,7 @@ except ImportError:
 from src.features.greeks import black_scholes_price, compute_calendar_dte
 from config import config, option_charges, futures_charges
 from src.data.paper_depth import MarketDepth
+from src.data.live_feed import LiveFeed
 from src.data.session_feed import CandleFeed, audit_scan, entry_due
 from src.final_e import FinalE, bid_value
 from src.paper_books import LABEL, filename, card
@@ -242,10 +243,17 @@ class LivePaperTrader:
                 data = self.smart_api.generateSession(client_code, pin, totp)
                 if data and data.get("status"):
                     if self.target_strategy in ("all","options","portfolio","p1","p2","p3","p4"):
-                        depth = MarketDepth(self.smart_api)
+                        depth = MarketDepth(self.smart_api, live=self.book == "E")
                         self.broker = PaperBroker(depth, now=get_ist_now)
-                        self.feed = CandleFeed(self.smart_api, now=get_ist_now)
+                        self.feed = (LiveFeed(depth,CANDLE_FILE,get_ist_now) if depth.live
+                                     else CandleFeed(self.smart_api, now=get_ist_now))
                         self.feed.depth = depth
+                        if depth.live:
+                            try:
+                                self.feed.preflight(self.smart_api,get_ist_now())
+                            except Exception as exc:
+                                print("[WS] Prior history unavailable",type(exc).__name__)
+                            self._warm_depth(get_ist_now().date())
                         depth.start(api_key, client_code, data["data"]["jwtToken"], data["data"]["feedToken"])
                     print("[SUCCESS] Connected to Angel One market data. PAPER only.")
                     return True
@@ -262,6 +270,8 @@ class LivePaperTrader:
         return False
 
     def get_nifty_spot_price(self) -> float:
+        if isinstance(self.feed,LiveFeed):
+            return self.feed.index_price()
         """Fetches live Nifty 50 spot price from Angel One LTP."""
         if self.smart_api:
             try:
@@ -357,7 +367,7 @@ class LivePaperTrader:
         contracts = [pos.get("contract")] if pos.get("contract") else [pos.get("c_ce"), pos.get("c_pe")]
         tokens = [str(c["token"]) for c in contracts if c and c.get("token")]
         snapshot = {"observed_at": get_ist_now().isoformat(), "side": side, "quotes": {}}
-        if tokens and self.smart_api:
+        if tokens and self.smart_api and not isinstance(self.feed,LiveFeed):
             try:
                 response = self.smart_api.getMarketData("FULL", {"NFO": tokens})
                 for quote in (response.get("data") or {}).get("fetched", []):
@@ -1204,6 +1214,11 @@ class LivePaperTrader:
             if not self.receipt.get("previous"):
                 self._warm_depth(today_date)
             self.health_monitor = start_monitor(self.broker.depth,self)
+            if self.health_monitor and isinstance(self.feed,LiveFeed):
+                if getattr(self.feed,"history_error",None):
+                    self.health_monitor.warn("Handover history unverified. Entries blocked. Exit monitoring active.")
+                if not self.broker.depth.tokens:
+                    self.health_monitor.warn("WS options subscription list empty. Verify NFO master.")
             if self.risk:
                 self._paper_wait(.01)
             if self.shadow:
@@ -1280,7 +1295,9 @@ class LivePaperTrader:
                 # Startup, five-minute checkpoints and every entry boundary. Exit monitoring
                 # uses the independent option feed between spot reads.
                 decision = any(entry_due(k,ist_now) for k in ("p1","p2","p3","p4"))
-                if (self.target_strategy == "portfolio" and self.feed and not df_all.empty
+                if isinstance(self.feed,LiveFeed):
+                    df_all = self.feed.frame(ist_now)
+                elif (self.target_strategy == "portfolio" and self.feed and not df_all.empty
                         and not decision and ist_now.minute % 5):
                     pass
                 elif self.smart_api:
@@ -1430,7 +1447,22 @@ class LivePaperTrader:
         df_fut = pd.DataFrame()
         fut_contract = None
         run_f1 = config.F1_ENABLED and self.target_strategy in ["all", "futures", "f1"]
-        if self.smart_api:
+        if isinstance(self.feed,LiveFeed):
+            if get_ist_now().time() >= dtime(15,30):
+                for attempt in range(3):
+                    try:
+                        report = self.feed.audit(self.smart_api,get_ist_now())
+                        report["options"] = self.feed.option_audit(self.smart_api,get_ist_now())
+                        print("[WS AUDIT]",report)
+                        if self.health_monitor:
+                            self.health_monitor.stats["ws_audit"] = report
+                        break
+                    except Exception as exc:
+                        print("[WS AUDIT]", type(exc).__name__)
+                        if attempt == 2 and self.health_monitor:
+                            self.health_monitor.warn("Spot history audit incomplete. Check next-session readiness.")
+                        time.sleep(3)
+        elif self.smart_api:
             try:
                 print("[EOD] Syncing final candles from Angel One before audit...")
                 sync_and_update_candles(self.feed or self.smart_api, CANDLE_FILE, "99926000", refresh_overlap=True)
@@ -1448,7 +1480,7 @@ class LivePaperTrader:
         df_bn = pd.read_csv(BANKNIFTY_CANDLE_FILE) if os.path.exists(BANKNIFTY_CANDLE_FILE) else pd.DataFrame()
         today = get_ist_now().date()
         spot = self.get_nifty_spot_price()
-        bn_spot = self.get_banknifty_spot_price()
+        bn_spot = 0. if isinstance(self.feed,LiveFeed) else self.get_banknifty_spot_price()
 
         # Close ONLY intraday Options positions (S1, S2, P1, P4); P2/P3 hold overnight unless expiry or max_hold_days reached
         close_time = get_ist_now()
@@ -1739,6 +1771,9 @@ class LivePaperTrader:
         tokens = [(p.get("contract") or {}).get("token") for engine in self.books() for p in engine.active_positions.values() if p]
         self.broker.depth.subscribe(tokens)
         try:
+            if isinstance(self.feed,LiveFeed):
+                self.feed.warm(today,self.feed.index_price(),get_ist_now(),self.broker.depth)
+                return
             data = self.smart_api.ltpData("NSE", "Nifty 50", "99926000")
             spot = float(data["data"]["ltp"])
             if not spot or spot <= 0:
