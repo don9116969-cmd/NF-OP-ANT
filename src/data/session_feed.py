@@ -346,7 +346,11 @@ class CandleFeed:
         stream = self.stream()
         generation = stream.generation if stream else None
         key = (date,tuple(strikes),side,rank,start,end,floor,budget,generation)
-        if self.shared_batch and self.shared_batch[0] == key:
+        live = getattr(self,"ws_only",False)
+        if live and not self.depth.connected.is_set():
+            self.scan.update(reason="WS disconnected before strike scan", missing=len(strikes))
+            return {}
+        if self.shared_batch and self.shared_batch[0] == key and not live:
             _,rows,stats = self.shared_batch
             self.scan.update(stats,shared_grid=True)
             self.hits += len(rows)
@@ -359,7 +363,10 @@ class CandleFeed:
         requests_before = self.requests
         contracts = {k:get_option_contract_by_rank(date,k,side,expiry_rank=rank) for k in strikes}
         ws_before = self.ws_hits
+        if live:
+            self.failures.clear()
         screened = []
+        inactive = []
         rows = {}
         durations = {}
         def read(k):
@@ -399,16 +406,28 @@ class CandleFeed:
             # Live readers wait briefly for the minute boundary. Historical
             # readers use their own paced retries under the same deadline.
             for attempt in range(21 if getattr(self,"ws_only",False) else 7):
-                if attempt and getattr(self, "ws_only", False) and len(rows) < len(valid):
+                if attempt and live and len(rows)+len(inactive) < len(valid):
                     self.sleep(.25)
-                pending = [k for k in valid if k not in rows]
+                pending = [k for k in valid if k not in rows and k not in screened]
+                if getattr(self,"ws_only",False):
+                    for k in pending:
+                        token = str(contracts[k]["token"])
+                        if stream.inactive(token,end):
+                            screened.append(k)
+                            inactive.append(k)
+                        elif attempt:
+                            bar = stream.signal(token,end)
+                            lot = int(contracts[k].get("lotsize") or 0)
+                            if bar and lot>0 and budget and (bar[3]<floor or bar[3]*lot>budget):
+                                screened.append(k)
+                    pending = [k for k in pending if k not in screened]
                 if not pending or self.now() >= deadline:
                     break
                 for k,result in zip(pending,pool.map(read,pending)):
                     if result is not None:
                         rows[k] = result
         missing = [k for k in strikes if k not in rows and k not in screened]
-        if stream and generation != stream.generation:
+        if (stream and generation != stream.generation) or (live and not self.depth.connected.is_set()):
             missing = list(strikes)
         if stream:
             self.scan["ws_state"] = stream.summary()
@@ -416,10 +435,15 @@ class CandleFeed:
                      ws_rows=self.ws_hits-ws_before,screened_strikes=screened,
                      grid_requests=self.requests-requests_before,grid_ms=round((self.clock()-started)*1000),
                      strike_elapsed_ms=durations)
+        if inactive:
+            stats["zero_volume_strikes"] = inactive
         if len(screened) == len(strikes):
-            stats["reason"] = "All confirmed strike prices outside premium limits"
+            stats["reason"] = ("All strikes outside premium limits or confirmed zero volume"
+                               if inactive else "All confirmed strike prices outside premium limits")
         if missing or self.now() >= deadline:
             stats["missing"] = len(missing)
+            if live:
+                stats["ws_failures"] = dict(self.failures)
             stats["reason"] = f"Strike scan incomplete or late ({len(rows)+len(screened)}/{len(strikes)} checked)"
             rows = {}
         self.shared_batch = (key,rows,stats)

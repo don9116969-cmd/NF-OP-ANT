@@ -13,6 +13,7 @@ class StreamMinutes:
     def __init__(self, live=False):
         self.live = live
         self.totals = defaultdict(dict)
+        self.no_trade = {}
         self.lock = Lock()
         self.stats = Counter()
         self.latest_minute = {}
@@ -82,6 +83,12 @@ class StreamMinutes:
                         kind = "spot" if index else "option"
                         self.stats[kind] += 1
                         self.latest_minute[kind] = prev["minute"]
+                elif (self.live and not index and prev and prev["valid"] and not late
+                      and not gap and prev["minute"]+MIN == minute
+                      and prev["base"] == prev["total"] == total and trade < prev["minute"]):
+                    # A sealed interval with unchanged cumulative volume is
+                    # ineligible. No candle or trade price is fabricated.
+                    self.no_trade[token] = prev["minute"]
                 elif prev:
                     self.stats["discarded"] += 1
                 row = dict(minute=minute,base=prev["total"] if prev else total,
@@ -137,6 +144,10 @@ class StreamMinutes:
                 rows.append([start,*bar[:4],bar[4]*scale])
                 start += MIN
             return rows
+
+    def inactive(self, token, minute):
+        with self.lock:
+            return self.no_trade.get(token) == minute
 
     def signal(self, token, minute):
         with self.lock:

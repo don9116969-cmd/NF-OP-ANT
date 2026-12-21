@@ -1296,7 +1296,14 @@ class LivePaperTrader:
                 # uses the independent option feed between spot reads.
                 decision = any(entry_due(k,ist_now) for k in ("p1","p2","p3","p4"))
                 if isinstance(self.feed,LiveFeed):
+                    if decision:
+                        self.feed.await_boundary(ist_now.replace(second=0,microsecond=0), self._paper_wait)
                     df_all = self.feed.frame(ist_now)
+                    issue = self.feed.coverage_issue
+                    if self.health_monitor and issue != getattr(self,"_coverage_issue",""):
+                        self.health_monitor.warn((issue+" · entries blocked, exit monitoring active.")
+                                                 if issue else "✅ Spot history restored.")
+                    self._coverage_issue = issue
                 elif (self.target_strategy == "portfolio" and self.feed and not df_all.empty
                         and not decision and ist_now.minute % 5):
                     pass
@@ -1307,7 +1314,11 @@ class LivePaperTrader:
                     df_all = pd.read_csv(CANDLE_FILE) if os.path.exists(CANDLE_FILE) else pd.DataFrame()
             except Exception as e:
                 print(f"[WARN] Nifty candle sync error: {e}")
-                df_all = pd.read_csv(CANDLE_FILE) if os.path.exists(CANDLE_FILE) else pd.DataFrame()
+                if isinstance(self.feed, LiveFeed):
+                    self.feed.spot_status = "WS history unavailable · "+type(e).__name__
+                    df_all = pd.DataFrame()  # keep supervising exits without unverified signals
+                else:
+                    df_all = pd.read_csv(CANDLE_FILE) if os.path.exists(CANDLE_FILE) else pd.DataFrame()
 
             need_bn = (self.target_strategy in ["s1", "directional"]) or (config.LEGACY_OPTIONS_ENABLED_IN_ALL and self.target_strategy in ["all", "options"])
             if need_bn:
@@ -1731,7 +1742,8 @@ class LivePaperTrader:
                 required = pd.date_range(boundary.replace(hour=9,minute=15),last,freq="min")
                 if not required.isin(frame.timestamp).all():
                     feed.spot_seeded = False
-                    event["reason"],warn = "Gap in spot session",True
+                    missing = required[~required.isin(frame.timestamp)]
+                    event["reason"],warn = f"Gap in spot session · {len(missing)} missing, first {missing[0]:%H:%M}",True
                 else:
                     result = self.process_live_portfolio_pillar(slot,frame,today,observed,spot)
                     if not feed.scan and not result:
@@ -2045,8 +2057,8 @@ class LivePaperTrader:
                 return self.broker.last_rejection or "Paper entry rejected"
             apply_entry(new_pos, order)
             self.active_positions[slot_key] = new_pos
-            self.save_active_positions()
             self._track_open(slot_key,new_pos)
+            self.save_active_positions()
         from config import option_charges
         entry_chg_est = option_charges(float(new_pos["cost"]), 0.0, today_date.strftime("%Y-%m-%d"), legs=1)
         new_pos["reserve"] = round(float(new_pos["cost"]) + float(entry_chg_est), 2)

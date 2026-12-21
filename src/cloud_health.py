@@ -544,7 +544,11 @@ def account_report(runs,account,cache):
             if s.get("ws_audit"):
                 check = s["ws_audit"]
                 opt = check.get("options",{})
-                lines.append(f"🔎 Spot WS vs history · missing {check['missing']} · OHLC differences {check['drift']}")
+                lines.append(f"🔎 Spot WS vs history · gaps {check.get('intraday_missing',check['missing'])} · OHLC differences {check['drift']}")
+                if check.get("last_unsealed"):
+                    lines.append("15:29 unsealed at close · historical close used for next session.")
+                if opt.get("unavailable"):
+                    lines.append(f"⚠️ Option history unavailable for {opt['unavailable']} audit requests.")
                 if opt.get("samples"):
                     lines.append(f"Option minutes checked {opt['samples']} · close differences {opt['close_drift']} "
                                  f"· volume differences {opt['volume_drift']}")

@@ -209,8 +209,11 @@ class MarketDepth:
             if stamp < old or (stamp == old and (lane != reader or raw == data)):
                 return False
             if lane != reader:
+                # A newer backup print may be the only observation of a stop.
+                # Do not suppress it simply because the primary is connected.
                 if reader in self.readers and stamp-old < 1000:
-                    return False
+                    self.last_packet[token] = stamp,reader,data
+                    return True
                 self.switches += 1
         self.last_packet[token] = stamp,lane,data
         return True

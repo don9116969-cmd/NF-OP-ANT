@@ -29,7 +29,9 @@ class LiveFeed(CandleFeed):
         self.prior = None
         self.center = None
         self.audit_tokens = {}
+        self.failures = {}
         self.history_error = None
+        self.coverage_issue = ""
         self.spot_status = "WS awaiting opening candle"
 
     def request(self, *args, **kwargs):
@@ -93,6 +95,18 @@ class LiveFeed(CandleFeed):
         depth.subscribe(tokens)
         self.center = center
 
+    def await_boundary(self, boundary, service):
+        """Retry only the latest seal. Never backfill or block the exit loop."""
+        end = boundary-MIN
+        stream = self.stream()
+        stop = boundary + MIN*0.25
+        for _ in range(60):
+            if self.now() >= stop or self.history_error:
+                break
+            if self.depth.connected.is_set() and stream.signal(SPOT,end):
+                break
+            service(.25)
+
     def frame(self, now):
         prior = self.seed(now.date())
         end = now.replace(second=0,microsecond=0)-MIN
@@ -107,7 +121,19 @@ class LiveFeed(CandleFeed):
                  and get_next_trading_day(last.date())==now.date())
         confirmed = set(today.timestamp) if ready and self.depth.connected.is_set() else set()
         result.attrs["confirmed"] = confirmed
-        self.spot_status = ("WS previous session incomplete" if not ready else
+        opening = datetime.combine(now.date(),time(9,15))
+        self.coverage_issue = ""
+        if self.history_error or not ready:
+            self.coverage_issue = "Handover history unavailable" if self.history_error else "Previous session unavailable"
+        elif end > opening:
+            present = set(today.timestamp)
+            # Allow the latest bar to finish sealing before declaring a permanent hole.
+            missing = next((opening+i*MIN for i in range((end-opening)//MIN)
+                            if opening+i*MIN not in present),None)
+            if missing:
+                self.coverage_issue = f"Missing WS spot minute {missing:%H:%M} IST"
+        self.spot_status = ("WS handover history unverified" if self.history_error else
+                            "WS previous session incomplete" if not ready else
                             f"WS confirmed {len(rows)} minutes" if end in confirmed else
                             "WS disconnected or missing completed minute")
         return result
@@ -124,6 +150,7 @@ class LiveFeed(CandleFeed):
         with stream.lock:
             bars = stream.closed.get(token,{})
             if selection and end not in bars:
+                self.failures[token] = "signal minute unavailable"
                 return None
             rows = [(ts,*bar) for ts,bar in bars.items() if start <= ts <= end
                     and (not selection or start.time()==time(9,15) or ts==end)]
@@ -135,9 +162,12 @@ class LiveFeed(CandleFeed):
             self.audit_tokens[token] = lot
             # SNAP traded quantities are read in units. Never guess missing volume.
             if lot <= 0 or any(r[5] <= 0 or r[5] % lot for r in rows):
+                self.failures[token] = "invalid lot or volume units"
                 return None
             if start.time()==time(9,15) and sum(r[5] for r in rows)!=cumulative:
-                return None  # earlier trading missing, so no reliable option VWAP
+                self.failures[token] = "incomplete cumulative VWAP volume"
+                return None
+            self.failures.pop(token,None)
         self.ws_hits += 1
         return pd.DataFrame(sorted(rows),columns=COLUMNS+["oi"]).set_index("timestamp")
 
@@ -170,16 +200,17 @@ class LiveFeed(CandleFeed):
                 incoming[token][ts] = values
         with stream.lock:
             overlap = set(stream.closed[SPOT]).intersection(incoming.get(SPOT,{}))
-            if not any(stream.closed[SPOT][t][3]==incoming[SPOT][t][3] for t in overlap):
+            if not overlap or stream.closed[SPOT][max(overlap)][3]!=incoming[SPOT][max(overlap)][3]:
                 raise ValueError("No matching spot overlap")
+            opening = datetime.combine(day,time(9,15))
+            coverage = set(stream.closed[SPOT]).union(incoming.get(SPOT,{}))
+            if any(now-MIN*i not in coverage for i in range(2,(now-opening)//MIN+1)):
+                raise ValueError("Incomplete morning spot history")
             for token,rows in incoming.items():
                 for ts,values in rows.items():
                     stream.closed[token][ts] = tuple(values[:6])
                     stream.totals[token][ts] = values[6]
                 stream.scale[token] = 1
-            opening = datetime.combine(day,time(9,15))
-            if any(now-MIN*i not in stream.closed[SPOT] for i in range(2,(now-opening)//MIN+1)):
-                raise ValueError("Incomplete morning spot history")
         self.audit_tokens.update(tokens)
         self.depth.subscribe(set(incoming)-{SPOT})
         self.center = None
@@ -237,7 +268,11 @@ class LiveFeed(CandleFeed):
         local = self.frame(now).set_index("timestamp")
         ref = official.set_index("timestamp")
         diff = local.reindex(ref.index)[COLUMNS[1:5]] - ref[COLUMNS[1:5]]
-        report = dict(day=str(day),missing=int(diff.isna().any(axis=1).sum()),
+        # The market closes before any 15:30 boundary packet is accepted.
+        # Distinguish the unsealed final minute from a gap during scanning.
+        missing = diff.isna().any(axis=1)
+        report = dict(day=str(day),missing=int(missing.sum()),
+                      intraday_missing=int(missing.iloc[:-1].sum()),last_unsealed=bool(missing.iloc[-1]),
                       drift=int((diff.abs()>.001).any(axis=1).sum()))
         prior = self.seed(day)
         combined = pd.concat([prior[prior.timestamp < pd.Timestamp(day)],official],ignore_index=True)

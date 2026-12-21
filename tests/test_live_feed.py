@@ -163,6 +163,8 @@ class LiveTests(unittest.TestCase):
         self.minute(SPOT,25000,t)
         report = self.feed.audit(audit_api,after)
         self.assertEqual(report["missing"],374)
+        self.assertEqual(report["intraday_missing"],373)
+        self.assertTrue(report["last_unsealed"])
         self.assertEqual(report["drift"],1)
         self.assertEqual(len(self.history.read_text().splitlines()),377)
 
@@ -237,3 +239,59 @@ class LiveTests(unittest.TestCase):
             struct.pack_into("<qq",data,123,millis,12000 if i<60 else 0)
             self.m.packet(data,stamp,IST)
         self.assertEqual(self.m.signal("42",self.end),(81,81,81,81,3900,12000))
+
+    def test_late_seal_keeps_servicing_positions(self):
+        calls = []
+        def service(seconds):
+            calls.append(seconds)
+            self.now += timedelta(seconds=seconds)
+            if len(calls)==3:
+                self.minute(SPOT,25000,self.end,65)
+        self.feed.await_boundary(self.end+MIN,service)
+        self.assertEqual(len(calls),3)
+        self.assertIn(self.end,self.feed.frame(self.now).attrs["confirmed"])
+        self.assertIn("09:15",self.feed.coverage_issue)
+        self.now = self.end+MIN+timedelta(seconds=56)
+        self.feed.await_boundary(self.end+MIN,service)
+        self.assertEqual(len(calls),3)
+
+    def test_zero_volume_vs_missing_and_retry(self):
+        # A valid 13th strike must win after a late seal, never on a partial grid.
+        for k in range(25500,26051,50):
+            for i in range(-1,61):
+                ts = self.end+timedelta(seconds=i)
+                self.m.observe(str(k),ts,81,650,self.end-MIN,11000)
+        self.assertIsNone(self.select())
+        self.assertEqual(self.feed.scan["missing_strikes"],[26100])
+        self.assertEqual(len(self.feed.scan["zero_volume_strikes"]),12)
+        self.assertIsNone(self.m.signal("25500",self.end))
+        self.minute("26100",81,self.end,65)
+        self.assertEqual(self.select()["strike"],26100)
+        self.depth.connected.clear()
+        self.assertIsNone(self.select())
+
+    def test_zero_volume_requires_coverage(self):
+        for i in (-1,0,1,55,59,60):
+            ts = self.end+timedelta(seconds=i)
+            self.m.observe("42",ts,81,650,self.end-MIN,11000)
+        self.assertFalse(self.m.inactive("42",self.end))
+
+    def test_backup_can_deliver_short_lived_bid(self):
+        self.depth.readers.update({0:object(),1:object()})
+        self.assertTrue(self.depth.accept_packet("42",0,1000,b"first"))
+        self.assertTrue(self.depth.accept_packet("42",1,1100,b"stop"))
+        self.assertFalse(self.depth.accept_packet("42",0,1100,b"stop"))
+        self.assertFalse(self.depth.accept_packet("42",0,1050,b"older"))
+
+    def test_bad_overlap_does_not_mutate_live_history(self):
+        start = self.end.replace(hour=9,minute=15)
+        self.minute(SPOT,25000,start)
+        self.minute("42",80,start)
+        check = self.path/"minutes.gz"
+        digest = self.feed.export(self.now.date(),check)
+        self.depth.minutes = MarketDepth(self.api,live=True).minutes
+        self.m = self.depth.minutes
+        self.minute(SPOT,25000,start)
+        with self.assertRaisesRegex(ValueError,"Incomplete morning"):
+            self.feed.restore(self.now.date(),digest,check)
+        self.assertIsNone(self.m.signal("42",start))
