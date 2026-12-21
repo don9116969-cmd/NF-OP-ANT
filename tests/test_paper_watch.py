@@ -93,6 +93,62 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(monitor.stats["held_books"]["P1 held"],{"fresh":1,"samples":3})
         self.assertIn("restored",self.send.call_args.args[0])
 
+    def test_live_alerts_count_short_gaps_without_spam(self):
+        now=datetime(2026,12,16,9,15)
+        (self.folder/"active_positions.json").write_text(json.dumps(
+            dict(p3=dict(symbol="held",entry_time="2026-12-15 15:00",contract=dict(token="17")))))
+        depth=MarketDepth(Mock(),live=True)
+        depth.connected.set()
+        monitor=health.FeedMonitor(depth)
+        monitor.stats["session"]="morning"
+        def sample(second,good):
+            t=now+timedelta(seconds=second)
+            depth.latest.clear()
+            if good:
+                depth.latest["17"]=Depth("17",t,((80,65),),((81,65),),"WS")
+            monitor.check_positions(t)
+            monitor.flush()
+        for i in range(0,20,2):
+            sample(i,i%4==0)
+        self.assertEqual(self.send.call_count,1)
+        self.assertIn("WS bid",self.send.call_args.args[0])
+        self.assertEqual(monitor.stats["held_books"]["P3 held"],dict(samples=10,fresh=5))
+        for i in range(20,40,2):
+            sample(i,False)
+        self.assertEqual(self.send.call_count,2)
+        self.assertIn("exits at risk",self.send.call_args.args[0])
+        for i in range(40,50,2):
+            sample(i,True)
+        self.assertEqual(self.send.call_count,3)
+        self.assertIn("restored",self.send.call_args.args[0])
+
+    def test_overnight_first_bid_can_trigger_even_if_recovered(self):
+        from live_paper_trader import LivePaperTrader
+        from src.data.live_feed import LiveFeed
+        now=datetime(2026,12,16,9,15)
+        pos=dict(symbol="held",contract=dict(token="17"),entry_order=dict(status="FILLED"),
+                 entry_time="2026-12-15 15:00",sl_p=63,tp_p=145,deadline="2026-12-17T15:15")
+        path=self.folder/"active_positions.json"
+        path.write_text(json.dumps(dict(p3=pos)))
+        engine=LivePaperTrader("portfolio")
+        engine.enable_final_e()
+        engine.position_path=str(path)
+        depth=MarketDepth(Mock(),live=True)
+        engine.broker=Mock(depth=depth)
+        engine.broker.execute.return_value=None
+        engine.save_active_positions=Mock()
+        engine.feed=LiveFeed(depth,path,lambda:now)
+        engine._buffer_overnight()
+        self.assertIn("17",depth.tokens)
+        depth.transfer["17"].extend([(now-timedelta(seconds=2),59),(now,61),(now+timedelta(seconds=1),85)])
+        with patch("live_paper_trader.get_ist_now",return_value=now):
+            engine._track_open("p3",pos)
+            engine._check_depth_exit("p3",pos,now+timedelta(seconds=2))
+        self.assertEqual(pos["pending_exit"]["reference"],61)
+        engine.broker.execute.assert_called_once_with(pos,"SELL",61)
+        self.assertIsNone(depth.recovery_action(now,True,1200,1200))
+        self.assertEqual(depth.recovery_action(now+timedelta(seconds=26),True,1200,1200),"reconnect")
+
     def test_end_alert_even_without_trades(self):
         monitor=health.FeedMonitor(MarketDepth(Mock()))
         monitor.thread=Mock()

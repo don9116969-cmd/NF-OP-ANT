@@ -188,6 +188,9 @@ class MarketDepth:
     def recovery_action(now, subscribed, spot_age, depth_age):
         if not 555 <= now.hour*60+now.minute < 930:
             return None
+        # Silence before the bell isn't a market-hours outage.
+        elapsed = (now-now.replace(hour=9,minute=15,second=0,microsecond=0)).total_seconds()
+        depth_age,spot_age = min(depth_age,elapsed),min(spot_age,elapsed)
         if subscribed and depth_age > 25:
             return "reconnect"
         if spot_age > 45:
@@ -294,6 +297,9 @@ class MarketDepth:
                                     token = data[2:27].split(bytes(1),1)[0].decode("ascii")
                                     stamp = struct.unpack_from("<q",data,35)[0]
                                     now = ist_now()
+                                    local = datetime.fromtimestamp(stamp/1000,IST)
+                                    if not 555 <= local.hour*60+local.minute < 930:
+                                        continue
                                     if not 0 <= now.replace(tzinfo=IST).timestamp()*1000-stamp <= 3000:
                                         continue
                                     if token == SPOT and data[:2] == bytes((1,1)):

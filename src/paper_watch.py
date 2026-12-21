@@ -38,6 +38,10 @@ def progress(phase, marker, runs, now):
         return text+"\n⚠️ Review "+result, "scanner stale" in result
     if deficient:
         return text+"\n⚠️ Expected decisions missing or flagged for "+", ".join(deficient)+". Review the scan archive.",False
+    if len(books)==1:
+        return (f"✅ Scanner · {stamp[11:16]} IST\n"
+                f"🔎 P1 {p1}   P2 {p2}   P3 {p3}   P4 {p4}\n"
+                "🟢 Feed & Telegram online"),False
     return text+" Scanner, quotes and Telegram polling confirmed.",False
 
 
@@ -117,7 +121,7 @@ def check(phase):
         dispatch("trading_bot.yml",verify_only="false")
         message += " Requested a backup paper runner."
     badge = "⚠️" if recover else "🔄" if phase in ("handover","standby") else "📡"
-    notify(f"{badge} NF-OP-ANT · PAPER · {health.now_ist():%H:%M} IST · {message}")
+    notify(f"{badge} Final E · PAPER · {health.now_ist():%H:%M} IST\n{message}")
 
 
 def main():

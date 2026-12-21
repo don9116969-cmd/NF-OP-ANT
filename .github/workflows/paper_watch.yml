@@ -11,6 +11,10 @@ on:
         description: Wait for the configured paper-watch-evening timer before starting the seven phase timers
         type: boolean
         default: false
+      dated_timers:
+        description: Use preconfigured day-specific environment timers for a same-day start
+        type: boolean
+        default: false
       arm:
         description: Run the timed checks with Telegram and paper-only recovery
         type: boolean
@@ -35,6 +39,14 @@ jobs:
     permissions: {}
     timeout-minutes: 3
     steps:
+      - name: Check same-day timer selection
+        if: inputs.arm && inputs.dated_timers
+        env:
+          TARGET_DAY: ${{ inputs.day }}
+          DEFER: ${{ inputs.defer }}
+        run: |
+          test "$DEFER" = false
+          test "$TARGET_DAY" = "$(TZ=Asia/Kolkata date +%F)"
       - name: Validate the phase timer window
         if: inputs.arm && inputs.defer
         env:
@@ -56,7 +68,7 @@ jobs:
       fail-fast: false
       matrix:
         phase: ${{ fromJSON(inputs.arm && '["start","morning","standby","handover","afternoon","swings","report"]' || '["verify"]') }}
-    environment: paper-watch-${{ matrix.phase }}
+    environment: ${{ inputs.arm && inputs.dated_timers && format('paper-watch-{0}-{1}', inputs.day, matrix.phase) || format('paper-watch-{0}', matrix.phase) }}
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4

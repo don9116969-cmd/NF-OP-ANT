@@ -184,6 +184,22 @@ def scan_counts(account):
     return "/".join(str(counts[slot]) for slot in SLOTS)
 
 
+def compact_status(lines,minute,stats,scans,book,stale):
+    """Keep the full audit trail in the runner and surface exceptions immediately."""
+    issues = [line for line in lines if line.startswith(("⚠","🚨","Latest rejection","🧾","📒","🛡"))
+              or "MISSING" in line]
+    ok = not stale and book.startswith("Fresh")
+    summary = [f"📊 Final E · PAPER · {minute} IST",
+               ("🟢 Live quotes" if ok else "⚠️ Check quotes")+
+               f" · {len(scans)} scans · {sum(bool(e.get('warning')) for e in scans)} flagged"]
+    for key,record in stats["held_books"].items():
+        summary.append(f"📡 {key} · {record['fresh']}/{record['samples']} fresh")
+    for e in scans:
+        if e.get("warning") or e["slot"] in ("p2","p3"):
+            summary.append(f"{e['time'][11:16]} {e['slot'].upper()} · {e.get('reason','unverified')}")
+    return summary + issues
+
+
 class FeedMonitor:
     """Sample the existing reader without blocking it or making a second connection."""
     def __init__(self, depth):
@@ -201,6 +217,10 @@ class FeedMonitor:
         self.thread = threading.Thread(target=self.run, daemon=True, name="paper-health")
         self.stats["held_books"] = {}
         self.stale = set()
+        self.gaps = {}
+        self.alerted = set()
+        self.recovering = {}
+        self.first_books = set()
         self.runner = None
         self.last_sent = None
         self.last_issue = None
@@ -229,13 +249,16 @@ class FeedMonitor:
             issues.append("scanner stale")
         if not last or time.monotonic()-last > 45:
             issues.append("Telegram polling stale")
-        if self.stale or not self.depth.connected.is_set() or self.empty_samples >= 6:
+        if not self.depth.connected.is_set() or self.empty_samples >= 6:
             issues.append("quotes unconfirmed")
         issue = ", ".join(issues)
         if issue != self.last_issue:
             if issue or self.last_issue is not None or trader.receipt:
-                self.warn(issue or f"Scanner and Telegram polling confirmed at {now:%H:%M:%S} IST.")
+                if issue or self.last_issue:
+                    self.warn(issue or f"✅ Scanner & Telegram online · {now:%H:%M:%S}")
             self.last_issue = issue
+        if self.stale:
+            issue = (issue+", " if issue else "")+"held quote stale"
         key = (poll,issue)
         if self.last_sent == key:
             return
@@ -257,12 +280,15 @@ class FeedMonitor:
         with self.depth.condition:
             books = self.depth.latest.copy()
         missing = set()
+        held = set()
+        live = getattr(self.depth,"live",False) is True
         for slot in SLOTS:
             pos = positions.get(slot)
             if not pos or pos.get("closed_record"):
                 continue
             token = str((pos.get("contract") or {}).get("token",""))
             key = slot.upper()+" "+str(pos.get("symbol",token))
+            held.add(key)
             counts = self.stats["held_books"].setdefault(key,dict(samples=0,fresh=0))
             counts["samples"] += 1
             try:
@@ -273,15 +299,40 @@ class FeedMonitor:
                 counts["fresh"] += 1
             except (KeyError,ValueError):
                 missing.add(key)
-                if key not in self.stale:
+                if live:
+                    self.recovering.pop(key,None)
+                    since = self.gaps.setdefault(key,now)
+                    age = (now-since).total_seconds()
+                    if age >= 10 and key not in self.alerted:
+                        self.warn(f"🚨 {key} · no fresh quote for {int(age)}s · exits at risk")
+                        self.alerted.add(key)
+                elif key not in self.stale:
                     self.warn(f"{key} · missing fresh bid/ask at {now:%H:%M:%S} IST. Check position coverage.")
             else:
-                if key in self.stale:
+                if live:
+                    self.gaps.pop(key,None)
+                    if key in self.alerted:
+                        first = self.recovering.setdefault(key,now)
+                        if (now-first).total_seconds() >= 6:
+                            self.warn(f"✅ {key} · quotes restored · {now:%H:%M:%S}")
+                            self.alerted.remove(key)
+                            self.recovering.pop(key,None)
+                            self.first_books.add(key)
+                    elif key not in self.first_books:
+                        self.first_books.add(key)
+                        if self.stats["session"]=="morning" and str(pos.get("entry_time",""))[:10] < DAY:
+                            self.warn(f"🟢 {key} · WS bid ₹{q.bids[0][0]:.2f} / ask ₹{q.asks[0][0]:.2f} · {now:%H:%M:%S}")
+                elif key in self.stale:
                     self.warn(f"{key} · fresh bid/ask restored at {now:%H:%M:%S} IST.")
-        self.stale = missing
+        self.alerted.intersection_update(held)
+        for d in (self.gaps,self.recovering):
+            for key in set(d)-held:
+                d.pop(key)
+        self.stale = self.alerted.copy() if live else missing
 
     def warn(self, message):
-        self.messages.put(("🔔 " if message.startswith(("🏁","🔄","✅")) else "⚠️ ") + "NF-OP-ANT · PAPER · " + message)
+        icon = "" if message.startswith(("🏁","🔄","✅","🟢","⚠","🚨")) else "⚠️ "
+        self.messages.put(f"{icon}{message} · PAPER")
 
     def flush(self):
         while not self.messages.empty():
@@ -379,6 +430,8 @@ class FeedMonitor:
                         lower = max(lower, (datetime.strptime(max(self.sent),"%H:%M")+timedelta(minutes=1)).strftime("%H:%M"))
                     if any(lower <= event["time"][11:16] <= minute for event in scans) or "15:05" in due or "13:01" in due or "12:20" in due:
                         lines.extend(report(DAY,scans,lower,minute))
+                if account=="E" and getattr(self.depth,"live",False) is True:
+                    lines = compact_status(lines,minute,s,scans,book,self.stale or self.gaps)
                 telegram("\n".join(lines))
                 self.delivered.update((account,m) for m in due)
             except Exception as exc:
@@ -623,7 +676,16 @@ def account_report(runs,account,cache):
     if Counter(saved) != Counter(e["order_id"] for e in events if e["status"] == "FILLED"):
         lines.append("Check archived fills against saved positions and journal")
     if DAY >= DETAIL_DAY:
-        lines.extend(report(DAY,scans))
+        details = report(DAY,scans)
+        if account=="E":
+            # Preserve every reason and time, grouping identical outcomes.
+            grouped = {}
+            for line in details[1:]:
+                when,reason = line.split(" ",1)
+                grouped.setdefault(reason,[]).append(when)
+            lines += ["📋 "+details[0]] + [f"{', '.join(times)} {reason}" for reason,times in grouped.items()]
+        else:
+            lines.extend(details)
     return "\n".join(lines)
 
 

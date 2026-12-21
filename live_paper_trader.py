@@ -133,7 +133,11 @@ class LivePaperTrader:
     def _track_open(self, slot, pos):
         if self.parallel and pos and pos.get("entry_order"):
             self.broker.depth.track_open(pos["contract"]["token"])
-            self.buffered_from.setdefault(slot,pd.Timestamp(pos["entry_time"]).to_pydatetime())
+            entry = pd.Timestamp(pos["entry_time"]).to_pydatetime()
+            if isinstance(self.feed,LiveFeed):
+                first = get_ist_now().replace(hour=9,minute=15,second=0,microsecond=0)
+                entry = max(entry,first-timedelta(microseconds=1))
+            self.buffered_from.setdefault(slot,entry)
 
     def __init__(self, target_strategy: str = "all", handoff_time: Optional[dtime] = None, max_runtime_mins: Optional[int] = None, *, book="A"):
         self.book = book
@@ -249,6 +253,8 @@ class LivePaperTrader:
                                      else CandleFeed(self.smart_api, now=get_ist_now))
                         self.feed.depth = depth
                         if depth.live:
+                            if get_ist_now().time() < dtime(9,15):
+                                self._buffer_overnight()
                             try:
                                 self.feed.preflight(self.smart_api,get_ist_now())
                             except Exception as exc:
@@ -324,14 +330,12 @@ class LivePaperTrader:
                 print(f"\n[PRE-MARKET STANDBY] Bot initialized early at {now.strftime('%I:%M:%S %p')} IST.")
                 print(f"Waiting {int(wait_secs)} seconds until NSE market opens at 09:15:00 AM IST...")
                 send_telegram_alert(
-                    f"⏳ *Final E Paper Runner Initialized Early (Pre-Market)*\n"
-                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
-                    f"⏰ *Current Time:* {now.strftime('%I:%M:%S %p')} IST\n"
-                    f"📅 *Date:* {now.strftime('%A, %d-%b-%Y')}\n\n"
-                    f"Market opens at 09:15:00 AM IST. Paper runner is standing by for the selected strategies. 🔔",
+                    f"⏳ Final E · PAPER · {now:%d %b %H:%M} IST\n"
+                    "🕘 Standing by for 09:15 · Real orders disabled",
                     alert_key=f"PREMARKET:{now.date()}"
                 )
-                time.sleep(max(1.0, wait_secs))
+                # Telegram delivery can take seconds. Recalculate the actual wait.
+                time.sleep(max(0., (open_time-get_ist_now()).total_seconds()))
                 return True
         return False
 
@@ -1229,7 +1233,7 @@ class LivePaperTrader:
                 if self.health_monitor:
                     self.health_monitor.stats["handoff"] = message
                     self.health_monitor.stats["handoff_verified"] = getattr(self, "handoff_verified", False)
-                    self.health_monitor.warn(message)
+                    self.health_monitor.warn(("🔄 " if getattr(self,"handoff_verified",False) else "⚠️ ")+message)
                 retry_pending_alerts()
 
         f1_open = self.active_positions.get("f1")
@@ -1241,10 +1245,9 @@ class LivePaperTrader:
 
         if self.target_strategy == "portfolio":
             send_telegram_alert(
-                f"🚀 NF-OP-ANT · PAPER ONLY · P1–P4 · {ist_now:%H:%M:%S} IST\n"
-                f"{os.getenv('NFOP_SESSION','local').title()} session · Real orders disabled.\n"
-                "Futures F1 is off in this workflow." +
-                "\n🟢 Final E · ₹1,00,000 · 1 lot\n🛡️ Weekly ₹6,500 · Monthly ₹9,000 / 12 sessions\n📊 /e   📥 /journal",
+                f"🚀 Final E · PAPER · {ist_now:%H:%M:%S} IST\n"
+                f"🔎 {os.getenv('NFOP_SESSION','local').title()} · P1–P4 · 1 lot\n"
+                "🔒 Real orders disabled · /e · /journal",
                 alert_key=f"PORTFOLIO:{today_date}:{os.getenv('NFOP_SESSION','local')}")
         else:
             send_telegram_alert(
@@ -1776,6 +1779,18 @@ class LivePaperTrader:
                 self.health_monitor.warn(f"⚠️ {LABEL[self.book]} {slot.upper()} {boundary:%H:%M} IST · {event['reason']} "
                                          f"({event['elapsed_ms']} ms). Check the scan archive.")
 
+
+    def _buffer_overnight(self):
+        """Subscribe before opening, without touching ownership or loading risk early."""
+        with open(self.position_path,encoding="utf-8-sig") as file:
+            positions = json.load(file)
+        for slot in ("p1","p2","p3","p4"):
+            pos = positions.get(slot)
+            if pos and pos.get("entry_order") and not pos.get("closed_record"):
+                token = str(pos["contract"]["token"])
+                if not token.isdigit():
+                    raise ValueError("Invalid overnight contract token")
+                self.broker.depth.track_open(token)
 
     def _warm_depth(self, today):
         """Subscribe to both active ranks around spot plus exact restored contracts."""
