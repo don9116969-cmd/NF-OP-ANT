@@ -31,7 +31,7 @@
     "hold_days_elapsed": 0,
     "entry_time": "2026-12-21 15:00:30.713954",
     "signal_time": "14:59:00",
-    "last_checked_ts": "2026-12-21 15:00:30.713954",
+    "last_checked_ts": "2026-12-21 15:28:00",
     "entry_bar_evaluated": true,
     "feed": "PAPER NFO depth FULL",
     "protect_p3": false,
@@ -108,6 +108,7 @@
     "model_time": "2026-12-21 15:00:00",
     "reserve": 5438.13,
     "deadline": "2026-12-24T15:15:00",
-    "entry_alert_accepted": true
+    "entry_alert_accepted": true,
+    "last_session_day": "2026-12-21"
   }
 }
