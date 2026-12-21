@@ -254,6 +254,8 @@ class Shift:
         self.transferred = True
         if hasattr(trader,"tg_stop"):
             trader.tg_stop.set()
+        if getattr(trader,"book",None) == "E":
+            trader.latch_transfer_exits()
         trader.save_active_positions()
         state = self.record(target,"afternoon")
         state.update(previous=self.identity, since=since.isoformat(),

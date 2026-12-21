@@ -149,6 +149,34 @@ class WatchTests(unittest.TestCase):
         self.assertIsNone(depth.recovery_action(now,True,1200,1200))
         self.assertEqual(depth.recovery_action(now+timedelta(seconds=26),True,1200,1200),"reconnect")
 
+    def test_open_and_handover_crossings_between_polls(self):
+        from live_paper_trader import LivePaperTrader
+        from src.data.live_feed import LiveFeed
+        for hour,minute in [(9,15),(13,2)]:
+            now=datetime(2026,12,16,hour,minute)
+            pos=dict(contract=dict(token="17"),entry_order=dict(status="FILLED"),
+                     entry_time="2026-12-15 15:00",sl_p=63,tp_p=145,deadline="2026-12-17T15:15")
+            engine=LivePaperTrader("portfolio")
+            engine.enable_final_e()
+            depth=MarketDepth(Mock(),live=True)
+            engine.broker=Mock(depth=depth)
+            engine.broker.execute.return_value=None
+            engine.save_active_positions=Mock()
+            engine.feed=LiveFeed(depth,self.folder/"history",lambda:now)
+            engine.active_positions["p3"]=pos
+            with patch("live_paper_trader.get_ist_now",return_value=now):
+                engine._track_open("p3",pos)
+            depth.transfer["17"].append((now,80))
+            engine._check_depth_exit("p3",pos,now)
+            self.assertNotIn("pending_exit",pos)
+            depth.transfer["17"].extend([(now,62),(now+timedelta(milliseconds=100),86)])
+            if hour==13:
+                engine.latch_transfer_exits()
+                engine.broker.execute.assert_not_called()
+            else:
+                engine._check_depth_exit("p3",pos,now+timedelta(seconds=1))
+            self.assertEqual(pos["pending_exit"]["reference"],62)
+
     def test_end_alert_even_without_trades(self):
         monitor=health.FeedMonitor(MarketDepth(Mock()))
         monitor.thread=Mock()

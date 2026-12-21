@@ -120,7 +120,9 @@ class MarketDepth:
         ticks = []
         with self.condition:
             for stamp,bid in reversed(self.transfer.get(token,())):
-                if stamp <= cursor:
+                # Independent readers can deliver distinct bids with the same
+                # exchange millisecond. Exit intent is idempotent until filled.
+                if stamp < cursor:
                     break
                 ticks.append((stamp,bid))
         return reversed(ticks)
@@ -322,6 +324,8 @@ class MarketDepth:
                                     continue
                                 quote = Depth.packet(data)
                                 quote.validate(ist_now())
+                                if self.live and (quote.timestamp.hour,quote.timestamp.minute) < (9,15):
+                                    continue
                             except (ValueError, OverflowError, OSError, struct.error):
                                 continue
                             if quote.token in subscribed:

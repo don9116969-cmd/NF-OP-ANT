@@ -253,7 +253,7 @@ class LivePaperTrader:
                                      else CandleFeed(self.smart_api, now=get_ist_now))
                         self.feed.depth = depth
                         if depth.live:
-                            if get_ist_now().time() < dtime(9,15):
+                            if self.shift or get_ist_now().time() < dtime(9,15):
                                 self._buffer_overnight()
                             try:
                                 self.feed.preflight(self.smart_api,get_ist_now())
@@ -1216,6 +1216,8 @@ class LivePaperTrader:
             from src.cloud_health import start_monitor
             message = resume(self,self.receipt) if self.receipt else None
             if not self.receipt.get("previous"):
+                if self.book == "E":
+                    self._paper_wait(.01)
                 self._warm_depth(today_date)
             self.health_monitor = start_monitor(self.broker.depth,self)
             if self.health_monitor and isinstance(self.feed,LiveFeed):
@@ -1856,6 +1858,23 @@ class LivePaperTrader:
                                "triggered_at": now.isoformat()}
         return True
 
+    def _latch_buffered_exit(self, slot, pos):
+        if slot not in self.buffered_from or pos.get("pending_exit") or pos.get("closed_record"):
+            return False
+        token = str(pos["contract"]["token"])
+        entry = pd.Timestamp(pos["entry_time"])
+        for stamp,bid in self.broker.depth.since(token,self.buffered_from[slot]):
+            self.buffered_from[slot] = stamp
+            if stamp > entry and self.note_bid(pos,stamp,bid):
+                return True
+        return False
+
+    def latch_transfer_exits(self):
+        # Capture crossings during readiness checks. Only the successor may fill.
+        for slot,pos in self.active_positions.items():
+            if pos and pos.get("entry_order"):
+                self._latch_buffered_exit(slot,pos)
+
     def _check_depth_exit(self, slot, pos, now):
         """Trigger on executable bids and retain unfilled exit intent across restarts."""
         if pos.get("closed_record"):
@@ -1875,13 +1894,8 @@ class LivePaperTrader:
                         pos["pending_exit"] = dict(reason="P3 capital protection", reference=None,
                                                    triggered_at=now.isoformat())
                     self.save_active_positions()
-        if slot in self.buffered_from and not pos.get("pending_exit"):
-            token = str(pos["contract"]["token"])
-            for stamp,bid in self.broker.depth.since(token,self.buffered_from[slot]):
-                self.buffered_from[slot] = stamp
-                if stamp >= pd.Timestamp(pos["entry_time"]) and self.note_bid(pos,stamp,bid):
-                    self.save_active_positions()
-                    break
+        if self._latch_buffered_exit(slot,pos):
+            self.save_active_positions()
         if not pos.get("pending_exit"):
             token = str(pos["contract"]["token"])
             quote = self.broker.depth.snapshot(token, now-timedelta(seconds=config.PAPER_QUOTE_MAX_SECONDS),
