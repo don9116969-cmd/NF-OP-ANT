@@ -1413,6 +1413,8 @@ class LivePaperTrader:
                 pending = [] if self.parallel else None
                 if self.risk:
                     self.risk.refresh(self, get_ist_now())
+                    if decision and isinstance(self.feed,LiveFeed):
+                        self._retry_mark(minute)
                     if self.health_monitor and self.risk.error != getattr(self, "_risk_issue", ""):
                         self.health_monitor.warn(self.risk.error or "✅ Final E risk mark restored")
                         self._risk_issue = self.risk.error
@@ -1842,6 +1844,16 @@ class LivePaperTrader:
             self.broker.depth.subscribe(tokens)
         except Exception as exc:
             print("[PAPER] On-demand subscriptions only:", type(exc).__name__)
+
+    def _retry_mark(self, minute):
+        # Wait for executable depth while still checking exits. Do not extend entry time.
+        for _ in range(24):
+            if not self.risk.error or not any(self.active_positions.get(k) for k in ("p1","p2","p3","p4")):
+                return
+            if (get_ist_now()-minute).total_seconds() >= min(22,config.PAPER_MAX_ENTRY_SECONDS):
+                return
+            self._paper_wait(.25)
+            self.risk.refresh(self,get_ist_now())
 
     def _paper_wait(self, seconds):
         """Keep managing exits between candle polls. Only this loop mutates positions."""

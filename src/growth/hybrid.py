@@ -231,6 +231,8 @@ def sync_futures_candles(
         else:
             if tape:
                 tape.watch(contract["token"],contract["lotsize"])
+                owner = getattr(tape.depth,"depth",None)
+                if owner is not None:owner.watch_priority(contract["token"])
             df_fut = sync_and_update_candles(api, local_file=local_file, tape=tape, **kwargs)
         return df_fut, contract
 
@@ -567,6 +569,7 @@ class Futures:
         self.boundary = None
         self.next_try = 0
         self.lagging = False
+        self.delay_since = None
         self.tape = None
 
     def cycle(self,day):
@@ -578,7 +581,7 @@ class Futures:
                 raise ConnectionError("missing F1 candles")
             now = ist_now()
             cutoff = now.replace(hour=15,minute=25,second=59)
-            self.trader.entries_blocked = bool(self.store.failed)
+            self.trader.entries_blocked = bool(self.store.failed or getattr(self.store,"history_block",False))
             self.trader.process_live_futures_f1(fut,day,min(now,cutoff),contract=contract,df_spot_1m=spot)
             current = snapshot(self.trader)
             held = self.trader.active_positions.get("f1")
@@ -606,13 +609,18 @@ class Futures:
             if self.lagging:
                 self.send(f"F1 caught up through {current['cursor']} IST")
             self.lagging = False
+            self.delay_since = None
             print("F1 processed",current["cursor"])
         except Exception as exc:
-            self.next_try = time.monotonic()+12
-            if not self.lagging:
-                self.send(f"F1 delayed · {type(exc).__name__} · retrying from saved cursor")
-            self.lagging = True
-            print("F1 retry",type(exc).__name__)
+            tick=time.monotonic()
+            if self.delay_since is None:self.delay_since=tick
+            self.next_try=tick+(5 if tick-self.delay_since<15 else 12)
+            reason=str(exc) if str(exc) in ("stale cursor","missing F1 candles","F1 rollover still pending") else type(exc).__name__
+            overdue=(ist_now()-self.boundary).total_seconds()>=25
+            if not self.lagging and (overdue or tick-self.delay_since>=15 or not isinstance(exc,ConnectionError)):
+                self.send(f"F1 delayed · {reason} · retrying from saved cursor")
+                self.lagging=True
+            print("F1 retry",reason)
         self.store.save(state)
 
     def tick(self,state,now):

@@ -86,6 +86,7 @@ class MarketDepth:
         self.socket = None
         self.readers = {}
         self.last_packet = {}
+        self.priority = set()
         self.switches = 0
 
     def start(self, api_key, client, jwt, feed):
@@ -104,6 +105,18 @@ class MarketDepth:
     def subscribe(self, tokens):
         with self.condition:
             self.tokens.update(str(t) for t in tokens if str(t).isdigit())
+
+    def watch_priority(self, token):
+        with self.condition:
+            self.tokens.add(str(token))
+            self.priority.add(str(token))
+
+    def desired(self, lane):
+        # Keep a lightweight independent index and held-contract lane.
+        # If the primary disconnects, promote it to the full universe.
+        if lane and 0 in self.readers:
+            return self.priority.union(self.transfer)
+        return self.tokens
 
     def watch_transfer(self, tokens):
         with self.condition:
@@ -262,12 +275,16 @@ class MarketDepth:
                         self.readers[lane] = ws
                         self.connected.set()
                     subscribed = set()
+                    next_subscription = 0.
                     heartbeat = received = time.monotonic()
                     while not self.stop.is_set():
                         if lane and not self.backup_window(ist_now()):
                             break
-                        with self.condition:
-                            new = self.tokens - subscribed
+                        new = None
+                        if time.monotonic() >= next_subscription:
+                            next_subscription = time.monotonic()+.1
+                            with self.condition:
+                                new = self.desired(lane) - subscribed
                         if new:
                             ws.send(json.dumps({"correlationID": "paperdepth", "action": 1,
                                                 "params": {"mode": 3, "tokenList": [

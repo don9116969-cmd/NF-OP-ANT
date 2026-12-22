@@ -354,6 +354,7 @@ def _resume(trader, state):
         trader.buffered_from[slot] = last
         trader._check_depth_exit(slot,p,ist_now())
     history_problem = getattr(getattr(trader,"feed",None),"history_error",None)
+    trader.handoff_quotes_verified = not gaps
     trader.handoff_verified = not gaps and not history_problem
     detail = "quote gaps in "+",".join(sorted(gaps)) if gaps else "no detected quote gaps"
     if history_problem:

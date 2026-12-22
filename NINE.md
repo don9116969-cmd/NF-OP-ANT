@@ -10,6 +10,10 @@ Use the NF-OP-ANT trading_bot workflow on main with NFOP_NINE=1. Keep TRADING_MO
 - Options entries require valid fresh depth and remain subject to the 60-second limit. Growth and F1 use shared WebSocket packets with a separate candle accumulator and rate-limited history reads for warmup and repair. Monitor BankNIFTY as well as NIFTY. An incomplete scan is unresolved.
 - The account owner stores Final E in active_positions.json, final_e.json and trade_journal.csv, Growth in growth.json and F1 in hybrid_position.json, futures_state.json and futures_journal.csv under data. hybrid_spot.csv is the F1 input history. The turnover and original Final E reports retain their component scope. The old shadow ledger cannot initiate entries.
 
+## Feed recovery
+
+The primary socket carries the full grid. The backup prioritizes indices, tracked positions and F1, and takes the full grid on primary disconnect. Execution still requires a fresh executable book. The history worker can fill missing completed NIFTY index minutes from rate-limited broker history. It cannot invent option prices or replay orders. An incomplete transfer needs the original digest, matching WS overlap and continuous coverage before scans can resume. A damaged checkpoint or an unverified position transfer requires investigation. The watchdog and alerts do not guarantee exchange availability.
+
 ## Cutover after approval
 
 1. Check both repositories for more recent code, pending journal writes, open trades and active runners. Arrange the switch between sessions. Retire the standalone NF-OP trading schedule and its external triggers with the owner's permission. Stop if any competing writer is active.

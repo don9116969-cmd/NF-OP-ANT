@@ -31,6 +31,8 @@ class LiveFeed(CandleFeed):
         self.audit_tokens = {}
         self.failures = {}
         self.history_error = None
+        self.pending_history = None
+        self.repaired = 0
         self.coverage_issue = ""
         self.spot_status = "WS awaiting opening candle"
 
@@ -96,15 +98,20 @@ class LiveFeed(CandleFeed):
         self.center = center
 
     def await_boundary(self, boundary, service):
-        """Retry only the latest seal. Never backfill or block the exit loop."""
+        """Await seal and any background repair while servicing exits."""
         end = boundary-MIN
         stream = self.stream()
         stop = boundary + MIN*0.25
         for _ in range(60):
-            if self.now() >= stop or self.history_error:
+            if self.now() >= stop or (self.history_error and not self.pending_history):
                 break
-            if self.depth.connected.is_set() and stream.signal(SPOT,end):
-                break
+            if not self.history_error and self.depth.connected.is_set() and stream.signal(SPOT,end):
+                if not getattr(self,"repair_enabled",False):
+                    break
+                first=boundary.replace(hour=9,minute=15)
+                with stream.lock:
+                    if all(first+i*MIN in stream.closed[SPOT] for i in range((boundary-first)//MIN)):
+                        break
             service(.25)
 
     def frame(self, now):
@@ -205,6 +212,8 @@ class LiveFeed(CandleFeed):
             opening = datetime.combine(day,time(9,15))
             coverage = set(stream.closed[SPOT]).union(incoming.get(SPOT,{}))
             if any(now-MIN*i not in coverage for i in range(2,(now-opening)//MIN+1)):
+                # Only a verified checkpoint with matching live overlap can retry.
+                self.pending_history = (day, digest, path, set(incoming.get(SPOT,{})))
                 raise ValueError("Incomplete morning spot history")
             for token,rows in incoming.items():
                 for ts,values in rows.items():
@@ -214,6 +223,52 @@ class LiveFeed(CandleFeed):
         self.audit_tokens.update(tokens)
         self.depth.subscribe(set(incoming)-{SPOT})
         self.center = None
+
+    def repair_spot(self, download, now):
+        """Only sealed index gaps. Never replace WS data, option books or past decisions."""
+        from time import monotonic
+        from math import isfinite
+        pending = self.pending_history
+        if self.history_error and not pending:
+            return False
+        first = datetime.combine(now.date(),time(9,15))
+        stop = now.replace(second=0,microsecond=0)
+        if stop <= first or stop.time() >= CLOSE or not self.depth.connected.is_set():
+            return False
+        stream = self.stream()
+        with stream.lock:
+            present = set(stream.closed[SPOT])
+        if pending:
+            if pending[0] != now.date():
+                return False
+            present.update(pending[3])
+        holes = [first+i*MIN for i in range((stop-first)//MIN) if first+i*MIN not in present]
+        if holes:
+            rows = download(SPOT, holes[0], holes[-1], "NSE", monotonic()+2.)
+            valid = {}
+            for ts in holes:
+                if ts not in rows:
+                    continue
+                o,h,l,c,v = rows[ts]
+                if not (all(map(isfinite,(o,h,l,c,v))) and 0<l<=min(o,c)<=max(o,c)<=h and v>=0):
+                    raise ValueError("Invalid spot repair")
+                valid[ts]=(o,h,l,c,v,None)
+            with stream.lock:
+                for ts,bar in valid.items():
+                    if ts not in stream.closed[SPOT]:
+                        stream.closed[SPOT][ts]=bar
+                        stream.totals[SPOT][ts]=0
+                        stream.scale[SPOT]=1
+                        self.repaired += 1
+            if len(valid)!=len(holes):
+                return False
+            print("[WS] Repaired sealed NIFTY minutes",len(valid))
+        if pending:
+            self.restore(*pending[:3])
+            self.pending_history = None
+            self.history_error = None
+            return True
+        return False
 
     def option_audit(self, api, now):
         """Bounded historical comparison. Never feed broker corrections to trading."""

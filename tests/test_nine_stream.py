@@ -153,6 +153,15 @@ class TestStreamRouting(unittest.TestCase):
             self.assertEqual(self.feed.scan(end,"E4")["token"],"2")
         self.assertEqual([c.args[0] for c in self.tape.read.call_args_list],["1","2","2"])
 
+    def test_f1_lagging_history_uses_only_verified_current_open(self):
+        params=dict(symboltoken=SPOT,exchange="NSE",fromdate=str(self.t-MIN),todate=str(self.t))
+        self.tape.read=Mock(return_value={self.t-MIN:(25000.,25000.,25000.,25000.,0.)})
+        with patch("src.growth.tape.ist_now",return_value=self.t+timedelta(seconds=10)):
+            with self.assertRaises(ConnectionError):self.tape.f1(params)
+            self.stream.current_bar=Mock(return_value=(25002.,25003.,25001.,25002.,0.))
+            result=self.tape.f1(params)
+            self.assertEqual(result["data"][-1][1],25002.)
+
     def test_f1_repair_missing_interior_minute_cannot_advance(self):
         self.tape.download = Mock(return_value={self.t:(1.,1.,1.,1.,0.)})
         with self.assertRaises(ConnectionError):

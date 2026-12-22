@@ -169,7 +169,9 @@ def review(feed,spot,events,book):
             lines.append(label+detail)
         except Exception as exc:
             ambiguous.add(slot)
-            lines.append(label+"Unverified · "+type(exc).__name__)
+            reasons = {"Missing historical data","Session mismatch","Missing contract",
+                       "Missing signal minute or OI","Unverified entry liquidity","Incomplete trade path"}
+            lines.append(label+"Unverified · "+(str(exc) if str(exc) in reasons else type(exc).__name__))
     return "\n".join(lines) if len(lines)>3 else None
 
 

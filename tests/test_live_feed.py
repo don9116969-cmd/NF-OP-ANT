@@ -36,6 +36,54 @@ class LiveTests(unittest.TestCase):
             vol = 0 if token==SPOT else base+65*(i+1)
             self.m.observe(token,t,price if i<60 else price+10,vol,t,11000 if i<60 else 10)
 
+    def test_repair_only_completed_holes_and_retain_ws(self):
+        opening=self.now.replace(hour=9,minute=15,second=0)
+        self.now=opening+3*MIN
+        self.minute(SPOT,25000,opening+MIN,65)
+        get=Mock(return_value={opening:(25000,25001,24999,25000,0),
+                               opening+MIN:(1,1,1,1,0),self.now:(1,1,1,1,0)})
+        self.feed.repair_spot(get,self.now)
+        self.assertEqual(get.call_args.args[1:3],(opening,self.now-MIN))
+        self.assertEqual(self.m.signal(SPOT,opening+MIN)[3],25000)
+        self.assertIsNone(self.m.signal(SPOT,self.now))
+        self.assertIsNone(self.m.signal(SPOT,self.now-MIN))
+        self.assertEqual(self.feed.repaired,1)
+        get.return_value={self.now-MIN:(25000,24000,24999,25000,0)}
+        with self.assertRaises(ValueError):self.feed.repair_spot(get,self.now)
+        self.assertIsNone(self.m.signal(SPOT,self.now-MIN))
+
+    def test_gap_recovery_revalidates_handoff(self):
+        t=self.now.replace(hour=9,minute=15,second=0)
+        self.now=t+2*MIN
+        self.minute(SPOT,25000,t+MIN,65)
+        self.minute("42",80,t+MIN,65)
+        check=self.path/"handover.gz"
+        digest=self.feed.export(t.date(),check)
+        self.m.closed["42"].clear()
+        with self.assertRaisesRegex(ValueError,"Incomplete morning"):
+            self.feed.restore(t.date(),digest,check)
+        self.feed.history_error="ValueError"
+        get=Mock(return_value={t:(25000,25001,24999,25000,0)})
+        raw=check.read_bytes()
+        check.write_bytes(b"corrupt")
+        with self.assertRaisesRegex(ValueError,"checksum"):
+            self.feed.repair_spot(get,self.now)
+        self.assertTrue(self.feed.history_error)
+        self.assertIsNone(self.m.signal("42",t+MIN))
+        check.write_bytes(raw)
+        self.assertTrue(self.feed.repair_spot(get,self.now))
+        self.assertIsNone(self.feed.history_error)
+        self.assertEqual(self.m.signal("42",t+MIN)[3],80)
+
+    def test_backup_prioritizes_held_and_promotes(self):
+        self.depth.readers[0]=object()
+        self.depth.subscribe(["100","101"])
+        self.depth.track_open("42")
+        self.depth.watch_priority("43")
+        self.assertEqual(self.depth.desired(1),{"42","43"})
+        self.depth.readers.clear()
+        self.assertEqual(self.depth.desired(1),{"42","43","100","101"})
+
     def test_opening_and_reconnect(self):
         t = self.end.replace(hour=9,minute=15)
         self.minute(SPOT,25000,t)

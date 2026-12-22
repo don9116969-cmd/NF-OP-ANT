@@ -137,7 +137,11 @@ class Nine:
         self.engine.pool=self
         if trader.receipt.get("previous"):
             self.resume_growth(datetime.fromisoformat(trader.receipt["since"]))
-        if (trader.receipt.get("recovery") or getattr(trader.feed,"history_error",None)
+        self.recovering_history = bool(trader.receipt.get("previous") and not trader.receipt.get("recovery")
+            and getattr(trader,"handoff_quotes_verified",False) and getattr(trader.feed,"pending_history",None)
+            and trader.feed.history_error and not self.store.failed)
+        self.store.history_block = self.recovering_history
+        if not self.recovering_history and (trader.receipt.get("recovery") or getattr(trader.feed,"history_error",None)
                 or (trader.receipt.get("previous") and not getattr(trader,"handoff_verified",False))):
             self.store.failed=True
             self.messages.put("⚠️ Unverified takeover · new entries suspended, exits monitored")
@@ -171,7 +175,7 @@ class Nine:
         return bool(self.publisher and self.publisher.is_alive())
 
     def free(self,slot="NIFTY"):
-        if self.store.failed or self.stop.is_set() or paused() or (self.thread.ident is not None and not self.thread.is_alive()):
+        if self.store.failed or self.recovering_history or self.stop.is_set() or paused() or (self.thread.ident is not None and not self.thread.is_alive()):
             return 0.
         return available(self.trader,self.state,slot)
 
@@ -191,6 +195,34 @@ class Nine:
     def start(self):
         self.sender.start()
         self.thread.start()
+        self.repair_thread=Thread(target=self.repair_history,daemon=True)
+        self.repair_thread.start()
+
+    def repair_history(self):
+        from src.data.live_feed import LiveFeed
+        from src.data.history_gate import history
+        import time
+        feed=self.trader.feed
+        if not isinstance(feed,LiveFeed):return
+        feed.repair_enabled=True
+        checked=None
+        while not self.stop.wait(.5):
+            now=ist_now()
+            minute=now.replace(second=0,microsecond=0)
+            if checked==minute or not 5<=now.second<=50 or history.next_at>time.monotonic():
+                continue
+            try:
+                restored=feed.repair_spot(self.engine.feed.download,now)
+                if restored and self.recovering_history and not self.store.failed:
+                    self.trader.handoff_verified=True
+                    self.recovering_history=self.store.history_block=False
+                    monitor=getattr(self.trader,"health_monitor",None)
+                    if monitor:monitor.stats["handoff_verified"]=True
+                    self.messages.put("✅ Handover history verified · future scans resumed")
+                checked=minute
+            except Exception as exc:
+                print("[WS] Spot repair deferred",type(exc).__name__)
+                self.stop.wait(10)
 
     def run(self):
         self.engine.warm(ist_now().date())
@@ -252,6 +284,7 @@ class Nine:
         if self.closed:return
         self.stop.set()
         self.thread.join(timeout=12)
+        if getattr(self,"repair_thread",None):self.repair_thread.join(timeout=5)
         if self.publisher:
             self.publisher.join(timeout=90)
             if self.publisher.is_alive():raise RuntimeError("Publisher stalled")

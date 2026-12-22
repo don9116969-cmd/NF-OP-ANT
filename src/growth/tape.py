@@ -117,6 +117,13 @@ class Tape:
         start,end = [datetime.fromisoformat(params[k]) for k in ("fromdate","todate")]
         rows = self.read(str(params["symboltoken"]), start,end,params["exchange"],
                          partial=end>=ist_now().replace(second=0,microsecond=0))
+        # History sometimes lags by one minute. A validated, calibrated
+        # stream can supply the current open, never a made-up prior bar.
+        token=str(params["symboltoken"])
+        if end not in rows and end==ist_now().replace(second=0,microsecond=0):
+            live=self.stream.current_bar(token,end)
+            if live:
+                rows[end]=(*live[:4],float(live[4])/self.lots.get(token,1))
         if end not in rows:
             raise ConnectionError("missing F1 boundary")
         left = max(start,end.replace(hour=9,minute=15))

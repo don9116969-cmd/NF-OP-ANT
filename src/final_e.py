@@ -144,7 +144,9 @@ class FinalE:
             self.observe(now, round(realized, 2), floating, exits)
             self.booked_pnl = round(booked, 2)
         except Exception as exc:
-            self.error += " · " + type(exc).__name__
+            safe = {"Missing live book","stale or future quote","empty or crossed book",
+                    "Unsettled exit","invalid depth","duplicate price levels","Missing journal exit"}
+            self.error += " · " + (str(exc) if str(exc) in safe else type(exc).__name__)
         return self.reason()
 
     def reason(self):
