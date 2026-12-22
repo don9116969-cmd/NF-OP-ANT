@@ -1,0 +1,79 @@
+name: Nine strategy daily paper reconciliation
+run-name: Paper reconciliation · all nine
+on:
+  schedule:
+    - cron: '18 10 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: nine-after-close
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main' && github.repository == 'don9116969-cmd/NF-OP-ANT'
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    env:
+      TZ: Asia/Kolkata
+      TRADING_MODE: PAPER
+      ALLOW_REAL_ORDERS: '0'
+      NFOP_NINE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Check trading day and previous delivery
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          from datetime import datetime
+          import os
+          from src.utils.market_calendar import is_trading_day
+          now=datetime.now()
+          due=is_trading_day(now.date()) and now.strftime("%H:%M") >= "15:35"
+          if due:
+              import subprocess
+              name="nine-reconciled-"+str(now.date())
+              found=subprocess.check_output(["gh","api","repos/"+os.environ["GITHUB_REPOSITORY"]+"/actions/artifacts?name="+name,"--jq",".total_count"],text=True)
+              due=int(found)==0
+          print("Reconciliation due",due)
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:print("due="+str(due).lower(),file=f)
+          PY
+      - if: steps.due.outputs.due == 'true'
+        run: |
+          pip install -r requirements.txt
+          git config user.name "Nifty Bot Cloud Runner"
+          git config user.email "bot@github-actions.internal"
+      - name: Reconcile real candles and send Telegram report
+        if: steps.due.outputs.due == 'true'
+        timeout-minutes: 25
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+          ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
+          ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD || secrets.ANGEI_PASSWORD }}
+          ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python -m src.reconcile
+          echo "DAY=$(date +%F)" >> "$GITHUB_ENV"
+      - if: success() && steps.due.outputs.due == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nine-reconciled-${{ env.DAY }}
+          path: reconciliation.txt
+          if-no-files-found: error
+          retention-days: 60

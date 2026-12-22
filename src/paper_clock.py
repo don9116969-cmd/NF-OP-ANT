@@ -53,7 +53,10 @@ def run(phase, day, mode):
         if phase == "afternoon":
             dispatch("trading_bot.yml",verify_only="false")
         elif phase == "close":
-            dispatch("paper_health.yml",closing_report="true")
+            try:
+                dispatch("paper_health.yml",closing_report="true")
+            finally:
+                dispatch("reconcile.yml")
 
 
 if __name__ == "__main__":
