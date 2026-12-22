@@ -44,6 +44,21 @@ class GrowthTests(unittest.TestCase):
         self.e.enter(self.clock)
         return self.b["positions"].get("BN1")
 
+    def test_repair_interior_gap_after_restart(self):
+        p=self.enter()
+        t=self.end+MIN
+        rows={t:(400,400,400,400,30),t+2*MIN:(400,405,390,400,30)}
+        self.assertTrue(self.e.apply("34",rows,{},t+2*MIN))
+        self.assertIn("gap_anchor",p)
+        self.e.store.save(self.e.state,True)
+        self.restart()
+        p=self.b["positions"]["BN1"]
+        rows[t+MIN]=(400,520,380,490,30)
+        self.assertFalse(self.e.apply("34",rows,{},t+2*MIN))
+        self.assertNotIn("gap_anchor",p)
+        self.assertTrue(p["pending"])
+        self.assertIn("BN1",self.b["positions"])
+
     def test_depth_sweep(self):
         self.assertEqual(sweep([(10,3),(12,5)],6),66)
         self.assertIsNone(sweep([(10,3)],4))

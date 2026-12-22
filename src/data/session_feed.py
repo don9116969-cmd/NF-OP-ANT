@@ -427,7 +427,17 @@ class CandleFeed:
                     if result is not None:
                         rows[k] = result
         missing = [k for k in strikes if k not in rows and k not in screened]
-        if (stream and generation != stream.generation) or (live and not self.depth.connected.is_set()):
+        repair = getattr(self,"grid_repair",None)
+        if (live and missing and repair and all(k in valid for k in missing)
+                and not self.history_error and self.depth.connected.is_set()
+                and generation == stream.generation and self.now() < deadline):
+            repaired, excluded = repair(contracts,missing,start,end,deadline,floor,budget)
+            rows.update(repaired)
+            screened.extend(excluded)
+            self.scan["repaired_strikes"] = sorted(repaired)
+            self.scan["history_screened"] = excluded
+            missing = [k for k in missing if k not in rows and k not in screened]
+        if (stream and generation != stream.generation) or (live and (self.history_error or not self.depth.connected.is_set())):
             missing = list(strikes)
         if stream:
             self.scan["ws_state"] = stream.summary()

@@ -145,6 +145,12 @@ class Nine:
         self.engine.pool=self
         from src.data.held_bars import HeldBars
         trader.held_bars=HeldBars(trader.broker.depth.minutes)
+        from src.data.live_feed import LiveFeed
+        from src.data.grid_repair import GridRepair
+        if isinstance(trader.feed,LiveFeed):
+            trader.feed.sleep=trader._paper_wait
+            trader.feed.grid_repair=GridRepair(trader.feed,self.engine.feed.download,
+                                               getattr(trader.smart_api,"getOIData",None),trader._paper_wait)
         if trader.receipt.get("previous"):
             self.resume_growth(datetime.fromisoformat(trader.receipt["since"]))
         self.recovering_history = bool(trader.receipt.get("previous") and not trader.receipt.get("recovery")

@@ -131,6 +131,31 @@ class LiveTests(unittest.TestCase):
         self.now = self.now.replace(second=56)
         self.assertIsNone(self.select())
 
+    def test_repair_signal_only_with_exact_oi_and_deadline(self):
+        from src.data.grid_repair import GridRepair
+        for k in range(25500,26100,50):
+            self.minute(str(k),160,self.end,65)
+        read = Mock(return_value={self.end:(80,82,79,81,2)})
+        self.feed.grid_repair = GridRepair(self.feed,read,None,self.feed.sleep)
+        self.assertIsNone(self.select())
+        with patch.object(self.depth,"signal_oi",return_value=11000):
+            self.assertEqual(self.select()["strike"],26100)
+            self.assertEqual(self.feed.scan["repaired_strikes"],[26100])
+            def late(*args):
+                self.now = self.now.replace(second=59)
+                return read.return_value
+            read.side_effect=late
+            self.assertIsNone(self.select())
+
+    def test_repair_refuses_partial_vwap(self):
+        from src.data.grid_repair import GridRepair
+        read=Mock(return_value={self.end:(80,82,79,81,2)})
+        repair=GridRepair(self.feed,read,None,self.feed.sleep)
+        with patch.object(self.depth,"signal_oi",return_value=11000):
+            self.assertEqual(repair({42:dict(token="42",lotsize=65,symbol="TEST")},
+                                    [42],self.end.replace(hour=9,minute=15),self.end,
+                                    self.now+MIN,25,6000),({},[]))
+
     def test_missing_grid(self):
         self.minute("26100",81,self.end,65)
         self.assertIsNone(self.select())

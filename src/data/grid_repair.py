@@ -1,0 +1,88 @@
+"""Bounded read-only repair for missing completed Final E strike candles."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import time, timedelta
+from math import isfinite
+from time import monotonic
+
+import pandas as pd
+
+from src.data.history_gate import history
+from src.data.session_feed import nfo_quantity
+
+MIN = timedelta(minutes=1)
+
+
+class GridRepair:
+    def __init__(self, feed, download, fetch_oi, service):
+        self.feed, self.download = feed, download
+        self.fetch_oi, self.service = fetch_oi, service
+
+    def signal_oi(self, token, end, limit):
+        value = self.feed.depth.signal_oi(token, end)
+        if value is not None or self.fetch_oi is None:
+            return value
+        params = dict(exchange="NFO", symboltoken=token, interval="ONE_MINUTE",
+                      fromdate=(end-MIN).strftime("%Y-%m-%d %H:%M"),
+                      todate=end.strftime("%Y-%m-%d %H:%M"))
+        result = history.read(self.fetch_oi, params, attempts=1, deadline=limit)
+        values = []
+        if result and result.get("status"):
+            for item in result["data"]:
+                ts = pd.Timestamp(item["time"])
+                if ts.tzinfo:
+                    ts = ts.tz_convert("Asia/Kolkata").tz_localize(None)
+                if ts == end:
+                    values.append(float(item["oi"]))
+        return values[0] if len(values) == 1 else None
+
+    def read(self, contracts, missing, start, end, limit, floor, budget):
+        rows, screened = {}, []
+        stream = self.feed.stream()
+        for k in missing:
+            if monotonic() >= limit:
+                break
+            contract = contracts[k]
+            token = str(contract["token"])
+            try:
+                data = self.download(token, start, end, "NFO", limit)
+                if end not in data:
+                    continue
+                frame = pd.DataFrame.from_dict(
+                    {t:r for t,r in data.items() if start <= t <= end}, orient="index",
+                    columns=["open","high","low","close","volume"]).sort_index()
+                frame.index.name = "timestamp"
+                frame["volume"] = nfo_quantity(frame["volume"], contract)
+                price = frame.at[end,"close"]
+                if (not frame.at[end,"volume"] or price < floor or
+                        (budget and price * int(contract["lotsize"]) > budget)):
+                    screened.append(k)
+                    continue
+                if start.time() == time(9,15):
+                    with stream.lock:
+                        total = stream.totals.get(token,{}).get(end)
+                    if total is None:
+                        if not pd.date_range(start,end,freq="min").isin(frame.index).all():
+                            continue
+                    elif frame.volume.sum() != total:
+                        continue
+                oi = self.signal_oi(token, end, limit)
+                if oi is None or not isfinite(oi) or oi < 0:
+                    continue
+                frame.loc[end,"oi"] = oi
+                rows[k] = (frame, contract["symbol"], "Completed NFO history", contract)
+            except Exception as exc:
+                print("[Grid repair]", token, type(exc).__name__)
+        return rows, screened
+
+    def __call__(self, contracts, missing, start, end, deadline, floor, budget):
+        limit = monotonic() + (deadline-self.feed.now()).total_seconds()
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            job = pool.submit(self.read, contracts, missing, start, end, limit, floor, budget)
+            while not job.done() and monotonic() < limit:
+                self.service(.1)
+            if job.done() and monotonic() < limit:
+                return job.result()
+            return {}, []
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)

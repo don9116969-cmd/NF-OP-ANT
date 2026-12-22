@@ -2113,6 +2113,9 @@ class LivePaperTrader:
 
         if new_pos is None:
             return
+        # Exit monitoring continues while a missing strike is repaired.
+        if slot_key == "p2" and self.book in ("B","E") and self.swing_exit_day == today_date:
+            return "Pause after P2/P3 exit today"
 
         if eff_lag is not None:
             lag = pd.Timestamp(ist_now).tz_localize(None) - pd.Timestamp(new_pos["entry_time"]).tz_localize(None)

@@ -136,6 +136,13 @@ class TestStreamRouting(unittest.TestCase):
             self.feed.prepare_bank(end+3*MIN,end)
             self.assertEqual(self.feed.anchors["59936",opening+359*MIN],data)
 
+    def test_held_retry_reloads_interior_gap(self):
+        end=self.t
+        r=(300.,300.,300.,300.,1.)
+        self.tape.read=Mock(side_effect=[{end:r},{end-MIN:r,end:r}])
+        self.assertEqual(len(self.feed.completed("1",end-MIN,end,False)[0]),1)
+        self.assertEqual(len(self.feed.completed("1",end-MIN,end,False)[0]),2)
+
     def test_bank_cold_retry_keeps_finished_strikes(self):
         end = self.t.replace(hour=14,minute=54)
         opening = end.replace(hour=9,minute=15)

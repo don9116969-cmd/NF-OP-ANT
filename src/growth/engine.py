@@ -49,6 +49,23 @@ def buy(b,c,quote,now,free=None):
         return p
 
 
+def replay_start(p):
+    base=p.get("gap_anchor",p)
+    return datetime.fromisoformat(base["last"])+MIN if base["last"] else datetime.fromisoformat(p["entry"])
+
+
+def missing_minute(start,end,rows):
+    t=start
+    while t<=end:
+        if minute(t)>=375:
+            t=datetime.combine(get_next_trading_day(t.date()),datetime.min.time()).replace(hour=9,minute=15)
+        elif t not in rows:
+            return t
+        else:
+            t+=MIN
+    return None
+
+
 class Engine:
     def __init__(self,state,store,send,api,depth):
         self.state,self.store,self.send = state,store,send
@@ -195,12 +212,26 @@ class Engine:
             self.send(f"🏁 {name} · {p['reason']} · net ₹{p['net']:+,.2f}\n"
                       f"{p['symbol']} ×{p['lots']} · ₹{p['ep']:.2f} → ₹{xp:.2f}")
 
-    def apply(self,token,rows,crosses):
+    def apply(self,token,rows,crosses,end=None):
+        incomplete=False
         for key,slot,p in self.open():
             if p["token"]!=token or p["pending"]:
                 continue
-            old = p["stop"]
-            for t,(o,h,l,c,v) in rows.items():
+            old,old_state = p["stop"],p["state"]
+            if end is not None:
+                start=replay_start(p)
+                gap=missing_minute(start,end,rows)
+                if gap:
+                    incomplete=True
+                    if "gap_anchor" not in p:
+                        fields=("last","stop","state","bars","peak","mae","dip","recovered")
+                        p["gap_anchor"]={k:p[k] for k in fields}
+                        self.notify("bar-gap"+p["fill"],f"⚠️ {slot} · missing {stamp(gap)} · retrying history, live stops active")
+                    # Keep newer live protection while the missing interval is fetched.
+                elif "gap_anchor" in p:
+                    p.update(p.pop("gap_anchor"))
+                    if key=="growth":self.send(f"✅ {slot} · held candle history restored")
+            for t,(o,h,l,c,v) in sorted(rows.items()):
                 ts = stamp(t)
                 if ts<p["entry"] or ts<=p["last"] or v<=0:
                     continue
@@ -216,9 +247,14 @@ class Engine:
                 if p["pending"]:
                     self.order_exit(key,p,p["pending"],c,ist_now())
                     break
+            # History repair can tighten a stop, never loosen live protection.
+            if p["stop"]<old:
+                p["stop"],p["state"]=old,old_state
             if p["stop"]>old and key=="growth":
                 self.send(f"{slot} · {p['state']} ₹{old:.2f} → ₹{p['stop']:.2f}\n"+describe(p))
             self.store.save(self.state,p["stop"]>old or p["bars"]%15==1)
+
+        return incomplete
 
     def process(self,now):
         end = now.replace(second=0,microsecond=0)-MIN
@@ -248,8 +284,10 @@ class Engine:
                 continue
             if kind=="bars":
                 rows,crosses = result
-                self.apply(token,rows,crosses)
-                if t in rows or minute(t)>=375:
+                incomplete=self.apply(token,rows,crosses,t)
+                if incomplete:
+                    self.retry[tag]=now+timedelta(seconds=12)
+                elif t in rows or minute(t)>=375:
                     self.processed[token] = t
                 else:
                     self.retry[tag] = now+timedelta(seconds=4)
@@ -279,7 +317,8 @@ class Engine:
             if (p["pending"] or self.processed.get(token)==end or self.retry.get(tag,now)>now
                     or any(j[:2]==tag[:2] for j in self.jobs)):
                 continue
-            start = datetime.fromisoformat(p["last"])+MIN if p["last"] else datetime.fromisoformat(p["entry"])
+            held=[q for _,_,q in self.open() if q["token"]==token and not q["pending"]]
+            start=min(map(replay_start,held))
             if start<=end:
                 self.jobs[tag] = self.worker.submit(self.feed.completed,token,start,end,slot=="NIFTY")
 

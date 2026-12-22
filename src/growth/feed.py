@@ -301,7 +301,12 @@ class Feed:
                 return min(eligible,key=lambda x:(-x["v"],x["strike"]))
 
     def completed(self,token,start,end,nifty):
+        # A sparse strike snapshot may suffice for ranking but must never
+        # pin a hole in the held-position replay on a same-minute retry.
+        key = ("NFO",token,start,end)
+        self.cache.pop(key,None)
         bars = self.candles(token,start,end)
+        self.cache.pop(key,None)
         if end not in bars and ist_now()<end+MIN+timedelta(seconds=12):
             raise ValueError("candle not published")
         # Opposite signals only become actionable at a completed clock boundary.
