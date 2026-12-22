@@ -1,0 +1,109 @@
+"""Regression fixture: Angel One 63990 on 2026-12-22, volumes in broker lots."""
+import json
+import unittest
+from datetime import datetime,timedelta
+from unittest.mock import Mock, patch
+
+from src.data.held_bars import HeldBars
+from src.data.stream_minutes import StreamMinutes
+
+FIRST=datetime(2026,12,22,9,31)
+MIN=timedelta(minutes=1)
+BARS=[
+    (108.4,112.65,107.35,112.6,792),
+    (112.9,114.75,109.55,111.85,528),
+    (111.8,117.45,111.45,114.55,723),
+    (114.85,115.2,104.3,104.8,437),
+    (104.,107.6,97.85,107.6,620)
+]
+
+
+class HeldTests(unittest.TestCase):
+    def setUp(self):
+        self.stream=StreamMinutes(live=True)
+        self.cache=HeldBars(self.stream)
+        self.pos=dict(entry_time="2026-12-21 15:00:30",entry_p=82.9,lot_size=65,
+                      last_checked_ts="2026-12-22 09:30:00",last_session_day="2026-12-22",
+                      entry_order={"filled_qty":65},entry_bar_evaluated=True,contract=dict(token="63990"),
+                      sl_p=63.,tp_p=145.08,trail_trigger_pct=.35,trail_floor_pct=.2,
+                      trail_giveback_pct=.22,trail_armed=False,peak_p=82.9,hold_days_elapsed=1,
+                      max_hold_days=3,expiry_date="2026-12-29",strategy_name="P3",
+                      slot_key="p3",opt_type="PE",strike=25350)
+        self.rows={FIRST+i*MIN:r for i,r in enumerate(BARS)}
+
+    def test_recovered_high_arms_then_only_completed_low_triggers(self):
+        read=Mock(return_value=self.rows)
+        t=FIRST+MIN
+        self.cache.repair(self.pos,t,read)
+        self.assertEqual(read.call_args.args[1:3],(FIRST,FIRST))
+        self.assertTrue(self.cache.advance(self.pos,t))
+        self.assertTrue(self.pos["trail_armed"])
+        self.assertEqual(self.pos["peak_p"],112.65)
+        self.assertNotIn("pending_exit",self.pos)
+        self.assertFalse(self.stream.closed["63990"])
+        t=FIRST+4*MIN
+        self.cache.repair(self.pos,t,read)
+        self.cache.advance(self.pos,t)
+        self.assertEqual(self.pos["peak_p"],117.45)
+        self.assertNotIn("pending_exit",self.pos)
+        t+=MIN+timedelta(seconds=3)
+        self.cache.repair(self.pos,t,read)
+        self.cache.advance(self.pos,t)
+        pending=self.pos["pending_exit"]
+        self.assertEqual(pending["reason"],"Trail Stop Hit")
+        self.assertEqual(pending["triggered_at"],"2026-12-22T09:36:03")
+        self.assertEqual(pending["candle"],"2026-12-22 09:35:00")
+        self.assertIsNone(pending["reference"])
+        self.assertNotIn("closed_record",self.pos)
+
+    def test_late_hole_survives_newer_bar_and_restart(self):
+        now=FIRST+5*MIN
+        self.stream.closed["63990"][FIRST+4*MIN]=(*BARS[4][:4],40300,474955)
+        self.cache.advance(self.pos,now)
+        self.assertIn("exit_gap_anchor",self.pos)
+        restored=json.loads(json.dumps(self.pos))
+        new=HeldBars(self.stream)
+        new.repair(restored,now,Mock(return_value=self.rows))
+        new.advance(restored,now)
+        self.assertEqual(restored["pending_exit"]["reason"],"Trail Stop Hit")
+        self.assertNotIn("exit_gap_anchor",restored)
+
+    def test_no_retroactive_stop_on_trigger_bar_or_pre_entry_data(self):
+        self.pos["entry_time"]="2026-12-22 09:34:30"
+        self.pos["last_checked_ts"]=self.pos["entry_time"]
+        self.cache.repair(self.pos,FIRST+5*MIN,Mock(return_value=self.rows))
+        self.cache.advance(self.pos,FIRST+5*MIN)
+        self.assertFalse(self.pos["trail_armed"])
+        self.assertNotIn("pending_exit",self.pos)
+
+    def test_live_recovery_waits_for_new_book_and_preserves_pending_exit(self):
+        from live_paper_trader import LivePaperTrader
+        from src.paper_execution import PaperBroker
+        trader=LivePaperTrader.__new__(LivePaperTrader)
+        trader.held_bars=self.cache
+        trader.buffered_from={}
+        trader.health_monitor=trader.nine=None
+        trader.save_active_positions=Mock()
+        trader._finish_portfolio_exit=Mock()
+        self.pos.update(book="E",symbol="NIFTY29DEC2625350PE",deadline="2026-12-24T15:15:00")
+        self.pos["contract"].update(symbol=self.pos["symbol"],lotsize=65)
+        now=FIRST+5*MIN
+        self.cache.repair(self.pos,now,Mock(return_value=self.rows))
+        depth=Mock()
+        depth.snapshot.return_value=None
+        trader.broker=PaperBroker(depth,lambda:now,Mock())
+        with patch("src.paper_execution.audit") as audit:
+            self.assertTrue(trader._check_depth_exit("p3",self.pos,now))
+            self.assertEqual(audit.call_args.args[0]["trigger_candle"],"2026-12-22 09:35:00")
+            self.assertEqual(audit.call_args.args[0]["status"],"REJECTED")
+        self.assertIn("pending_exit",self.pos)
+        trader._finish_portfolio_exit.assert_not_called()
+
+    def test_wide_opening_bar_needs_verified_oi(self):
+        self.pos["last_checked_ts"]="2026-12-21 15:28:00"
+        t=FIRST.replace(minute=15)
+        read=Mock(return_value={t:(80.55,90.15,69.05,70.35,1130)})
+        self.assertEqual(self.cache.repair(self.pos,t+MIN,read),1)
+        oi=Mock(return_value={"status":True,"data":[dict(time=t.isoformat()+"+05:30",oi=455455)]})
+        self.assertEqual(self.cache.repair(self.pos,t+MIN,read,oi),0)
+        self.assertEqual(self.cache.recovered["63990",t][-2:],(73450,455455))

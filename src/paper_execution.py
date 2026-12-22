@@ -115,6 +115,8 @@ class PaperBroker:
         if not buying:
             pending = pos.get("pending_exit") or {}
             order.update(triggered_at=pending.get("triggered_at"), trigger_reason=pending.get("reason"))
+            if pending.get("candle"):
+                order["trigger_candle"]=pending["candle"]
         audit(order)
         try:
             if side not in ("BUY", "SELL") or not token.isdigit() or contract.get("exch_seg","NFO") != "NFO":

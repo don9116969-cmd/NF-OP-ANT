@@ -1945,8 +1945,14 @@ class LivePaperTrader:
                 except ValueError:
                     pass
             if not self.note_bid(pos,now,bid):
-                return False
-            self.save_active_positions()
+                held=getattr(self,"held_bars",None)
+                if not held or not held.advance(pos,now):
+                    return False
+                self.save_active_positions()
+                if not pos.get("pending_exit"):
+                    return False
+            else:
+                self.save_active_positions()
         if now < datetime.fromisoformat(pos.get("retry_at", "2000-01-01")):
             return True
         pending = pos["pending_exit"]
@@ -2014,6 +2020,10 @@ class LivePaperTrader:
             if not self.broker:
                 return
             if self._check_depth_exit(slot_key, pos, get_ist_now()):
+                return
+            # Unified positions already process completed candles on the fast
+            # exit loop. A second pass would skip gaps or advance stops twice.
+            if getattr(self,"held_bars",None) is not None:
                 return
         if pos is not None:
             k_str = int(pos["strike"])

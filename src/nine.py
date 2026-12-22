@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from queue import Queue
 from threading import Event, RLock, Thread
-from datetime import datetime
+from datetime import datetime, timedelta
 from config import config
 from src.paper_execution import paper_only, paused
 from src.data.paper_depth import ist_now
@@ -143,6 +143,8 @@ class Nine:
         reader=SimpleNamespace(getCandleData=trader.smart_api.getCandleData,ltpData=trader.smart_api.ltpData)
         self.engine=Engine(self.state,self.store,self.messages.put,reader,GrowthDepth(trader.broker.depth))
         self.engine.pool=self
+        from src.data.held_bars import HeldBars
+        trader.held_bars=HeldBars(trader.broker.depth.minutes)
         if trader.receipt.get("previous"):
             self.resume_growth(datetime.fromisoformat(trader.receipt["since"]))
         self.recovering_history = bool(trader.receipt.get("previous") and not trader.receipt.get("recovery")
@@ -214,9 +216,35 @@ class Nine:
         if not isinstance(feed,LiveFeed):return
         feed.repair_enabled=True
         checked=None
+        attempts={}
+        warned=set()
         while not self.stop.wait(.5):
             now=ist_now()
             minute=now.replace(second=0,microsecond=0)
+            if now.second>=3 and history.next_at<=time.monotonic():
+                for slot in ("p3","p2","p1","p4"):
+                    pos=self.trader.active_positions.get(slot)
+                    if not pos or pos.get("pending_exit") or pos.get("closed_record"):
+                        continue
+                    key=(slot,pos["entry_time"])
+                    if now<attempts.get(key,datetime.min):continue
+                    try:
+                        missing=self.trader.held_bars.repair(dict(pos),now,self.engine.feed.download,
+                                                             getattr(self.trader.smart_api,"getOIData",None))
+                    except Exception as exc:
+                        print("[Held] Repair deferred",slot,type(exc).__name__)
+                        missing=True
+                    if missing:
+                        attempts[key]=now+timedelta(seconds=15)
+                        if key not in warned:
+                            warned.add(key)
+                            self.messages.put(f"⚠️ {slot.upper()} · option history gap · retrying, live stops active")
+                    else:
+                        attempts[key]=minute+timedelta(minutes=1)
+                        if key in warned:
+                            warned.remove(key)
+                            self.messages.put(f"✅ {slot.upper()} · option history restored")
+                    if self.stop.is_set() or history.next_at>time.monotonic():break
             if checked==minute or not 5<=now.second<=50 or history.next_at>time.monotonic():
                 continue
             try:
