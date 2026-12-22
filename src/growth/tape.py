@@ -126,8 +126,13 @@ class Tape:
                 rows[end]=(*live[:4],float(live[4])/self.lots.get(token,1))
         if end not in rows:
             raise ConnectionError("missing F1 boundary")
-        left = max(start,end.replace(hour=9,minute=15))
+        # A next-day open alone must never hide a missing previous close.
+        from src.utils.market_calendar import get_next_trading_day
+        left = max(start,start.replace(hour=9,minute=15))
         while left<=end:
+            if left.hour*60+left.minute>=930:
+                left=datetime.combine(get_next_trading_day(left.date()),datetime.min.time()).replace(hour=9,minute=15)
+                continue
             if left not in rows:
                 raise ConnectionError("incomplete F1 interval")
             left += MIN

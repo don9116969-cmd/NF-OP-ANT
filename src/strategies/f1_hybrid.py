@@ -88,8 +88,12 @@ def step_hybrid_f1(df_fut_1m, active_pos, last_1m_ts, last_15m_ts, now_dt,
         if ts.date() != cursor.date() and ts.time() != time(9, 15):
             raise ValueError(f"Missing F1 session open on {ts.date()}")
         if ts.time() == time(9, 15):
+            if pos and cursor.date()!=ts.date():
+                from src.utils.market_calendar import get_next_trading_day
+                if cursor.time()<time(15,25) or get_next_trading_day(cursor.date())!=ts.date():
+                    raise ValueError("F1 incomplete prior session")
             prior = five.index[five.index < ts]
-            if prior.empty:
+            if prior.empty or (pos and prior[-1].date()!=cursor.date()):
                 if pos:
                     raise ValueError("F1 missing overnight spot history")
                 last_1m_ts = ts.to_pydatetime()

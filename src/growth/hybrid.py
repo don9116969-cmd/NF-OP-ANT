@@ -136,7 +136,14 @@ def sync_and_update_candles(
         # Re-read the prior decision interval to repair incomplete overlap bars.
         from_dt = last_dt - timedelta(minutes=15 if refresh_overlap and tape is None else 0)
 
-    if api and (now - last_dt if last_dt is not None else timedelta(days=1)) >= timedelta(minutes=1):
+    if tape and last_dt is not None:
+        # Retry both legs from the last *processed* boundary. A successful
+        # spot download can run ahead of a failed futures request or vice versa.
+        saved = load_futures_state().get("last_1m_bar")
+        if saved:
+            from_dt = min(from_dt,datetime.fromisoformat(saved))
+
+    if api and (now - from_dt) >= timedelta(minutes=1):
         label = instrument_name or ("BankNIFTY" if symbol_token == "99926009" else "NIFTY 50")
         to_str = now.strftime("%Y-%m-%d %H:%M")
 
@@ -203,10 +210,22 @@ def sync_futures_candles(
     """
     now_ist = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).replace(tzinfo=None)
     ref_date = target_date or now_ist.date()
-    contract = get_active_futures_contract(ref_date, "NIFTY", exclude_expiry_today=exclude_expiry_today)
-
     from src.utils.journal_manager import load_futures_state, save_futures_state
     f_state = load_futures_state()
+    contract = None
+    if tape and not exclude_expiry_today:
+        # A master refresh must not delay monitoring an already-held contract.
+        held = json.loads(POSITION.read_bytes()).get("f1") or {}
+        saved = held.get("contract") or {}
+        if (held.get("hybrid_165") and saved.get("symbol")==held.get("symbol")==f_state.get("active_symbol")
+                and str(saved.get("token","")).isdigit()
+                and str(saved["token"])==str(f_state.get("active_token"))
+                and saved.get("expiry_date")==f_state.get("expiry_date")
+                and str(saved.get("expiry_date") or "")>str(ref_date)
+                and int(saved.get("lotsize",0))==int(held.get("lot_size",0))>0):
+            contract = dict(saved,expiry_date=date.fromisoformat(saved["expiry_date"]))
+    if not contract:
+        contract = get_active_futures_contract(ref_date, "NIFTY", exclude_expiry_today=exclude_expiry_today)
 
     if contract and str(contract["expiry_date"])[:10] == str(ref_date) and str(f_state.get("expiry_date", ""))[:10] > str(ref_date):
         contract = get_active_futures_contract(ref_date, "NIFTY", exclude_expiry_today=True)

@@ -25,9 +25,17 @@ def enabled():
     return os.getenv("NFOP_NINE") == "1"
 
 
+def f1_tokens(position):
+    if not position:return set()
+    token=str(position["contract"]["token"])
+    if not token.isdigit():raise ValueError("Invalid held F1 token")
+    return {token}
+
+
 def tokens():
     state=load()
-    return {str(p["token"]) for k in ("growth","shadow") for p in state[k]["positions"].values()}
+    held=json.loads(Path("data/hybrid_position.json").read_bytes()).get("f1")
+    return f1_tokens(held) | {str(p["token"]) for k in ("growth","shadow") for p in state[k]["positions"].values()}
 
 
 def available(trader,state,slot="NIFTY"):

@@ -317,6 +317,32 @@ class UnifiedTests(unittest.TestCase):
         self.addCleanup(u.engine.worker.shutdown)
         return u
 
+    def test_held_f1_must_be_fresh_at_handoff_and_start(self):
+        from src.nine import tokens
+        from src.paper_handoff import account_tokens,fresh
+        from src.growth import hybrid as h
+        held=json.loads(h.POSITION.read_bytes())
+        held["f1"]["contract"]=dict(symbol="TESTFUT",token="58875",lotsize=65,expiry_date="2026-12-29")
+        h.POSITION.write_text(json.dumps(held))
+        f=Path("data/futures_state.json")
+        f.write_text(json.dumps(dict(json.loads(f.read_bytes()),active_token="58875",expiry_date="2026-12-29")))
+        self.trader.active_positions={}
+        self.trader.nine=self.owner()
+        required=account_tokens(self.trader)
+        self.assertEqual(tokens(),{"58875"})
+        self.assertEqual(required,tokens())
+        self.depth.connected.set()
+        def quote(token):return Depth(token,self.now,((25000.,65),),((25001.,65),),"WS")
+        self.depth.latest["123"]=quote("123")
+        self.assertFalse(fresh(self.depth,required,self.now))
+        self.depth.latest["58875"]=quote("58875")
+        self.assertTrue(fresh(self.depth,required,self.now))
+        with patch.object(h,"get_active_futures_contract",side_effect=AssertionError("master")), patch.object(h,"sync_and_update_candles"):
+            tape=Mock()
+            _,contract=h.sync_futures_candles(Mock(),self.now.date(),tape=tape)
+            self.assertEqual(contract["token"],"58875")
+            tape.watch.assert_called_once_with("58875",65)
+
     def test_late_f1_boundary_and_health(self):
         u=self.owner()
         u.thread=Mock()

@@ -131,6 +131,13 @@ class Hybrid165Tests(unittest.TestCase):
         trader.on_futures_exit.assert_called_once()
         self.assertEqual(state["last_1m_bar"], now.isoformat())
 
+    def test_open_cannot_skip_unprocessed_previous_boundaries(self):
+        dates=list(pd.date_range("2026-12-22 15:01",periods=5,freq="min"))+[pd.Timestamp("2026-12-23 09:15")]
+        spot=self.spot.iloc[:6].assign(timestamp=dates)
+        held=dict(self.pos,entry_time=pd.Timestamp("2026-12-21 10:30"))
+        with self.assertRaisesRegex(ValueError,"incomplete prior session"):
+            step_hybrid_f1(spot,held,pd.Timestamp("2026-12-22 15:05"),None,dates[-1],self.contract,spot,350000)
+
     def test_overnight_last_bar_exits_at_next_session_open(self):
         spot = self.spot.iloc[:6].copy()
         spot["timestamp"] = list(pd.date_range("2026-12-29 15:25", periods=5, freq="min")) + [

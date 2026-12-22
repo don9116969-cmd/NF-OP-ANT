@@ -162,6 +162,17 @@ class TestStreamRouting(unittest.TestCase):
             result=self.tape.f1(params)
             self.assertEqual(result["data"][-1][1],25002.)
 
+    def test_overnight_history_requires_the_previous_close(self):
+        start=datetime(2026,12,22,15,28)
+        end=datetime(2026,12,23,9,15)
+        rows={t:(25000.,25000.,25000.,25000.,0.) for t in (start,end)}
+        self.tape.read=Mock(return_value=rows)
+        params=dict(symboltoken=SPOT,exchange="NSE",fromdate=str(start),todate=str(end))
+        with self.assertRaisesRegex(ConnectionError,"incomplete F1 interval"):
+            self.tape.f1(params)
+        rows[start+MIN]=rows[start]
+        self.assertEqual(len(self.tape.f1(params)["data"]),3)
+
     def test_f1_repair_missing_interior_minute_cannot_advance(self):
         self.tape.download = Mock(return_value={self.t:(1.,1.,1.,1.,0.)})
         with self.assertRaises(ConnectionError):

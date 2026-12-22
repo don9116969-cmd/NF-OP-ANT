@@ -55,7 +55,9 @@ def instruments(positions):
 def account_tokens(trader):
     tokens = instruments(trader.active_positions)
     if getattr(trader,"nine",None):
+        from src.nine import f1_tokens
         tokens.update(str(p["token"]) for _,_,p in trader.nine.engine.open())
+        tokens.update(f1_tokens(trader.nine.futures.trader.active_positions.get("f1")))
     if getattr(trader,"shadow",None):
         tokens.update(instruments(trader.shadow.active_positions))
     return tokens
