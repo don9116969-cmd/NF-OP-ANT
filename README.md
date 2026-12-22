@@ -1,3 +1,7 @@
+# NF-OP-ANT · Nine strategy paper trading
+
+The scheduled paper session sets `NFOP_NINE=1`. [Unified operation and cutover](NINE.md) describes the separate NIFTY and BANKNIFTY options accounts, isolated Hybrid F1, Telegram and recovery. The following section describes the original Final E component when run alone.
+
 # Final E · NIFTY paper runner
 
 The scheduled runner uses one ₹1,00,000 paper account. P1 through P4 share cash and each entry buys one contract lot. Original and Pause are retired. Futures F1 is off in this workflow. Real orders are disabled.

@@ -28,13 +28,16 @@ def bid_mark(pos, depth, now):
         if not quote or quote.source != "WS" or quote.token != token:
             raise ValueError("No matching bid")
         quote.validate(now)
-        qty = int(pos["lot_size"])
+        qty = int(pos["lot_size"]) * int(pos.get("lots",1))
         if qty <= 0:
             raise ValueError("Invalid quantity")
         bid,_ = sweep(quote.bids,qty)
         buy = float(pos["cost"])
         sell = bid*qty
-        net = sell-buy-option_charges(buy,sell,str(now.date()))
+        lots = int(pos.get("fee_lots",pos.get("lots",1)))
+        if lots < 1:
+            raise ValueError("Invalid fee quantity")
+        net = sell-buy-lots*option_charges(buy/lots,sell/lots,str(now.date()))
         return f"Bid ₹{bid:.2f} × {qty} at {quote.timestamp:%H:%M:%S} IST · Est. net ₹{net:+,.2f}"
     except (ValueError,KeyError,TypeError,AttributeError):
         return "⚠️ No fresh full-lot bid · P&L unavailable"
@@ -69,7 +72,7 @@ def risk_card(root=Path("data")):
         marked = state["last"]
         monthly = marked - state["month_base"]
         weekly = marked - state["week_base"]
-        lines = [f"🛡 Last mark {state['updated'][:16]} IST · equity ₹{100000+marked:,.2f}",
+        lines = [f"🛡 Last mark {state['updated'][:16]} IST · P1–P4 one-lot risk P&L ₹{marked:+,.2f}",
                  f"Week ₹{weekly:+,.2f} · low ₹{state['week_low']:+,.2f} · month ₹{monthly:+,.2f}"]
         if state["restart"] > state["day"]:
             lines.append(f"⏸ Monthly pause until {state['restart']} or month reset")

@@ -7,6 +7,8 @@ import subprocess
 import time
 
 LIVE_STATE_FILES = [
+    "data/growth.json", "data/hybrid_position.json", "data/hybrid_spot.csv",
+    "data/nifty_fut_1min_real.csv",
     "data/trade_journal.csv",
     "data/final_e.json",
     "data/trade_journal.md",
@@ -26,7 +28,35 @@ def _non_interactive_git_env() -> dict:
     return git_env
 
 
+def unified_destination():
+    """Only the ANT main workflow can publish the unified paper journals."""
+    return (os.getenv("GITHUB_ACTIONS")=="true"
+            and os.getenv("GITHUB_REF")=="refs/heads/main"
+            and os.getenv("GITHUB_REPOSITORY")=="don9116969-cmd/NF-OP-ANT"
+            and os.getenv("GITHUB_REPOSITORY_ID")=="1489787536")
+
+
 def git_sync_push(commit_msg: str, max_retries: int = 2) -> bool:
+    if os.getenv("NFOP_NINE")=="1":
+        from src.nine import PUBLISH
+        if not unified_destination():
+            return False
+        with PUBLISH:
+            try:
+                paths=[f for f in LIVE_STATE_FILES+["data/nifty_1min_real.csv","data/banknifty_1min_real.csv"] if os.path.isfile(f)]
+                def run(*args):
+                    return subprocess.run(["git",*args],capture_output=True,timeout=20,check=True)
+                run("add","--",*paths)
+                if run("diff","--cached","--name-only","--",*paths).stdout:
+                    run("commit","-m",commit_msg+" [skip ci]","--",*paths)
+                run("push","origin","HEAD:refs/heads/main")
+                return True
+            except (OSError,subprocess.SubprocessError):
+                return False
+    return _push(commit_msg,max_retries)
+
+
+def _push(commit_msg,max_retries):
     """
     Stages and pushes journal, active positions, and ledger to GitHub remote origin.
     Non-blocking: Uses non-interactive git environment and strict timeouts to ensure

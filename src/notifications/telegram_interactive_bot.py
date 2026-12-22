@@ -42,7 +42,7 @@ _LAST_SYNC_TS = 0.0
 def _maybe_pull_cloud_state(cooldown_secs: float = 30.0):
     """Refreshes local data/ files from cloud/main when queried locally outside CI."""
     global _LAST_SYNC_TS
-    if os.getenv("GITHUB_ACTIONS") or not os.path.exists(os.path.join(BASE_DIR, ".git")):
+    if os.getenv("NFOP_NINE")=="1" or os.getenv("GITHUB_ACTIONS") or not os.path.exists(os.path.join(BASE_DIR, ".git")):
         return
     now_m = time.monotonic()
     if now_m - _LAST_SYNC_TS < cooldown_secs:
@@ -93,6 +93,19 @@ def _read_csv_safe(path: str) -> pd.DataFrame:
 
 def _load_combined_ledger() -> pd.DataFrame:
     """Loads Option and Futures trade journals merged chronologically for log/day views."""
+    if os.getenv("NFOP_NINE")=="1":
+        import csv
+        from src.nine import load
+        from src.portfolios import ledger
+        def read(path):
+            with open(path,encoding="utf-8-sig",newline="") as f:
+                return list(csv.DictReader(f))
+        rows=list(ledger(read(JOURNAL_CSV_FILE),load()["growth"],read(FUTURES_JOURNAL_CSV_FILE)))
+        for r in rows:
+            r["_bucket"]="FUT" if r["portfolio"]=="FUTURES" else "OPT"
+        rows.sort(key=lambda r:(r["date"],r.get("exit_time","")))
+        return pd.DataFrame(rows or [],columns=None if rows else
+                            ["date","portfolio","strategy","symbol","entry_time","exit_time","net_pnl"])
     frames = []
     df_opt = _read_csv_safe(JOURNAL_CSV_FILE)
     if not df_opt.empty and "date" in df_opt.columns:
@@ -435,8 +448,12 @@ def format_journal_paginated_card(page: int = 1, page_size: int = 6) -> tuple[st
     end_idx = min(start_idx + page_size, tot_trades)
     page_trades = df_rev.iloc[start_idx:end_idx]
 
-    df_opt = _read_csv_safe(JOURNAL_CSV_FILE)
-    df_fut = _read_csv_safe(FUTURES_JOURNAL_CSV_FILE)
+    if "portfolio" in df:
+        df_opt=df[df["_bucket"]=="OPT"]
+        df_fut=df[df["_bucket"]=="FUT"]
+    else:
+        df_opt = _read_csv_safe(JOURNAL_CSV_FILE)
+        df_fut = _read_csv_safe(FUTURES_JOURNAL_CSV_FILE)
     opt_pnl = float(df_opt["net_pnl"].sum()) if not df_opt.empty and "net_pnl" in df_opt.columns else 0.0
     fut_pnl = float(df_fut["net_pnl"].sum()) if not df_fut.empty and "net_pnl" in df_fut.columns else 0.0
 
@@ -449,6 +466,13 @@ def format_journal_paginated_card(page: int = 1, page_size: int = 6) -> tuple[st
         f"*Trade Logs (Showing #{tot_trades - start_idx} to #{tot_trades - end_idx + 1}):*\n\n"
     )
 
+    if "portfolio" in df:
+        from src.portfolios import LABEL
+        msg=f"📖 Paper exits · {page}/{tot_pages} · {tot_trades} trades · {wr:.1f}% wins\n"
+        for key,label in LABEL.items():
+            net=df.loc[df["portfolio"]==key,"net_pnl"].sum()
+            msg+=f"{label} · ₹{net:+,.2f}\n"
+        msg+="\n"
     for i, (_, r) in enumerate(page_trades.iterrows()):
         actual_trade_num = tot_trades - (start_idx + i)
         net = float(r.get("net_pnl", 0.0))
@@ -506,15 +530,19 @@ def send_all_trade_logs(chat_id: str):
         reply_telegram_message(chat_id, "ℹ️ *No trades logged yet.*")
         return
 
-    df_opt = _read_csv_safe(JOURNAL_CSV_FILE)
-    df_fut = _read_csv_safe(FUTURES_JOURNAL_CSV_FILE)
+    if "portfolio" in df:
+        df_opt=df[df["_bucket"]=="OPT"]
+        df_fut=df[df["_bucket"]=="FUT"]
+    else:
+        df_opt = _read_csv_safe(JOURNAL_CSV_FILE)
+        df_fut = _read_csv_safe(FUTURES_JOURNAL_CSV_FILE)
     opt_pnl = float(df_opt["net_pnl"].sum()) if not df_opt.empty and "net_pnl" in df_opt.columns else 0.0
     fut_pnl = float(df_fut["net_pnl"].sum()) if not df_fut.empty and "net_pnl" in df_fut.columns else 0.0
     tot_trades = len(df)
     wins = len(df[df["net_pnl"] > 0]) if "net_pnl" in df.columns else 0
     losses = len(df[df["net_pnl"] <= 0]) if "net_pnl" in df.columns else 0
     wr = (wins / tot_trades * 100.0) if tot_trades > 0 else 0.0
-    opt_bal = round(config.INITIAL_CAPITAL + opt_pnl, 2)
+    opt_bal = round((175000 if "portfolio" in df else config.INITIAL_CAPITAL) + opt_pnl, 2)
     fut_bal = round(config.FUTURES_INITIAL_CAPITAL + fut_pnl, 2)
 
     intro_msg = (
@@ -567,6 +595,20 @@ def send_all_trade_logs(chat_id: str):
 
 def send_journal_files(chat_id: str):
     """Sends trade_journal.md, trade_journal.csv, and futures_journal.csv directly to chat."""
+    if os.getenv("NFOP_NINE")=="1":
+        import tempfile
+        from src.portfolios import LABEL
+        df=_load_combined_ledger()
+        with tempfile.TemporaryDirectory() as folder:
+            for key,label in LABEL.items():
+                file=os.path.join(folder,key.lower()+"_paper.csv")
+                rows=df[df["portfolio"]==key].drop(columns=["_bucket"],errors="ignore")
+                if not rows.empty:
+                    rows=rows.dropna(axis=1,how="all")
+                rows.to_csv(file,index=False,encoding="utf-8-sig")
+                if not reply_telegram_document(chat_id,file,caption=f"{label} · {len(rows)} closed"):
+                    reply_telegram_message(chat_id,"⚠️ Download failed · "+label)
+        return
     sent_any = False
     if os.path.exists(JOURNAL_MD_FILE):
         caption = "📄 *Complete Options + Futures Markdown Trade Journal*\nContains live active positions, both pools, and full trade ledger."
@@ -754,6 +796,8 @@ def answer_callback_query(callback_query_id: str, text: str = "") -> bool:
 def runtime_status():
     if not os.getenv("PAPER_LANE"):
         return "See the session monitor for live scan coverage."
+    if os.getenv("NFOP_NINE")=="1":
+        return "🟢 Nine · /status · /nifty · /banknifty · /futures · Real orders disabled."
     return "🟢 Final E · /e · Futures F1 off · Real orders disabled."
 
 
@@ -784,7 +828,12 @@ def handle_incoming_update(update: dict, api=None):
         _maybe_pull_cloud_state()
 
         text, markup = "", None
-        if cb_data in ["status", "refresh"]:
+        if os.getenv("NFOP_NINE")=="1" and cb_data in ("status","refresh","today","summary","balance"):
+            from src.nine import load,summary
+            now=get_ist_now()
+            text=summary(load(),now.date(),"/"+cb_data,api,now)
+            markup=get_inline_status_markup()
+        elif cb_data in ["status", "refresh"]:
             text, markup = format_live_status_card(api=api)
         elif cb_data == "today":
             text, markup = format_today_trades_card()
@@ -831,8 +880,26 @@ def handle_incoming_update(update: dict, api=None):
             return
 
         cmd = text_raw.lower()
+        if os.getenv("NFOP_NINE")=="1":
+            from src.portfolios import COMMANDS
+            cmd=COMMANDS.get(cmd,cmd)
+            if cmd.startswith(("📊","📜","📈","💼")):cmd="/status"
+            if cmd in ("status","pnl","summary","balance","today","trades"):
+                cmd="/"+cmd
         _maybe_pull_cloud_state()
 
+        if os.getenv("NFOP_NINE")=="1" and cmd.split("@")[0] in (
+                "/nifty","/banknifty","/e","/status","/pnl","/portfolio","/today","/summary","/balance","/trades","/growth","/futures","/scans","/health","/strategies","/start","/help"):
+            from src.nine import load, summary
+            try:
+                state=load()
+                day=get_ist_now().date()
+                command=cmd.split("@")[0]
+                text=summary(state,day,command,api,get_ist_now())
+            except (KeyError, OSError, TypeError, ValueError):
+                text="⚠️ Unified checkpoint unavailable. Check the owner."
+            reply_telegram_message(chat_id,text,reply_to_message_id=msg_id)
+            return
         if cmd in ("/e","/compare","/a","/b","/journalb"):
             from src.paper_books import card
             from src.data.paper_depth import ist_now

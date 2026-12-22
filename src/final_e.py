@@ -7,7 +7,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from config import option_charges
-from src.paper_execution import sweep
+from src.paper_execution import sweep, position_lots
 from src.utils.market_calendar import get_next_trading_day
 
 STATE = Path("data/final_e.json")
@@ -27,10 +27,12 @@ def bid_value(pos, depth, now):
     if not depth.connected.is_set() or not quote or quote.source != "WS" or quote.token != token:
         raise ValueError("Missing live book")
     quote.validate(now)
-    qty = int(pos["lot_size"])
+    lots = position_lots(pos)
+    qty = int(pos["lot_size"]) * lots
     bid, _ = sweep(quote.bids, qty)
-    sell = bid * qty
-    buy = float(pos["cost"])
+    # Price the full exit, then normalize the protection mark to one lot.
+    sell = bid * qty / lots
+    buy = float(pos["cost"]) / lots
     return sell - buy - option_charges(buy, sell, str(now.date()))
 
 
@@ -51,6 +53,7 @@ class FinalE:
             datetime.fromisoformat(s["armed"])
         if not isinstance(s["seen"], list) or bool(s["trigger"]) != bool(s["restart"]):
             raise ValueError("Inconsistent Final E checkpoint")
+        self.booked_pnl = None
         self.error = "Risk mark pending"
 
     def checkpoint(self):
@@ -106,7 +109,9 @@ class FinalE:
         try:
             exits = []
             ids = set()
-            realized = 0.
+            self.booked_pnl = None
+            booked = realized = 0.
+            boundary = now.isoformat(timespec="minutes")
             with open(trader.journal_path, encoding="utf-8-sig", newline="") as f:
                 reader = csv.DictReader(f)
                 if not {"strategy", "net_pnl", "date", "record_type"} <= set(reader.fieldnames or []):
@@ -118,6 +123,11 @@ class FinalE:
                     if not oid or oid in ids or row["date"] > str(now.date()):
                         raise ValueError("Invalid exit")
                     ids.add(oid)
+                    # Just-closed positions do not increase this minute's size.
+                    if row["date"] < str(now.date()) or (row["date"]+"T"+row["exit_time"][:5]) < boundary:
+                        booked += val
+                    # A blank count is a pre-compounding single-lot exit.
+                    val /= position_lots(row) if row.get("lots") else 1
                     realized += val
                     if row["date"] == str(now.date()):
                         exits.append((oid, datetime.fromisoformat(row["date"]+"T"+row["exit_time"]), val))
@@ -132,6 +142,7 @@ class FinalE:
                     raise ValueError("Unsettled exit")
                 floating += bid_value(pos, trader.broker.depth, now)
             self.observe(now, round(realized, 2), floating, exits)
+            self.booked_pnl = round(booked, 2)
         except Exception as exc:
             self.error += " · " + type(exc).__name__
         return self.reason()

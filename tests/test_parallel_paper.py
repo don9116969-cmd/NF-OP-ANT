@@ -52,6 +52,85 @@ class ParallelPaper(unittest.TestCase):
                     entry_time=str(self.now),signal_time="14:59:00",expiry_date="2026-12-29",
                     strike=25000,opt_type="CE",max_hold_days=1)
 
+    def test_unified_lot_boundaries_and_rejections(self):
+        from src.paper_execution import final_e_lots
+        self.enterContext(patch.dict(os.environ,NFOP_NINE="1"))
+        self.assertEqual([final_e_lots(x) for x in (100000,149999.99,150000,225000,750000,900000)],
+                         [1,1,2,3,10,10])
+        with self.assertRaises(ValueError):final_e_lots(float("nan"))
+        broker=self.broker()
+        pos=dict(self.position("E"),lots=2,sizing_equity=150000)
+        self.assertIsNone(broker.execute(pos,"BUY",80,free_cash=150000))
+        self.assertIn("quantity",broker.last_rejection)
+        self.depth.snapshot=lambda token,arrival:Depth(token,arrival,((79,130),),((self.price,130),),"WS")
+        self.assertIsNone(broker.execute(pos,"BUY",80,free_cash=10400))
+        self.assertIn("cash",broker.last_rejection)
+        self.price=93
+        self.assertIsNone(broker.execute(pos,"BUY",80,free_cash=150000))
+        self.assertIn("budget",broker.last_rejection)
+        pos.update(lots=11,sizing_equity=900000)
+        self.assertIsNone(broker.execute(pos,"BUY",80,free_cash=900000))
+
+    def test_unified_compound_fill_restart_exit_and_guards(self):
+        from src.final_e import initial, bid_value
+        from config import option_charges
+        from threading import RLock
+        self.enterContext(patch.dict(os.environ,NFOP_NINE="1"))
+        self.enterContext(patch.object(live,"refresh_markdown_journal"))
+        self.enterContext(patch.object(live,"get_ist_now",side_effect=lambda:self.now))
+        self.enterContext(patch.object(journal,"LEDGER_CSV","data/ledger.csv"))
+        Path("data/final_e.json").write_text(json.dumps(initial()))
+        Path("data/active_positions.json").write_text("{}")
+        Path("data/trade_journal.csv").write_text(
+            "date,strategy,record_type,net_pnl,exit_time,exit_order_id,entry_time\n"
+            "2026-12-15,Portfolio P1,forward_paper,50000,12:00:00,old,11:00:00\n")
+        t=live.LivePaperTrader("portfolio")
+        t.enable_final_e()
+        t.broker=self.broker()
+        t.init_today_state(self.day)
+        t.nine=Mock(cash=RLock())
+        t.nine.free.return_value=150000
+        t.notifications=[]
+        self.depth.snapshot=lambda token,arrival:Depth(token,arrival,((79,130),),((80,65),(81,65)),"WS")
+        pos=dict(self.position("E"),slot_key="p3",entry_p=80,strategy_name=config.P3_STRATEGY_NAME)
+        with patch.object(live,"evaluate_p3_entry",return_value=pos):
+            t.process_live_portfolio_pillar("p3",pd.DataFrame({"close":[25000]}),self.day,self.now,25000)
+        self.assertEqual((pos["lots"],pos["lot_size"],pos["entry_order"]["filled_qty"]),(2,65,130))
+        self.assertEqual(pos["entry_p"],80.5)
+        self.assertEqual(pos["reserve"],10465+2*option_charges(5232.5,0,str(self.day)))
+        self.depth.connected.set()
+        self.depth.latest["42"]=Depth("42",self.now,((82,65),(81,65)),((83,130),),"WS")
+        self.assertAlmostEqual(bid_value(pos,self.depth,self.now),65-option_charges(5232.5,5297.5,str(self.day)))
+        other=live.LivePaperTrader("portfolio")
+        other.enable_final_e()
+        other.broker=self.broker()
+        other.init_today_state(self.day)
+        restored=other.active_positions["p3"]
+        self.assertEqual(restored["lots"],2)
+        from src.paper_execution import validate_open_fill
+        validate_open_fill(restored)
+        for field in ("lots","reserve","lot_size"):
+            with self.assertRaises(ValueError):
+                validate_open_fill(dict(restored,**{field:1}))
+        restored["pending_exit"]=dict(reason="test")
+        self.depth.snapshot=lambda token,arrival:Depth(token,arrival,((110,130),),((111,130),),"WS")
+        sell=other.broker.execute(restored,"SELL",110)
+        self.assertEqual(sell["filled_qty"],130)
+        closed=close_record(restored,sell)
+        fees=2*option_charges(5232.5,7150,str(self.day))
+        self.assertEqual(closed["charges"],fees)
+        self.assertEqual(closed["net_pnl"],3835-fees)
+        other.on_trade_exit("p3",config.P3_STRATEGY_NAME,closed)
+        self.assertFalse(other.risk.error)
+        self.assertEqual(other.risk.state["daily"],closed["net_pnl"]/2)
+        self.assertFalse(other.risk.reason())
+        self.assertEqual(other.risk.booked_pnl,50000)
+        self.assertAlmostEqual(other._available_option_equity(),150000-restored["reserve"])
+        self.now+=timedelta(minutes=1)
+        self.assertFalse(other.risk.refresh(other,self.now))
+        self.assertAlmostEqual(other.risk.booked_pnl,50000+closed["net_pnl"])
+        self.assertAlmostEqual(other._available_option_equity(),150000+closed["net_pnl"])
+
     def test_e_depth_to_journal_and_cold_restart(self):
         from src.final_e import initial
         self.enterContext(patch.object(live, "refresh_markdown_journal"))

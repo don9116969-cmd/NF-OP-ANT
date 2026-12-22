@@ -1,0 +1,285 @@
+"""One paper owner. Separate options accounts, strategy-specific risk and isolated F1."""
+import csv
+import json
+import math
+import os
+from pathlib import Path
+from queue import Queue
+from threading import Event, RLock, Thread
+from datetime import datetime
+from config import config
+from src.paper_execution import paper_only, paused
+from src.data.paper_depth import ist_now
+from src.growth.state import load, PATH
+from src.growth.engine import Engine
+from src.growth.hybrid import Futures, snapshot
+from src.growth.telegram import report
+
+FILES = ["data/active_positions.json","data/trade_journal.csv","data/growth.json", "data/hybrid_position.json","data/hybrid_spot.csv",
+         "data/futures_state.json","data/futures_journal.csv","data/nifty_fut_1min_real.csv"]
+from src.portfolios import CAPITAL, account, booked, reserved
+PUBLISH = RLock()
+
+
+def enabled():
+    return os.getenv("NFOP_NINE") == "1"
+
+
+def tokens():
+    state=load()
+    return {str(p["token"]) for k in ("growth","shadow") for p in state[k]["positions"].values()}
+
+
+def available(trader,state,slot="NIFTY"):
+    key = account(slot)
+    if key == "FUTURES":
+        raise ValueError("F1 cannot draw options cash")
+    amount = CAPITAL[key] + booked(state["growth"],key) - reserved(state,key)
+    if key == "NIFTY":
+        # Final E also withholds unsettled same-minute exits.
+        amount += trader._available_option_equity() - CAPITAL[key] - trader._deployed_option_capital()
+    if not math.isfinite(amount):
+        raise ValueError("Invalid options balance")
+    return max(0.,amount)
+
+
+class GrowthDepth:
+    """Use the owner's WS snapshots and an independent minute accumulator."""
+    rest_calls=rest_errors=0
+    def __init__(self,depth):
+        self.depth=depth
+        self.minutes=depth.growth_minutes
+        self.connected=depth.connected
+        self.track_open=depth.track_open
+        self.since=depth.since
+        self.subscribe=depth.subscribe
+
+    def live_quote(self,token,after):
+        return self.depth.snapshot(token,after,fallback=False)
+
+
+class Store:
+    def __init__(self,path=PATH):
+        self.path=path
+        self.failed=False
+        self.lock=PUBLISH
+        self.dirty=Event()
+
+    def save(self,state,publish=True):
+        tmp=self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state,allow_nan=False,indent=2),encoding="utf8")
+        tmp.replace(self.path)
+        if publish:self.dirty.set()
+
+
+def summary(state,day,command="/status",depth=None,now=None):
+    from src.portfolios import dashboard
+    if command in ("/help","/start"):
+        return "📊 /status · /today · /strategies\n🟢 /nifty · 🔵 /banknifty · ⚡ /futures\n📒 /journal · /download · /scans · /health\n🔒 Paper only"
+    if command=="/scans":
+        path=Path("data/paper_scans.jsonl")
+        lines=["🟢 NIFTY · P1–P4 · this shift"]
+        if path.exists():
+            for line in path.read_text(encoding="utf8").splitlines():
+                if not line.strip():continue
+                event=json.loads(line)
+                if event.get("book")=="E" and event["time"][:10]==str(day):
+                    lines.append(f"{event['time'][11:16]} {event['slot']} · {str(event.get('reason') or 'unconfirmed')[:70]}")
+        if len(lines)==1:lines.append("No records yet")
+        lines.extend([scans(state,day),f"⚡ F1 through {state['f1'].get('cursor') or 'unconfirmed'} IST"])
+        return "\n".join(lines)
+    if command=="/health":
+        return report(state,command,day)
+    command={"/e":"/nifty","/growth":"/strategies"}.get(command,command)
+    with open("data/trade_journal.csv",encoding="utf-8-sig") as stream:
+        rows=[r for r in csv.DictReader(stream) if r.get("record_type")=="forward_paper" and r["strategy"].startswith("Portfolio P")]
+    b=state["growth"]
+    f=state["f1"]
+    if command=="/trades":
+        exits=[(r["date"]+" "+r["exit_time"],r["strategy"].split(":")[0],float(r["net_pnl"])) for r in rows]
+        exits.extend((r["exit"],r["strategy"],float(r["net"])) for r in b["history"])
+        exits.extend((r["exit"][:10]+" "+r.get("exit_time",""),"F1",float(r["net"])) for r in f["history"])
+        return "Nine | Recent paper exits (IST)\n"+("\n".join(
+            f"{when[:16]} {slot} INR {net:+,.2f}" for when,slot,net in sorted(exits,reverse=True)[:10]
+        ) or "No paper exits")
+    pos=json.loads(Path("data/active_positions.json").read_bytes())
+    return dashboard(state,rows,pos,day,command,depth,now or ist_now())
+
+
+def scans(state,day):
+    from src.growth.model import SIGNALS
+    lines=[]
+    for m in (*range(14,285,30),*SIGNALS):
+        h,mi=divmod(555+m,60)
+        key=f"{day} {h:02}:{mi:02}"
+        lines.append(f"{key[-5:]} {SIGNALS.get(m,'Cond60')} · {state['audit'].get(key,'no record')}")
+    return "🔎 Cond60 + BANKNIFTY · signal candles IST\n"+"\n".join(lines)
+
+
+class Nine:
+    def __init__(self,trader):
+        paper_only()
+        if not config.F1_ENABLED or not config.F1_PAPER_ONLY or trader.book!="E":
+            raise RuntimeError("Paper-only Final E owner required")
+        self.trader=trader
+        self.cash=RLock()
+        self.stop=Event()
+        self.store=Store()
+        self.publisher=None
+        self.state=load()
+        self.state["mode"]="unified"
+        self.state["audit"]={k:v for k,v in self.state.get("audit",{}).items() if k.startswith(str(ist_now().date()))}
+        self.messages=Queue()
+        from types import SimpleNamespace
+        # No order methods are available to either imported engine.
+        reader=SimpleNamespace(getCandleData=trader.smart_api.getCandleData,ltpData=trader.smart_api.ltpData)
+        self.engine=Engine(self.state,self.store,self.messages.put,reader,GrowthDepth(trader.broker.depth))
+        self.engine.pool=self
+        if trader.receipt.get("previous"):
+            self.resume_growth(datetime.fromisoformat(trader.receipt["since"]))
+        if (trader.receipt.get("recovery") or getattr(trader.feed,"history_error",None)
+                or (trader.receipt.get("previous") and not getattr(trader,"handoff_verified",False))):
+            self.store.failed=True
+            self.messages.put("⚠️ Unverified takeover · new entries suspended, exits monitored")
+        self.futures=Futures(reader,self.store,ist_now().date(),self.messages.put)
+        self.futures.tape=self.engine.feed.tape
+        self.state["f1"]=snapshot(self.futures.trader)
+        self.thread=Thread(target=self.run,daemon=True)
+        self.engine.shared_used=self.trader.broker.used
+        self.engine.trade_lock=self.cash
+        self.sender=Thread(target=self.alerts,daemon=True)
+        self.closed=False
+
+    def resume_growth(self,since):
+        # The current stop belongs to the morning checkpoint. Pre-transfer
+        # prints cannot trigger a stop which may have been raised later.
+        gaps=[]
+        for key,slot,pos in self.engine.open():
+            start=max(since,datetime.fromisoformat(pos["fill"]))
+            self.engine.cursors[key,slot,pos["fill"]]=start
+            ticks=self.trader.broker.depth.transfer_ticks(str(pos["token"]))
+            before=[stamp for stamp,_ in ticks if stamp<=start]
+            window=[before[-1] if before else start]+[ts for ts,_ in ticks if ts>start]+[ist_now()]
+            if not before or any((b-a).total_seconds()>2 for a,b in zip(window,window[1:])):
+                gaps.append(slot)
+        if gaps:
+            self.trader.handoff_verified=False
+            self.store.failed=True
+            self.messages.put("⚠️ Growth quote gaps · "+", ".join(gaps)+" · monitoring exits only")
+
+    def transferring(self):
+        return bool(self.publisher and self.publisher.is_alive())
+
+    def free(self,slot="NIFTY"):
+        if self.store.failed or self.stop.is_set() or paused() or (self.thread.ident is not None and not self.thread.is_alive()):
+            return 0.
+        return available(self.trader,self.state,slot)
+
+    def alerts(self):
+        from src.notifications.notifier import send_telegram_alert
+        while True:
+            text=self.messages.get()
+            try:
+                if text is None:return
+                from hashlib import sha256
+                key=sha256((str(ist_now().date())+text).encode()).hexdigest()[:24]
+                send_telegram_alert(text,alert_key="NINE:"+key)
+            except Exception as exc:
+                print("[Nine] Telegram",type(exc).__name__)
+            finally:self.messages.task_done()
+
+    def start(self):
+        self.sender.start()
+        self.thread.start()
+
+    def run(self):
+        self.engine.warm(ist_now().date())
+        warned=False
+        while not self.stop.is_set():
+            try:
+                now=ist_now()
+                self.futures.tick(self.state,now)
+            except Exception as exc:
+                if not self.futures.lagging:
+                    self.messages.put("F1 monitor delayed: "+type(exc).__name__)
+                self.futures.lagging=True
+                self.store.failed=True
+            try:
+                # A failed futures refresh must never skip a pending options exit.
+                self.engine.step(ist_now())
+                warned=False
+            except Exception as exc:
+                self.store.failed=True
+                if not warned:
+                    self.messages.put("⚠️ Growth monitor · "+type(exc).__name__+" · new options paused")
+                warned=True
+            self.stop.wait(.18)
+
+    def coverage(self,now):
+        from src.growth.model import SIGNALS
+        flags=[]
+        if not self.thread.is_alive() or self.store.failed:flags.append("growth suspended")
+        elif paused():flags.append("paper entries paused")
+        check=now.hour*60+now.minute-555
+        due=[m for m in (*range(14,285,30),*SIGNALS) if m+2<=check]
+        audit=self.state["audit"]
+        bad=("missed","data error","paused or timed out","awaiting quote")
+        done=sum(audit.get(f"{now:%Y-%m-%d} {(555+m)//60:02}:{(555+m)%60:02}","missed") not in bad for m in due)
+        if done<len(due):flags.append("growth scans")
+        cursor=str(self.state["f1"].get("cursor") or "")[:16]
+        if check>=2:
+            limit=now.replace(hour=15,minute=25,second=0,microsecond=0)
+            if self.futures.lagging or not cursor or not 0<=(min(limit,now)-datetime.fromisoformat(cursor)).total_seconds()<=420:
+                flags.append("F1 stale")
+        return f"~Growth_{done}/{len(due)}_F1_{cursor[11:] or '-'}",flags
+
+    def publish(self):
+        if self.publisher and self.publisher.is_alive():return
+        if self.store.dirty.is_set() and self.trader.shift and not self.stop.is_set():
+            self.publisher=Thread(target=self._publish,daemon=True)
+            self.publisher.start()
+
+    def _publish(self):
+        if not self.stop.is_set():
+            from src.utils.git_sync import git_sync_push
+            self.store.dirty.clear()
+            if not git_sync_push("Nine paper checkpoint"):
+                self.store.dirty.set()
+                if not self.store.failed:self.messages.put("⚠️ Paper checkpoint failed · options entries suspended")
+                self.store.failed=True
+
+    def close(self,closing=False):
+        if self.closed:return
+        self.stop.set()
+        self.thread.join(timeout=12)
+        if self.publisher:
+            self.publisher.join(timeout=90)
+            if self.publisher.is_alive():raise RuntimeError("Publisher stalled")
+        if self.thread.is_alive():raise RuntimeError("Growth owner did not stop")
+        self.futures.close(self.state)
+        self.engine.worker.shutdown(wait=True,cancel_futures=True)
+        if not closing:
+            # No new orders during transfer. Persist any last observed barrier.
+            from src.growth.model import barrier
+            for key,slot,pos in self.engine.open():
+                if pos["pending"]:continue
+                cursor=self.engine.cursors.get((key,slot,pos["fill"]),datetime.fromisoformat(pos["fill"]))
+                if pos.get("last"):
+                    from datetime import timedelta
+                    cursor=max(cursor,datetime.fromisoformat(pos["last"])+timedelta(minutes=1))
+                for ts,bid in self.engine.depth.since(pos["token"],cursor):
+                    if ts<=datetime.fromisoformat(pos["fill"]):continue
+                    reason=barrier(pos,bid,bid)
+                    if reason:
+                        self.engine.order_exit(key,pos,reason,bid,ts)
+                        break
+        self.store.save(self.state)
+        if closing:
+            self.messages.put(summary(self.state,ist_now().date(),"/scans"))
+            for key in CAPITAL:
+                self.messages.put(summary(self.state,ist_now().date(),"/"+key.lower(),self.trader.broker.depth))
+            self.messages.put(summary(self.state,ist_now().date()))
+        self.messages.put(None)
+        self.sender.join(timeout=25)
+        if self.sender.is_alive():raise RuntimeError("Telegram delivery queue stalled")
+        self.closed=True

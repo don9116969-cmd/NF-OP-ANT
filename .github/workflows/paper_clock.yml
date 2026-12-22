@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   start:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.repository == 'don9116969-cmd/NF-OP-ANT'
     runs-on: ubuntu-latest
     environment: ${{ inputs.mode == 'verify' && 'paper-clock-test' || inputs.mode == 'first' && 'paper-start-first' || 'paper-start-next' }}
     timeout-minutes: 90
@@ -41,7 +41,7 @@ jobs:
           CLOCK_MODE: ${{ inputs.mode }}
         run: python3 -m src.paper_clock start
   follow:
-    if: always() && github.ref == 'refs/heads/main' && inputs.mode != 'verify' && needs.start.outputs.trading == 'true'
+    if: always() && github.ref == 'refs/heads/main' && github.repository == 'don9116969-cmd/NF-OP-ANT' && inputs.mode != 'verify' && needs.start.outputs.trading == 'true'
     needs: start
     strategy:
       fail-fast: false

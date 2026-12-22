@@ -100,6 +100,11 @@ def normalize_contract_key(ce_str: str = "", pe_str: str = "", strike: str = "",
 
 def get_main_keyboard_markup() -> dict:
     """Returns the persistent interactive Reply Keyboard with 1-tap buttons."""
+    if os.getenv("NFOP_NINE")=="1":
+        from src.portfolios import BUTTONS
+        keys=[{"text":title} for title,_ in BUTTONS]
+        return dict(keyboard=[keys[i:i+2] for i in range(0,len(keys),2)],
+                    resize_keyboard=True,is_persistent=True)
     return {
         "keyboard": [
             [{"text": "📊 Live Status & PnL"}, {"text": "📜 Today's Trades"}],
@@ -112,6 +117,11 @@ def get_main_keyboard_markup() -> dict:
 
 def get_inline_status_markup() -> dict:
     """Returns inline keyboard markup with status and refresh buttons."""
+    if os.getenv("NFOP_NINE")=="1":
+        return {"inline_keyboard":[[{"text":"📊 Dashboard","callback_data":"status"},
+                                    {"text":"💰 Today","callback_data":"today"}],
+                                   [{"text":"📖 Journal","callback_data":"journal"},
+                                    {"text":"🔄 Refresh","callback_data":"refresh"}]]}
     return {
         "inline_keyboard": [
             [
@@ -137,7 +147,17 @@ def is_alert_already_sent(alert_key: str) -> bool:
     except Exception:
         return False
 
+import threading
+_alert_lock = threading.RLock()
+_in_flight = set()
+
+
 def _save_alert(alert_key, record):
+    with _alert_lock:
+        _save_alert_locked(alert_key, record)
+
+
+def _save_alert_locked(alert_key, record):
     """Records an alert key in sent_alerts.json."""
     if not alert_key:
         return
@@ -182,10 +202,15 @@ def retry_pending_alerts():
         if isinstance(record, dict) and record.get("pending"):
             if not isinstance(record.get("message"), str):
                 continue
+            with _alert_lock:
+                if key in _in_flight:
+                    continue
             sent = send_telegram_alert(record["message"], record.get("markup"), key, retry=True)
             if _paper_session():
                 if not sent:
-                    _save_alert(key, record)
+                    with _alert_lock:
+                        if key not in _in_flight and not is_alert_already_sent(key):
+                            _save_alert_locked(key, record)
                 # At most one delayed send per scanner pass, even during outages.
                 break
 
@@ -197,7 +222,21 @@ def send_telegram_alert(
     force: bool = False,
     retry: bool = False
 ) -> bool:
-    """Sends a markdown/plain text alert to your Telegram with duplicate protection and interactive buttons."""
+    """Do not retry an outstanding request from another scanner thread."""
+    if not alert_key:
+        return _deliver_alert(message, reply_markup, alert_key, force, retry)
+    with _alert_lock:
+        if alert_key in _in_flight:
+            return False
+        _in_flight.add(alert_key)
+    try:
+        return _deliver_alert(message, reply_markup, alert_key, force, retry)
+    finally:
+        with _alert_lock:
+            _in_flight.discard(alert_key)
+
+
+def _deliver_alert(message, reply_markup, alert_key, force, retry):
     if alert_key and not force:
         if is_alert_already_sent(alert_key):
             print(f"[NOTIFIER] Duplicate alert blocked ({alert_key}). Not sending twice.")
@@ -415,7 +454,7 @@ def send_trade_entry_alert(
         from src.paper_books import LABEL
         if portfolio in ("B","E"):
             alert_key = portfolio + ":" + alert_key
-        msg = (f"🟢 BUY · {LABEL[portfolio]} · PAPER\n{strategy}\n"
+        msg = (f"🟢 BUY · {'NIFTY Options' if os.getenv('NFOP_NINE')=='1' else LABEL[portfolio]} · PAPER\n{strategy}\n"
                f"⏱ {time_str} IST · {strike} × {qty}\n"
                f"🛒 Ask fill ₹{entry_p:.2f} · Debit ₹{capital_used:,.2f}\n"
                f"🛑 SL ₹{sl_p:.2f}   🎯 TP ₹{tp_p:.2f}\n📡 {data_feed}")
@@ -489,7 +528,7 @@ def send_trade_exit_alert(
         if portfolio in ("B","E"):
             alert_key = portfolio + ":" + alert_key
         badge = "🟢" if net_pnl > 0 else "🔴" if net_pnl < 0 else "⚪"
-        msg = (f"🏁 SELL · {LABEL[portfolio]} · PAPER\n{strategy}\n"
+        msg = (f"🏁 SELL · {'NIFTY Options' if os.getenv('NFOP_NINE')=='1' else LABEL[portfolio]} · PAPER\n{strategy}\n"
                f"📌 {exit_reason}\n{details}\n"
                f"💵 Gross ₹{gross_pnl:+,.2f} · Fees ₹{charges:,.2f}\n{badge} Net ₹{net_pnl:+,.2f}")
     return send_telegram_alert(msg, alert_key=alert_key, force=force)
@@ -536,6 +575,10 @@ def send_futures_entry_alert(
     if not alert_key:
         t_part = extract_time_hhmm(time_str)
         alert_key = f"FUTENTRY:{norm_date}:F1:{dir_u}:{normalize_contract_key(strike=symbol)}:{t_part}"
+    if os.getenv("NFOP_NINE")=="1":
+        msg=(f"⚡ F1 Hybrid 165 · PAPER · {time_str} IST\n"
+             f"{emoji} {dir_u} {symbol} × {lots} lot(s) · ₹{entry_p:,.2f}\n"
+             f"🛡 Spot stop ₹{sl_p:,.2f} · margin ₹{margin_cost:,.2f}")
     return send_telegram_alert(msg, alert_key=alert_key, force=force)
 
 
@@ -587,6 +630,10 @@ def send_futures_exit_alert(
         t_part = extract_time_hhmm(time_str)
         e_part = extract_time_hhmm(entry_time)
         alert_key = f"FUTEXIT:{norm_exit_date}:F1:{dir_u}:{e_part}:{t_part}"
+    if os.getenv("NFOP_NINE")=="1":
+        msg=(f"⚡ F1 · PAPER EXIT · {time_str} IST\n"
+             f"{dir_u} {symbol} · ₹{entry_p:,.2f} → ₹{exit_p:,.2f}\n"
+             f"{p_emoji} Net {n_str} · fees ₹{charges:.2f} · {exit_reason}")
     return send_telegram_alert(msg, alert_key=alert_key, force=force)
 
 

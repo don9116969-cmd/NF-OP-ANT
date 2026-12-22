@@ -54,6 +54,8 @@ def instruments(positions):
 
 def account_tokens(trader):
     tokens = instruments(trader.active_positions)
+    if getattr(trader,"nine",None):
+        tokens.update(str(p["token"]) for _,_,p in trader.nine.engine.open())
     if getattr(trader,"shadow",None):
         tokens.update(instruments(trader.shadow.active_positions))
     return tokens
@@ -190,6 +192,9 @@ class Shift:
             tokens = instruments(positions)
             if getattr(trader,"shadow",None):
                 tokens.update(instruments(json.loads(Path(trader.shadow.position_path).read_text(encoding="utf8"))))
+            if os.getenv("NFOP_NINE")=="1":
+                from src.nine import tokens as growth_tokens
+                tokens.update(growth_tokens())
             depth.watch_transfer(tokens)
             now = ist_now()
             if isinstance(getattr(trader,"feed",None),LiveFeed):
@@ -221,6 +226,8 @@ class Shift:
             return latest
 
     def release(self, trader, now):
+        if getattr(trader,"nine",None) and trader.nine.transferring():
+            return False
         # Stay outside P1 decision minutes and leave at least four minutes to the next.
         if now.time() < WINDOW or not 2 <= now.minute % 15 <= 10:
             return False
@@ -251,6 +258,8 @@ class Shift:
 
     def transfer(self, trader, target, since):
         # From this point an ambiguous push must fail closed, never resume two writers.
+        if getattr(trader,"nine",None):
+            trader.nine.close()
         self.transferred = True
         if hasattr(trader,"tg_stop"):
             trader.tg_stop.set()
@@ -272,12 +281,19 @@ class Shift:
                          shadow_last_scan={s:v.isoformat() for s,v in other.last_scan.items()})
         if isinstance(getattr(trader,"feed",None),LiveFeed):
             state["minutes_sha256"] = trader.feed.export(since.date())
+        if getattr(trader,"nine",None):
+            from src.nine import FILES
+            state["nine_hashes"]={f:hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in FILES}
         publish(state, checkpoint=True)
         print("[HANDOFF] Published positions and journal to",target)
         return True
 
 
 def resume(trader, state):
+    if state.get("previous") and os.getenv("NFOP_NINE")=="1":
+        from src.nine import FILES
+        if state.get("nine_hashes")!={f:hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in FILES}:
+            raise RuntimeError("Unified handoff mismatch")
     other = getattr(trader,"shadow",None)
     if state.get("previous") and not state.get("recovery"):
         if getattr(trader,"book",None) == "E":

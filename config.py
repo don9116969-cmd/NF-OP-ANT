@@ -19,14 +19,14 @@ class TradingConfig:
     BANKNIFTY_LOT_SIZE: int = 30  # Official NSE BankNifty standard lot size
     STRIKE_STEP: int = 50  # Nifty strike intervals
     BANKNIFTY_STRIKE_STEP: int = 100  # BankNifty strike intervals
-    
+
     # Capital and risk controls (Options Core)
     INITIAL_CAPITAL: float = 100000.0  # Final E options portfolio starting capital (shared historical baseline)
     MAX_CAPITAL_PER_TRADE: float = 9500.0  # Safe cap per option trade to preserve buffer
     MAX_CONCURRENT_POSITIONS: int = 2  # Maximum concurrent active option positions (S1, S2)
     DYNAMIC_STRIKE_ENABLED: bool = True  # Dynamically pick cheaper OTM strike if premium exceeds budget
     DYNAMIC_MIN_PREMIUM: float = 25.0  # Ensure candidate strike has sufficient delta & liquidity
-    
+
     # Execution & Charges (Indian Stock Market)
     BROKERAGE_PER_ORDER: float = 20.0  # Angel One flat brokerage (INR 20 per order)
     STT_PCT_ON_SELL: float = 0.0015  # STT 0.15% on option sell turnover
@@ -35,11 +35,11 @@ class TradingConfig:
     SEBI_CHARGES_PCT: float = 0.000001  # INR 10 per crore
     STAMP_DUTY_PCT_BUY: float = 0.00003  # 0.003% on buy value
     SLIPPAGE_PCT: float = 0.005  # 0.5% realistic execution slippage
-    
+
     # Greeks & Market Parameters
     RISK_FREE_RATE: float = 0.07  # RBI repo / risk-free rate ~7%
     DEFAULT_IV: float = 0.15  # Benchmark IV 15%
-    
+
     # Timing (IST)
     MARKET_START_TIME: str = "09:15"
     TRADE_START_TIME: str = "09:30"
@@ -83,6 +83,14 @@ class TradingConfig:
     # =========================================================================
     # FUTURES TREND ENGINE (DEDICATED CAPITAL POOL & OVERNIGHT PERSISTENCE)
     # =========================================================================
+    F1_BE_TRIGGER_R: float = 2.0
+    F1_LOCK_TRIGGER: float = 165.0
+    F1_LOCK_POINTS: float = 50.0
+    F1_TRAIL_TRIGGER: float = 350.0
+    F1_TRAIL_SHARE: float = 0.60
+    F1_SPOT_OFFSET: float = 1.0
+    F1_EQUITY_PER_LOT: float = 350000.0
+    F1_BE_OFFSET_PTS: float = 15.0             # Lock SL to Entry +/- 15.0 pts once BE is armed
     F1_ENABLED: bool = True
     F1_PAPER_ONLY: bool = True
     F1_STRATEGY_NAME: str = "Futures F1: Nifty 15M SMA 10/30 Trend"
@@ -97,7 +105,7 @@ class TradingConfig:
     F1_ATR_SL_MULT: float = 2.0                # SL = signal close +/- 2.0 * ATR(14)
     F1_RSI_LEN: int = 14
     F1_RSI_BULL: float = 50.0                  # Long filter: RSI > 50
-    F1_RSI_BEAR: float = 50.0                  # Short filter: RSI < 50
+    F1_RSI_BEAR: float = 60.0                  # Short filter: RSI < 40
     F1_OVERNIGHT: bool = True                  # Hold multi-day overnight swings
     F1_EXIT_MODE: str = "reversal"             # Exit on SL hit or opposite SMA 10/30 crossover
     F1_ROLLOVER_TIME: str = "15:00"            # Expiry-day rollover window (while CI loop active)

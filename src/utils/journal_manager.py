@@ -264,7 +264,7 @@ def log_trade_to_journal(target_date, strategy_name: str, trade_res: Dict[str, A
     }
 
     if trade_res.get("order_id"):
-        for field in ("order_id", "exit_order_id", "model_net_pnl", "pessimistic_net_pnl", "lot_size", "symbol"):
+        for field in ("order_id", "exit_order_id", "model_net_pnl", "pessimistic_net_pnl", "lot_size", "lots", "symbol"):
             row[field] = trade_res.get(field)
         for side in ("entry", "exit"):
             execution = trade_res[side + "_depth"]["execution"]

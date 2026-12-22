@@ -15,6 +15,10 @@ def session(now):
 
 def main():
     paper_only()
+    if os.getenv("NFOP_NINE")=="1" and os.getenv("GITHUB_ACTIONS")=="true":
+        from src.utils.git_sync import unified_destination
+        if not unified_destination():
+            raise RuntimeError("Unified paper sessions require the NF-OP-ANT main workflow")
     now = ist_now()
     slot = session(now)
     lane = os.getenv("PAPER_LANE")
@@ -52,10 +56,19 @@ def main():
         if shift and shift.transferred:
             with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf8") as stream:
                 print("released=true",file=stream)
-        if trader.health_monitor:
-            trader.health_monitor.finish(outcome)
-        if trader.broker:
-            trader.broker.depth.close()
+        try:
+            if getattr(trader,"nine",None):
+                trader.nine.close(closing=slot=="afternoon" and outcome=="ended")
+        except Exception:
+            outcome = "failed"
+            raise
+        finally:
+            try:
+                if trader.health_monitor:
+                    trader.health_monitor.finish(outcome)
+            finally:
+                if trader.broker:
+                    trader.broker.depth.close()
 
 
 if __name__ == "__main__":

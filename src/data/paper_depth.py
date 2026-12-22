@@ -1,5 +1,6 @@
 """Read-only Snap Quote readers. Final E never requests REST depth."""
 from contextlib import closing
+import os
 from collections import deque
 import json
 import math
@@ -66,6 +67,10 @@ class Depth:
 
 class MarketDepth:
     def __init__(self, api, *, live=False):
+        self.growth_minutes = None
+        if live and os.getenv("NFOP_NINE")=="1":
+            from src.growth.stream_minutes import StreamMinutes as GrowthMinutes
+            self.growth_minutes=GrowthMinutes()
         self.live = live
         self.minutes = StreamMinutes(live=live)
         self.fetch = None if live else api.getMarketData
@@ -232,6 +237,7 @@ class MarketDepth:
                 self.connected.clear()
                 self.latest.clear()
                 self.minutes.reset()
+                if self.growth_minutes:self.growth_minutes.reset()
                 self.last_packet.clear()
                 self.trades.clear()
                 self.boundaries.clear()
@@ -249,9 +255,9 @@ class MarketDepth:
                         self.socket = ws
                     ws.settimeout(.25)
                     spot_request = json.dumps({"correlationID":"niftyspot","action":1,
-                                      "params":{"mode":1,"tokenList":[{"exchangeType":1,"tokens":[SPOT]}]}})
+                                      "params":{"mode":1,"tokenList":[{"exchangeType":1,"tokens":([SPOT,"99926009"] if self.growth_minutes else [SPOT])}]}})
                     ws.send(spot_request)
-                    last_spot = last_book = time.monotonic()
+                    last_bank = last_spot = last_book = time.monotonic()
                     with self.condition:
                         self.readers[lane] = ws
                         self.connected.set()
@@ -275,6 +281,9 @@ class MarketDepth:
                         if action == "reconnect":
                             print("[PAPER] NFO depth stalled. Reconnecting.")
                             break
+                        if self.growth_minutes and tick-last_bank>45 and 555<=ist_now().hour*60+ist_now().minute<930:
+                            ws.send(spot_request)
+                            last_bank=tick
                         if action == "spot":
                             ws.send(spot_request)
                             last_spot = tick
@@ -306,6 +315,8 @@ class MarketDepth:
                                         continue
                                     if token == SPOT and data[:2] == bytes((1,1)):
                                         last_spot = received
+                                    elif self.growth_minutes and token=="99926009" and data[:2]==bytes((1,1)):
+                                        last_bank=received
                                     elif token in subscribed and data[:2] == bytes((3,2)) and len(data)>=347:
                                         last_book = received
                                     else:
@@ -313,6 +324,9 @@ class MarketDepth:
                                     with self.condition:
                                         if not self.accept_packet(token,lane,stamp,data):
                                             continue
+                                        if self.growth_minutes:
+                                            self.growth_minutes.packet(data,now,IST)
+                                            if token=="99926009":continue
                                         accepted = self.minutes.packet(data,now,IST)
                                 else:
                                     accepted = self.minutes.packet(data,ist_now(),IST)

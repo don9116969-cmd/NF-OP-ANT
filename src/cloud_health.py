@@ -134,6 +134,11 @@ def reconcile(events, account="A"):
         else:
             record = matches[0]
             side = "entry" if buy else "exit"
+            if e.get("lots") is not None:
+                units = int(float(record.get("lot_size") or 0))
+                lots = int(float(record.get("lots") or 1))
+                if lots != e["lots"] or units != e["lot_size"] or qty != units*lots:
+                    issues.append("Journal lot count or quantity mismatch")
             if abs(float(record[side+"_p"])-price) > .011 or record["symbol"] != e["symbol"]:
                 issues.append("Journal price or contract mismatch")
             if str(record.get(side+"_alert_accepted")).lower() != "true":
@@ -251,6 +256,10 @@ class FeedMonitor:
             issues.append("Telegram polling stale")
         if not self.depth.connected.is_set() or self.empty_samples >= 6:
             issues.append("quotes unconfirmed")
+        extra=""
+        if os.getenv("NFOP_NINE")=="1" and getattr(trader,"nine",None):
+            extra,flags=trader.nine.coverage(now)
+            issues.extend(flags)
         issue = ", ".join(issues)
         if issue != self.last_issue:
             if issue or self.last_issue is not None or trader.receipt:
@@ -259,16 +268,17 @@ class FeedMonitor:
             self.last_issue = issue
         if self.stale:
             issue = (issue+", " if issue else "")+"held quote stale"
-        key = (poll,issue)
+        key = (poll,issue,extra)
         if self.last_sent == key:
             return
         good = scan_counts("E")
         if getattr(trader,"shadow",None):
             good += "|" + scan_counts("B")
+        good+=extra
         desc = f"{poll.isoformat() if poll else '-'} {good} {issue or 'ok'}"
         trader.shift.api("statuses/"+os.environ["GITHUB_SHA"],dict(
             state="failure" if issue else "success",
-            context="paper/scanner/"+trader.shift.identity,description=desc))
+            context="paper/scanner/"+trader.shift.identity,description=desc[:140]))
         self.last_sent = key
         self.stats["last_heartbeat"] = desc
 
@@ -282,7 +292,15 @@ class FeedMonitor:
         missing = set()
         held = set()
         live = getattr(self.depth,"live",False) is True
-        for slot in SLOTS:
+        tracked=list(SLOTS)
+        if os.getenv("NFOP_NINE")=="1":
+            state=json.loads((DATA/"growth.json").read_bytes())
+            for key in ("growth","shadow"):
+                for slot,p in state[key]["positions"].items():
+                    tag=key+" "+slot
+                    positions[tag]=dict(contract=dict(token=p["token"]),symbol=p["symbol"],entry_time=p["entry"])
+                    tracked.append(tag)
+        for slot in tracked:
             pos = positions.get(slot)
             if not pos or pos.get("closed_record"):
                 continue
@@ -407,7 +425,7 @@ class FeedMonitor:
                     self.stats["stream_minutes"] = summary
                     if stream.live:
                         lines.append(f"📶 WS only · readers {len(self.depth.readers)} · "
-                                     f"subscriptions {len(self.depth.tokens)+1} · token switches {self.depth.switches}")
+                                     f"subscriptions {len(self.depth.tokens)+(2 if os.getenv('NFOP_NINE')=='1' else 1)} · token switches {self.depth.switches}")
                     last = summary["last"]
                     lines.append(f"Latest WS spot {last.get('spot','—')} · options {last.get('option','—')} IST "
                                  + (("· WS only" if summary["spot_ready"] else "· WS waiting for spot") if stream.live else
@@ -432,6 +450,12 @@ class FeedMonitor:
                         lines.extend(report(DAY,scans,lower,minute))
                 if account=="E" and getattr(self.depth,"live",False) is True:
                     lines = compact_status(lines,minute,s,scans,book,self.stale or self.gaps)
+                    nine=getattr(getattr(self,"runner",None),"nine",None)
+                    if os.getenv("NFOP_NINE")=="1" and nine:
+                        lines[0]=lines[0].replace("Final E","NIFTY P1–P4")
+                        detail,flags=nine.coverage(now)
+                        lines.append("📡 "+detail[1:].replace("_"," "))
+                        if flags:lines.append("⚠️ "+", ".join(flags))
                 telegram("\n".join(lines))
                 self.delivered.update((account,m) for m in due)
             except Exception as exc:
@@ -509,6 +533,32 @@ def day_runs():
             if r["event"] in ("schedule","workflow_dispatch") and r.get("conclusion") != "cancelled"
             and r.get("display_title") != "Verify paper runner"
             and str(datetime.fromisoformat(r["created_at"].replace("Z","+00:00")).astimezone(IST).date()) == DAY]
+
+
+def unified_coverage(state, day):
+    """Independent audit, with no trading dependencies on the health runner."""
+    expected = {m:"Cond60" for m in range(14,285,30)}
+    expected.update({339:"E4",354:"BN1",359:"Buffer"})
+    audit = state.get("audit",{})
+    missing = []
+    if state.get("mode") != "unified":
+        return ["⚠️ Unified checkpoint missing. Cond60, BANKNIFTY and F1 unverified."]
+    for minute,name in expected.items():
+        h,m = divmod(555+minute,60)
+        at = f"{h:02}:{m:02}"
+        reason = audit.get(f"{day} {at}") or "missing"
+        if not (reason=="no qualified setup" or reason.startswith(("filled ","blocked · "))):
+            missing.append(f"{at} {name} · {reason}")
+    lines = [f"🔍 Cond60 + BANKNIFTY · {len(expected)-len(missing)}/{len(expected)} decisions"]
+    lines.extend("⚠️ "+detail for detail in missing)
+    cursor = str(state.get("f1",{}).get("cursor") or "")[:16].replace("T"," ")
+    if cursor != f"{day} 15:25":
+        lines.append("⚠️ F1 closing cursor unconfirmed · "+(cursor or "missing"))
+    else:
+        lines.append("⚡ F1 processed through 15:25 IST")
+    if state.get("entry_pause"):
+        lines.append("⚠️ Last Growth checkpoint had entries paused")
+    return lines
 
 
 def final_report(runs, *, strict=False):
@@ -656,7 +706,7 @@ def account_report(runs,account,cache):
              and not any(e.get("warning") or not e.get("reason") for e in scans) and not missing)
     fills = [e for e in events if e.get("status") == "FILLED"]
     if not fills:
-        lines.insert(1,"No paper fills recorded · "+("all 26 decisions logged without warnings."
+        lines.insert(1,"Final E · No paper fills recorded · "+("all 26 decisions logged without warnings."
                      if clean else "coverage incomplete or flagged. Review missing and warning records."))
     for row in rows:
         lines.append(f"{row.get('symbol','?')} · {row.get('entry_date','')} {row.get('entry_time','')} "
@@ -675,6 +725,11 @@ def account_report(runs,account,cache):
     saved += [p["entry_order"]["order_id"] for p in positions if p.get("entry_order",{}).get("filled_at","").startswith(DAY)]
     if Counter(saved) != Counter(e["order_id"] for e in events if e["status"] == "FILLED"):
         lines.append("Check archived fills against saved positions and journal")
+    if account=="E" and (DATA/"nine_import.json").exists():
+        try:
+            lines.extend(unified_coverage(json.loads((DATA/"growth.json").read_bytes()),DAY))
+        except (OSError,ValueError,TypeError,AttributeError):
+            lines.append("⚠️ Unreadable unified checkpoint. Additional strategies unverified.")
     if DAY >= DETAIL_DAY:
         details = report(DAY,scans)
         if account=="E":

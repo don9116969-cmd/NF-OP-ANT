@@ -1,0 +1,11 @@
+{
+  "source": "ab35893c985c20798c4d5355c39a7500a86f3a76",
+  "files": {
+    "futures_journal.csv": "3baf9901c06d843f5db5fe202c249fad27f75a69a198916210f9d2f534d2690b",
+    "growth.json": "382d7e39ba00359cc98c3edebe1d256c4fd9e157682d58516470e6a724830d56",
+    "futures_state.json": "b79dfef857f60464fdf15c50d7b09f8232dcf78b7a1ed0773efba297463a87d2",
+    "nifty_fut_1min_real.csv": "608116d35e386cdd544c01fffbbe297c65b18898b76e58365ebf7c16aa71464d",
+    "hybrid_position.json": "34d33fe877b9d88ee48c77adf0efa73ebdc429bab1c3807a24367aeff1526fd4",
+    "hybrid_spot.csv": "a01bc903e14966a0f161c5c1116855e8527e093a03640ded0db0788a798480a1"
+  }
+}

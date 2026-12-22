@@ -8,6 +8,8 @@ import json
 import datetime
 import calendar
 import urllib.request
+import tempfile
+import threading
 from typing import Dict, Optional, Tuple
 import numpy as np
 import pandas as pd
@@ -19,8 +21,14 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 SCRIP_MASTER_PATH = os.path.join(BASE_DIR, "data", "angel_scrip_master.json")
 
 _SCRIP_CACHE = {}
+_MASTER_LOCK = threading.Lock()
 
 def ensure_scrip_master(max_age_hours: int = 168, name: str = "NIFTY") -> list:
+    # Growth and futures can start their market-data workers simultaneously.
+    with _MASTER_LOCK:
+        return _load_master(max_age_hours, name)
+
+def _load_master(max_age_hours: int = 168, name: str = "NIFTY") -> list:
     """Ensures local cache of Angel One Scrip Master is fresh and cached in memory."""
     global _SCRIP_CACHE
     target_name = name.upper()
@@ -43,8 +51,16 @@ def ensure_scrip_master(max_age_hours: int = 168, name: str = "NIFTY") -> list:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=30) as resp:
                 content = resp.read()
-            with open(SCRIP_MASTER_PATH, "wb") as f:
-                f.write(content)
+            rows = json.loads(content)
+            if not isinstance(rows, list) or not rows or not all(isinstance(row, dict) for row in rows):
+                raise ValueError("Invalid instrument list")
+            if not any(row.get("name")==target_name and row.get("instrumenttype")=="OPTIDX" for row in rows):
+                raise ValueError("Missing requested options")
+            with tempfile.TemporaryDirectory(dir=parent_dir or ".") as staging:
+                temp = os.path.join(staging, "master.json")
+                with open(temp, "wb") as f:
+                    f.write(content)
+                os.replace(temp, SCRIP_MASTER_PATH)
         except Exception as e:
             if not os.path.exists(SCRIP_MASTER_PATH):
                 raise RuntimeError(f"Failed to download Angel One scrip master: {e}")

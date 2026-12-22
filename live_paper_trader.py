@@ -145,6 +145,7 @@ class LivePaperTrader:
         self.position_path = "data/" + filename("active_positions.json",book)
         self.target_strategy = target_strategy.lower()
         self.handoff_time = handoff_time
+        self.nine = None
         self.shift = None
         self.receipt = {}
         self.buffered_from = {}
@@ -222,8 +223,10 @@ class LivePaperTrader:
                         closed_now = (p_mask & df_j["date"].eq(str(now.date()))
                                       & df_j["exit_time"].str.startswith(now.strftime("%H:%M")))
                         for _,row in df_j[closed_now].iterrows():
+                            from src.paper_execution import position_lots, option_fees
+                            n = 1 if pd.isna(row.get("lots")) else position_lots(row)
                             equity -= max(0.,float(row["capital_used"])+float(row["net_pnl"])
-                                          +option_charges(float(row["capital_used"]),0,str(row["entry_date"])))
+                                          +option_fees(float(row["capital_used"]),0,str(row["entry_date"]),n))
             except Exception:
                 if self.broker:
                     raise RuntimeError("Cannot reconcile option equity")
@@ -253,6 +256,9 @@ class LivePaperTrader:
                                      else CandleFeed(self.smart_api, now=get_ist_now))
                         self.feed.depth = depth
                         if depth.live:
+                            if depth.growth_minutes:
+                                from src.nine import tokens
+                                for token in tokens():depth.track_open(token)
                             if self.shift or get_ist_now().time() < dtime(9,15):
                                 self._buffer_overnight()
                             try:
@@ -330,7 +336,7 @@ class LivePaperTrader:
                 print(f"\n[PRE-MARKET STANDBY] Bot initialized early at {now.strftime('%I:%M:%S %p')} IST.")
                 print(f"Waiting {int(wait_secs)} seconds until NSE market opens at 09:15:00 AM IST...")
                 send_telegram_alert(
-                    f"⏳ Final E · PAPER · {now:%d %b %H:%M} IST\n"
+                    f"⏳ {'Nine' if os.getenv('NFOP_NINE')=='1' else 'Final E'} · PAPER · {now:%d %b %H:%M} IST\n"
                     "🕘 Standing by for 09:15 · Real orders disabled",
                     alert_key=f"PREMARKET:{now.date()}"
                 )
@@ -516,6 +522,11 @@ class LivePaperTrader:
                     if p and (p.get("book","A") != self.book or
                               (self.book in ("B", "E") and not p.get("entry_order"))):
                         raise RuntimeError("Invalid paper account in checkpoint")
+                    if p and self.book=="E" and os.getenv("NFOP_NINE")=="1":
+                        from src.paper_execution import validate_open_fill
+                        if s_key not in ("p1","p2","p3","p4") or p.get("slot_key") != s_key:
+                            raise ValueError("Unexpected unified position")
+                        validate_open_fill(p)
                     if s_key in self.active_positions and p:
                         if "entry_time" in p and isinstance(p["entry_time"], str):
                             p["entry_time"] = datetime.fromisoformat(p["entry_time"].replace("Z", ""))
@@ -530,7 +541,7 @@ class LivePaperTrader:
                             tag = "OVERNIGHT Futures" if is_fut else ("OVERNIGHT Option Swing" if is_opt_swing else "in-flight")
                             print(f"[RECOVERY] Restored {tag} position for {s_key} entered at {p.get('entry_time')}")
             except Exception as e:
-                if self.broker:
+                if self.broker or (self.book=="E" and os.getenv("NFOP_NINE")=="1"):
                     raise RuntimeError("Cannot restore paper positions") from e
                 print(f"[WARN] Failed to load active positions: {e}")
 
@@ -566,6 +577,8 @@ class LivePaperTrader:
                 df_j = pd.read_csv(self.journal_path)
                 if not df_j.empty and "date" in df_j.columns and "strategy" in df_j.columns:
                     today_j = df_j[df_j["date"].astype(str) == str(today_date)]
+                    if self.book=="E" and "record_type" in today_j:
+                        today_j=today_j[today_j["record_type"]=="forward_paper"]
                     for _, row in today_j.iterrows():
                         s_name = str(row["strategy"])
                         s_name_l = s_name.lower()
@@ -1219,6 +1232,10 @@ class LivePaperTrader:
                 if self.book == "E":
                     self._paper_wait(.01)
                 self._warm_depth(today_date)
+            if os.getenv("NFOP_NINE")=="1":
+                from src.nine import Nine
+                self.nine=Nine(self)
+                self.nine.start()
             self.health_monitor = start_monitor(self.broker.depth,self)
             if self.health_monitor and isinstance(self.feed,LiveFeed):
                 if getattr(self.feed,"history_error",None):
@@ -1247,9 +1264,14 @@ class LivePaperTrader:
 
         if self.target_strategy == "portfolio":
             send_telegram_alert(
+                (f"🚀 Nine · PAPER · Compounding · {ist_now:%H:%M:%S} IST\n"
+                 "🟢 NIFTY ₹1,00,000 · P1–P4 (1–10 lots) + Cond60\n"
+                 "🔵 BANKNIFTY ₹75,000 · BN1 + E4 + Buffer\n"
+                 "⚡ Futures ₹3,50,000 · F1\n"
+                 "🔒 Real orders disabled · /status · /scans" if self.nine else
                 f"🚀 Final E · PAPER · {ist_now:%H:%M:%S} IST\n"
                 f"🔎 {os.getenv('NFOP_SESSION','local').title()} · P1–P4 · 1 lot\n"
-                "🔒 Real orders disabled · /e · /journal",
+                "🔒 Real orders disabled · /e · /journal"),
                 alert_key=f"PORTFOLIO:{today_date}:{os.getenv('NFOP_SESSION','local')}")
         else:
             send_telegram_alert(
@@ -1278,6 +1300,8 @@ class LivePaperTrader:
         while get_ist_now().time() < eod_cutoff:
             if self.shift and self.shift.slot == "morning" and self.shift.release(self,get_ist_now()):
                 return
+            if self.nine:
+                self.nine.publish()
             if self.handoff_time is not None and get_ist_now().time() >= self.handoff_time:
                 print(f"[CI HANDOFF] Reached {self.handoff_time.strftime('%H:%M')} IST; saving state before runner timeout.")
                 self.save_active_positions()
@@ -1915,7 +1939,9 @@ class LivePaperTrader:
             return True
         pending = pos["pending_exit"]
         pos["retry_at"] = (now+timedelta(seconds=5)).isoformat()
-        order = self.broker.execute(pos, "SELL", pending["reference"])
+        from contextlib import nullcontext
+        with self.nine.cash if self.nine else nullcontext():
+            order = self.broker.execute(pos, "SELL", pending["reference"])
         if order is None:
             if self.health_monitor and not pending.get("warned"):
                 self.health_monitor.warn(f"⚠️ {LABEL[self.book]} {slot.upper()} exit pending · {self.broker.last_rejection}. Retrying.")
@@ -1939,7 +1965,7 @@ class LivePaperTrader:
                 charges=closed["charges"],
                 net_pnl=closed["net_pnl"],
                 details=(
-                    f"{pos['symbol']} | Entry: ₹{closed['entry_p']:.2f} ({closed['entry_time']})"
+                    f"{pos['symbol']} × {pos.get('lots',1)} lot(s) | Entry: ₹{closed['entry_p']:.2f} ({closed['entry_time']})"
                     f" -> Exit: ₹{closed['exit_p']:.2f} ({closed['exit_time']})"
                 ),
                 time_str=closed["exit_time"],
@@ -2077,20 +2103,28 @@ class LivePaperTrader:
                 if block:
                     return block
                 if slot_key == "p3":
-                    new_pos["protect_p3"] = self.capital + self.risk.state["realized"] < 53000
+                    new_pos["protect_p3"] = self.capital + (self.risk.booked_pnl if self.nine else self.risk.state["realized"]) < 53000
             new_pos["book"] = self.book
             new_pos["slot_key"] = slot_key
-            free = self._available_option_equity() - self._deployed_option_capital()
-            order = self.broker.execute(new_pos, "BUY", new_pos["entry_p"], free_cash=free)
-            if order is None:
-                return self.broker.last_rejection or "Paper entry rejected"
-            apply_entry(new_pos, order)
-            self.active_positions[slot_key] = new_pos
-            self._track_open(slot_key,new_pos)
-            self.save_active_positions()
-        from config import option_charges
-        entry_chg_est = option_charges(float(new_pos["cost"]), 0.0, today_date.strftime("%Y-%m-%d"), legs=1)
-        new_pos["reserve"] = round(float(new_pos["cost"]) + float(entry_chg_est), 2)
+            from contextlib import nullcontext
+            with self.nine.cash if self.nine else nullcontext():
+                free = self.nine.free() if self.nine else self._available_option_equity() - self._deployed_option_capital()
+                if self.nine:
+                    from src.paper_execution import final_e_lots
+                    if not self.risk or self.risk.booked_pnl is None:
+                        return "Final E realized equity unavailable"
+                    equity = round(self.capital + self.risk.booked_pnl, 2)
+                    new_pos.update(sizing_equity=equity, lots=final_e_lots(equity))
+                order = self.broker.execute(new_pos, "BUY", new_pos["entry_p"], free_cash=free)
+                if order is None:
+                    return self.broker.last_rejection or "Paper entry rejected"
+                apply_entry(new_pos, order)
+                self.active_positions[slot_key] = new_pos
+                self._track_open(slot_key,new_pos)
+                self.save_active_positions()
+        if not live:
+            entry_chg_est = option_charges(float(new_pos["cost"]), 0.0, today_date.strftime("%Y-%m-%d"), legs=1)
+            new_pos["reserve"] = round(float(new_pos["cost"]) + float(entry_chg_est), 2)
         if not live and self._deployed_option_capital() + float(new_pos["reserve"]) > self._available_option_equity():
             print(f"[BUDGET] Skipping {slot_key.upper()}: reserve INR {new_pos['reserve']:.0f} exceeds free option pool.")
             return
@@ -2111,7 +2145,7 @@ class LivePaperTrader:
         try:
             new_pos["entry_alert_accepted"] = send_trade_entry_alert(
                 portfolio=self.book,
-                qty=new_pos.get("lot_size",self.lot_size),
+                qty=new_pos.get("lot_size",self.lot_size)*new_pos.get("lots",1),
                 strategy=new_pos["strategy_name"],
                 spot=spot,
                 strike=str(new_pos.get("symbol") or new_pos["strike"]),

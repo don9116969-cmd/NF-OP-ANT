@@ -1,0 +1,172 @@
+{
+  "version": "Portfolio B Growth V1.0",
+  "growth": {
+    "shadow": false,
+    "balance": 75000,
+    "positions": {},
+    "history": [],
+    "losses": 0,
+    "until": "",
+    "used": "",
+    "month": "2026-12",
+    "total": 0.0,
+    "armed": false,
+    "paused": false
+  },
+  "shadow": {
+    "shadow": true,
+    "balance": 75000,
+    "positions": {},
+    "history": [],
+    "losses": 0,
+    "until": "",
+    "used": "",
+    "month": "2026-12",
+    "total": 0.0,
+    "armed": false,
+    "paused": false
+  },
+  "seen": [
+    "2026-12-21 12:29",
+    "2026-12-21 12:59",
+    "2026-12-21 13:29",
+    "2026-12-21 13:59",
+    "2026-12-21 15:09",
+    "2026-12-22 09:29",
+    "2026-12-22 09:59",
+    "2026-12-22 10:29",
+    "2026-12-22 10:59",
+    "2026-12-22 11:29",
+    "2026-12-22 11:59",
+    "2026-12-22 12:29",
+    "2026-12-22 12:59",
+    "2026-12-22 13:29",
+    "2026-12-22 13:59",
+    "2026-12-22 14:54",
+    "2026-12-22 15:09"
+  ],
+  "alerts": [
+    "2026-12-21pm",
+    "feedscanNIFTY2026-12-21",
+    "feedscanE42026-12-21",
+    "feedscanBN12026-12-21",
+    "feedscanBuffer2026-12-21",
+    "coverage2026-12-21",
+    "2026-12-21/today",
+    "2026-12-21/strategies",
+    "2026-12-21/shadow",
+    "2026-12-22am",
+    "2026-12-22pm",
+    "feedscanBuffer2026-12-22",
+    "expired2026-12-22 15:14",
+    "coverage2026-12-22"
+  ],
+  "audit": {
+    "2026-12-22 09:29": "no qualified setup",
+    "2026-12-22 09:59": "no qualified setup",
+    "2026-12-22 10:29": "no qualified setup",
+    "2026-12-22 10:59": "no qualified setup",
+    "2026-12-22 11:29": "no qualified setup",
+    "2026-12-22 11:59": "no qualified setup",
+    "2026-12-22 12:29": "no qualified setup",
+    "2026-12-22 12:59": "no qualified setup",
+    "2026-12-22 13:29": "no qualified setup",
+    "2026-12-22 13:59": "no qualified setup",
+    "2026-12-22 14:54": "no qualified setup",
+    "2026-12-22 15:09": "no qualified setup",
+    "2026-12-22 15:14": "data error"
+  },
+  "initial_start": "2026-12-21T12:13:02.367342",
+  "health": "2026-12-22 15:30 IST \u00b7 WS connected \u00b7 WS reads Nifty 52 / Bank 4 / derivatives 0 \u00b7 repairs 187 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "telegram": {
+    "polling": true,
+    "delivered": true,
+    "replied": true,
+    "commands": {
+      "/status": "2026-12-22T15:06:30",
+      "/positions": "2026-12-22T14:45:52"
+    }
+  },
+  "mode": "unified",
+  "scan_errors": {
+    "2026-12-22 15:14": "TimeoutError"
+  },
+  "handoff": "2026-12-22",
+  "feed": {
+    "out_of_order": 4356,
+    "discarded": 8968,
+    "spot": 452,
+    "option": 17967,
+    "verified": 10,
+    "ohl_drift": 4,
+    "mismatch": 1,
+    "calibrated": 6,
+    "spot_ready": true,
+    "bank_ready": true,
+    "last": {
+      "spot": "15:28",
+      "option": "15:28"
+    },
+    "reconnects": 0,
+    "repairs": 187,
+    "ws_99926000": 52,
+    "ws_99926009": 4,
+    "full": 0,
+    "errors": 0
+  },
+  "f1": {
+    "balance": 348776.03,
+    "base": 350000.0,
+    "cursor": "2026-12-22T15:05:00",
+    "history": [
+      {
+        "exit": "2026-12-11",
+        "net": 7505.29,
+        "symbol": "NIFTY29DEC26FUT",
+        "direction": "SHORT"
+      },
+      {
+        "exit": "2026-12-14",
+        "net": -777.87,
+        "symbol": "NIFTY29DEC26FUT",
+        "direction": "LONG"
+      },
+      {
+        "exit": "2026-12-16",
+        "net": -6420.65,
+        "symbol": "NIFTY29DEC26FUT",
+        "direction": "LONG"
+      },
+      {
+        "exit": "2026-12-17",
+        "net": 5110.8,
+        "symbol": "NIFTY29DEC26FUT",
+        "direction": "SHORT"
+      },
+      {
+        "exit": "2026-12-18",
+        "net": -6641.54,
+        "symbol": "NIFTY29DEC26FUT",
+        "direction": "LONG"
+      }
+    ],
+    "position": {
+      "symbol": "NIFTY29DEC26FUT",
+      "direction": "SHORT",
+      "entry_p": 25627.6,
+      "sl_p": 25532.8,
+      "lots": 1,
+      "lot_size": 65,
+      "cost": 165000.0,
+      "stop_stage": "Lock +50",
+      "peak_pts": 334.95,
+      "mark": 25481.0,
+      "asof": "2026-12-22 15:05"
+    }
+  },
+  "entry_pause": false,
+  "history_requests": {
+    "reads": 179,
+    "throttles": 123
+  }
+}

@@ -1,4 +1,4 @@
-"""One-lot paper orders. Only a market data reader is injected here."""
+"""Whole-lot paper orders. Only a market data reader is injected here."""
 from datetime import datetime, timedelta, time
 import json
 import math
@@ -20,7 +20,50 @@ def paper_only():
 
 
 def paused():
-    return Path("data/STOP_PAPER").exists() or os.getenv("STOP_PAPER") == "1"
+    return Path("data/STOP_PAPER").exists() or os.getenv("STOP_PAPER","").strip().lower() in ("1","true","yes","on")
+
+
+FINAL_E_MAX_LOTS = 10
+FINAL_E_STEP = 75000
+
+
+def final_e_lots(equity):
+    if not math.isfinite(equity):
+        raise ValueError("Invalid Final E sizing equity")
+    return max(1, min(FINAL_E_MAX_LOTS, math.floor(round(equity, 2) / FINAL_E_STEP)))
+
+
+def position_lots(pos):
+    n = float(pos.get("lots", 1))
+    if not n.is_integer() or not 1 <= n <= FINAL_E_MAX_LOTS:
+        raise ValueError("Invalid option lot count")
+    return int(n)
+
+
+def validate_open_fill(pos):
+    """Reconcile saved units before relying on a restored reservation or exit."""
+    order = pos["entry_order"]
+    lot = int(pos["lot_size"])
+    lots = position_lots(pos)
+    qty = lot * lots
+    price = float(order["price"])
+    if (lot <= 0 or int(pos["contract"]["lotsize"]) != lot
+            or order.get("lots", 1) != lots or order.get("lot_size", lot) != lot
+            or order["filled_qty"] != qty or order.get("quantity", qty) != qty
+            or order.get("side") != "BUY" or order.get("status") != "FILLED"
+            or order.get("symbol") != pos["symbol"] or str(pos["contract"]["token"]) != order.get("token")
+            or not math.isfinite(price) or price <= 0 or price != float(pos["entry_p"])
+            or abs(round(price * qty, 2) - float(pos["cost"])) > .001
+            or not math.isfinite(float(pos["cost"]))):
+        raise ValueError("Invalid paper entry fill")
+    expected = round(pos["cost"] + option_fees(pos["cost"], 0, order["filled_at"][:10], lots), 2)
+    if not math.isclose(float(pos["reserve"]),expected,abs_tol=.001):
+        raise ValueError("Invalid paper reservation")
+
+
+def option_fees(buy, sell, day, lots):
+    """Match the replay's conservative per-lot charge model."""
+    return round(lots * option_charges(buy/lots, sell/lots, day), 2)
 
 
 def sweep(levels, quantity):
@@ -78,7 +121,15 @@ class PaperBroker:
                 raise ValueError("invalid instrument")
             if (buying and reference is None) or (reference is not None and reference <= 0):
                 raise ValueError("invalid reference")
-            qty = int(contract["lotsize"] if buying else pos["lot_size"])
+            lots = position_lots(pos)
+            if buying and lots > 1 and (order["book"] != "E" or os.getenv("NFOP_NINE") != "1"
+                    or lots != final_e_lots(pos.get("sizing_equity", 0))):
+                raise ValueError("Invalid compounding request")
+            lot = int(contract["lotsize"] if buying else pos["lot_size"])
+            qty = lot * lots
+            if not buying and (pos.get("entry_order") or {}).get("filled_qty", qty) != qty:
+                raise ValueError("Position quantity disagrees with entry fill")
+            order.update(lots=lots, lot_size=lot)
             if qty <= 0 or contract.get("symbol") != pos["symbol"] or pos["expiry_date"] < str(start.date()):
                 raise ValueError("invalid lot, symbol or expiry")
             order["quantity"] = qty
@@ -117,8 +168,8 @@ class PaperBroker:
                 if paused():
                     raise ValueError("entry kill switch")
                 cost = price*qty
-                reserve = cost+option_charges(cost,0,str(now.date()))
-                if price < config.DYNAMIC_MIN_PREMIUM or (reserve if order["book"] in ("B","E") else cost) > getattr(config, slot.upper()+"_MAX_BUDGET"):
+                reserve = round(cost+option_fees(cost,0,str(now.date()),lots),2)
+                if price < config.DYNAMIC_MIN_PREMIUM or (reserve if order["book"] in ("B","E") else cost) > lots * getattr(config, slot.upper()+"_MAX_BUDGET"):
                     raise ValueError("premium outside budget")
                 if free_cash is None or not math.isfinite(free_cash) or reserve > free_cash:
                     raise ValueError("insufficient cash")
@@ -149,11 +200,12 @@ def apply_entry(pos, order):
     slot = pos["slot_key"].upper()
     moment = datetime.fromisoformat(order["filled_at"])
     qty = order["filled_qty"]
+    lots = order.get("lots",1)
     cost = round(price*qty,2)
     pos.update(entry_order=order, entry_depth=snapshot(order), model_time=pos["entry_time"],
                entry_time=moment.isoformat(sep=" "), last_checked_ts=moment.isoformat(sep=" "),
-               entry_bar_evaluated=True, lot_size=qty, entry_p=price, cost=cost, peak_p=price,
-               reserve=round(cost+option_charges(cost,0,str(moment.date())),2),
+               entry_bar_evaluated=True, lot_size=qty//lots, lots=lots, entry_p=price, cost=cost, peak_p=price,
+               reserve=round(cost+option_fees(cost,0,str(moment.date()),lots),2),
                sl_p=round(price*(1-getattr(config,slot+"_SL_PCT")),2),
                tp_p=round(price*(1+getattr(config,slot+"_TARGET_PCT")),2),
                feed="PAPER NFO depth "+order["source"])
@@ -171,12 +223,15 @@ def apply_entry(pos, order):
 def close_record(pos, order):
     entry = pos["entry_order"]
     buy = pos["cost"]
-    qty = pos["lot_size"]
+    lots = position_lots(pos)
+    qty = pos["lot_size"] * lots
+    if entry["filled_qty"] != qty or order["filled_qty"] != qty:
+        raise ValueError("Mismatched paper fill quantity")
     sell = order["price"]*qty
     date = order["filled_at"][:10]
-    fees = option_charges(buy,sell,date)
+    fees = option_fees(buy,sell,date,lots)
     def net(b,s):
-        return round(s-b-option_charges(b,s,date),2)
+        return round(s-b-option_fees(b,s,date,lots),2)
     slip = config.SLIPPAGE_PCT
     model_buy = entry["reference"]*qty*(1+slip)
     model_sell = order["reference"]*qty*(1-slip) if order["reference"] else None
@@ -188,4 +243,4 @@ def close_record(pos, order):
                 pessimistic_net_pnl=net(buy*1.01,sell*.99), entry_depth=pos["entry_depth"],
                 exit_depth=snapshot(order), exit_reason=pos["pending_exit"]["reason"],
                 data_feed=pos["feed"], order_id=entry["order_id"], exit_order_id=order["order_id"],
-                lot_size=qty, symbol=pos["symbol"], signal_time=pos["signal_time"])
+                lot_size=pos["lot_size"], lots=lots, symbol=pos["symbol"], signal_time=pos["signal_time"])

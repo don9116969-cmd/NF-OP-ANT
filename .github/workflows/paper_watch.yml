@@ -33,7 +33,7 @@ jobs:
   prepare:
     # Phase timers are relative to approximately 22:31 IST the preceding day.
     # No secrets or trading process are needed while waiting.
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.repository == 'don9116969-cmd/NF-OP-ANT'
     runs-on: ubuntu-latest
     environment: ${{ inputs.arm && inputs.defer && 'paper-watch-evening' || 'paper-watch-verify' }}
     permissions: {}
@@ -62,7 +62,7 @@ jobs:
       - run: echo "Watch phase timers ready"
   watch:
     needs: prepare
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.repository == 'don9116969-cmd/NF-OP-ANT'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

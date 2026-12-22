@@ -1,0 +1,25 @@
+# Nine paper strategies
+
+## Operational boundary
+
+Use the NF-OP-ANT trading_bot workflow on main with NFOP_NINE=1. Keep TRADING_MODE=PAPER, ALLOW_REAL_ORDERS=0 and F1_PAPER_ONLY enabled. Only the ANT owner logs in and polls Telegram. The unified session and checkpoint publisher require don9116969-cmd/NF-OP-ANT main (GitHub repository ID 1489787536). A fork or renamed repository must be explicitly reviewed before use. A standby reader can overlap during transfer. Growth and Hybrid F1 receive candle and LTP methods only. The strategy code cannot submit broker orders.
+
+- NIFTY options start with INR 100,000 shared by P1–P4 and Cond60. BANKNIFTY options start with INR 75,000 shared by BN1, E4 and Buffer. Each account includes its own realized forward exits and subtracts its own reservations. Cash never moves between accounts. The same-minute settlement hold still applies to Final E exits.
+- In unified paper mode P1–P4 size each new entry at one lot per INR 75,000 of Final E equity (INR 100,000 plus realized forward P1–P4 net), rounded down with a minimum of one and a maximum of ten. The existing per-lot budget, full displayed depth, NIFTY free cash and 60-second limit must all pass. No partial sizing. Existing positions keep their entry quantity. Protection marks use full-depth prices and per-lot equivalent net. Cash and reported P&L use all lots. Final E keeps P3 priority. Cond60 uses its own profit for size steps. The three bank strategies use their combined profit. Growth premium ceilings are local to each index. The historical Growth balance remains for checkpoint reconciliation only.
+- F1 uses INR 350,000 plus forward futures journal P&L with the Hybrid 165 rules, rollover, cursor and overnight state. Its stop is on spot. Each new entry, reversal or rollover must fit within the isolated F1 balance at the configured INR 165,000 margin estimate per lot. A blocked replacement leaves the old trade closed. This estimate does not track intraday exchange margin changes. F1 uses five-minute decisions and candle-based paper fills. Same-day reconstruction can differ from executable prices.
+- Options entries require valid fresh depth and remain subject to the 60-second limit. Growth and F1 use shared WebSocket packets with a separate candle accumulator and rate-limited history reads for warmup and repair. Monitor BankNIFTY as well as NIFTY. An incomplete scan is unresolved.
+- The account owner stores Final E in active_positions.json, final_e.json and trade_journal.csv, Growth in growth.json and F1 in hybrid_position.json, futures_state.json and futures_journal.csv under data. hybrid_spot.csv is the F1 input history. The turnover and original Final E reports retain their component scope. The old shadow ledger cannot initiate entries.
+
+## Cutover after approval
+
+1. Check both repositories for more recent code, pending journal writes, open trades and active runners. Arrange the switch between sessions. Retire the standalone NF-OP trading schedule and its external triggers with the owner's permission. Stop if any competing writer is active.
+2. Fetch both main branches. Incorporate the latest ANT changes without overwriting its state. From this checkout run `python tools/import_nine.py ../NF-OP cloud/main` to inspect the source and repeat with `--stage-local` to copy the final settled snapshot. Confirm the source remote name and hash. This one-time tool rejects local ledger drift from its manifest. Do not repeat the import after unified trading begins.
+3. Compare open contracts, quantities, dates, stops, P&L, pending exits and F1 cursor with the source. Check the ANT Telegram and Angel account credentials are the intended account. Keep the original histories and never seed historical simulation returns into the bot.
+4. Run `python -m unittest discover -s tests -v`. The optional real-chain test uses the local scratch research archive. The standalone `python live_paper_trader.py --replay` command is a P1–P4 diagnostic only. Verify GitHub Actions in verify_only mode after publication. Check the deployed commit and confirm a single owner before the next session.
+5. Verify opening bids for every held option, F1 cursor, all 26 Final E and 13 Growth decisions, handover hashes, closing positions, alerts and account totals. A stock market holiday, delayed job or feed outage can still cause gaps. Never manufacture missed fills.
+
+## Monitoring and recovery
+
+Use /status, /strategies, /nifty, /banknifty, /futures, /scans, /health, /journal, /trades and /download on the ANT Telegram account. The combined display shows realized equity. Marks are listed separately. Downloads contain one CSV of forward exits for each portfolio. The Growth scan list uses signal minute timestamps. Buffer's 15:14 candle is evaluated at 15:15.
+
+An ambiguous transfer or missing ledger needs reconciliation. Preserve both Actions artifacts and the latest main commit. Identify the last confirmed owner and check the open positions, closed trade IDs and cursors before restarting. STOP_PAPER pauses new options entries. It is not a global futures stop. Never start both scheduled systems for the same positions.
