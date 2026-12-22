@@ -1,15 +1,17 @@
 {
   "version": 1,
-  "day": "2026-12-21",
-  "last": -141.07,
+  "day": "2026-12-22",
+  "last": 971.54,
   "month_base": 0.0,
   "week_base": 0.0,
   "week_low": -520.59,
   "armed": "",
   "trigger": "",
   "restart": "",
-  "seen": [],
-  "realized": 0.0,
-  "daily": 0.0,
-  "updated": "2026-12-21T15:29:05.033319"
+  "seen": [
+    "6341c3c2dd2d4831bbdedfa723cf926f"
+  ],
+  "realized": 971.54,
+  "daily": 971.54,
+  "updated": "2026-12-22T10:26:29.012002"
 }
