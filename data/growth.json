@@ -85,7 +85,7 @@
     "2026-12-23 13:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-23 14:16 IST \u00b7 WS connected \u00b7 WS reads Nifty 45 / Bank 0 / derivatives 0 \u00b7 repairs 59 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-23 14:20 IST \u00b7 WS connected \u00b7 WS reads Nifty 45 / Bank 0 / derivatives 0 \u00b7 repairs 59 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -103,9 +103,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 11427,
-    "spot": 154,
-    "option": 12052,
+    "discarded": 12011,
+    "spot": 162,
+    "option": 12696,
     "verified": 10,
     "ohl_drift": 12,
     "mismatch": 14,
@@ -113,8 +113,8 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "spot": "14:14",
-      "option": "14:14"
+      "spot": "14:18",
+      "option": "14:19"
     },
     "reconnects": 0,
     "repairs": 59,
