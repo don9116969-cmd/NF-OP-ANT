@@ -79,7 +79,7 @@
     "2026-12-23 12:29": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-23 12:46 IST \u00b7 WS connected \u00b7 WS reads Nifty 115 / Bank 0 / derivatives 7 \u00b7 repairs 193 \u00b7 reconnects 2 \u00b7 FULL errors 0",
+  "health": "2026-12-23 12:47 IST \u00b7 WS connected \u00b7 WS reads Nifty 119 / Bank 0 / derivatives 7 \u00b7 repairs 197 \u00b7 reconnects 2 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -97,30 +97,30 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 38144,
-    "spot": 396,
-    "option": 25119,
-    "ohl_drift": 22,
+    "discarded": 38285,
+    "spot": 398,
+    "option": 25283,
+    "ohl_drift": 23,
     "verified": 36,
-    "mismatch": 14,
+    "mismatch": 15,
     "calibrated": 4,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "spot": "12:44",
-      "option": "12:44"
+      "spot": "12:45",
+      "option": "12:45"
     },
     "reconnects": 2,
-    "repairs": 193,
-    "ws_99926000": 115,
+    "repairs": 197,
+    "ws_99926000": 119,
     "ws_nfo": 7,
     "full": 0,
     "errors": 0
   },
   "f1": {
-    "balance": 348776.03,
+    "balance": 356916.89,
     "base": 350000.0,
-    "cursor": "2026-12-23T12:40:00",
+    "cursor": "2026-12-23T12:45:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -156,25 +156,32 @@
         "net": -6641.54,
         "symbol": "NIFTY29DEC26FUT",
         "direction": "LONG"
+      },
+      {
+        "exit": "2026-12-23",
+        "exit_time": "12:45:00",
+        "net": 8140.86,
+        "symbol": "NIFTY29DEC26FUT",
+        "direction": "SHORT"
       }
     ],
     "position": {
       "symbol": "NIFTY29DEC26FUT",
-      "direction": "SHORT",
-      "entry_p": 25627.6,
-      "sl_p": 25532.8,
+      "direction": "LONG",
+      "entry_p": 25487.1,
+      "sl_p": 25347.97171648828,
       "lots": 1,
       "lot_size": 65,
       "cost": 165000.0,
-      "stop_stage": "Lock +50",
-      "peak_pts": 334.95,
-      "mark": 25475.0,
-      "asof": "2026-12-23 12:40"
+      "stop_stage": "ATR",
+      "peak_pts": 0.0,
+      "mark": 25486.1,
+      "asof": "2026-12-23 12:45"
     }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 193,
-    "throttles": 124
+    "reads": 197,
+    "throttles": 127
   }
 }
