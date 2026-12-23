@@ -222,5 +222,30 @@
   "NINE:ecbfdd6668cfbbc083de4161": {
     "sent_at": "2026-12-23T15:15:45.371059+05:30",
     "message_id": 563
+  },
+  "E:SUMMARY:2026-12-23": {
+    "sent_at": "2026-12-23T15:30:19.578933+05:30",
+    "message_id": 570
+  },
+  "NINE:0380cbf993f87296963fb50f": {
+    "sent_at": "2026-12-23T15:30:20.321460+05:30",
+    "message_id": 571
+  },
+  "NINE:f625b6afbce48ce2c772bf1a": {
+    "pending": true,
+    "message": "\ud83d\udcca PAPER \u00b7 2026-12-23 \u00b7 15:30 IST\n\n\ud83d\udfe2 NIFTY Options \u00b7 0 open\nToday \u20b9+0.00 \u00b7 0 closed\nBooked \u20b9100,971.54 \u00b7 net \u20b9+971.54\nHeld \u20b90.00 \u00b7 free \u20b9100,971.54\n\ud83d\udcc8 P1\u2013P4 target \u00b7 1 lot(s) before cash and depth checks\nP1 \u00b7 flat \u00b7 0 exits \u00b7 \u20b9+0.00\nP2 \u00b7 flat \u00b7 0 exits \u00b7 \u20b9+0.00\nP3 \u00b7 flat \u00b7 1 exits \u00b7 \u20b9+971.54\nP4 \u00b7 flat \u00b7 0 exits \u00b7 \u20b9+0.00\nCond60 \u00b7 flat \u00b7 0 exits \u00b7 \u20b9+0.00\n\ud83d\udd12 Real orders disabled \u00b7 marks excluded from totals",
+    "markup": null
+  },
+  "NINE:3c6c440e4905a45d36e2f3e4": {
+    "sent_at": "2026-12-23T15:30:22.538841+05:30",
+    "message_id": 572
+  },
+  "NINE:2cc262bc40f81b9e81287576": {
+    "sent_at": "2026-12-23T15:30:23.096761+05:30",
+    "message_id": 573
+  },
+  "NINE:98417a69cbdc3c6b6b804181": {
+    "sent_at": "2026-12-23T15:30:23.675636+05:30",
+    "message_id": 574
   }
 }
