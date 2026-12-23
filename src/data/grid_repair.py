@@ -2,7 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import time, timedelta
 from math import isfinite
-from time import monotonic
+from time import monotonic, sleep
 
 import pandas as pd
 
@@ -36,6 +36,33 @@ class GridRepair:
         return values[0] if len(values) == 1 else None
 
     def read(self, contracts, missing, start, end, limit, floor, budget):
+        # Revisit unresolved strikes only. Preserve the same sealed signal minute
+        # and avoid re-downloading a verified volume history on an OI retry.
+        rows, screened, cache = {}, [], {}
+        pending = list(missing)
+        generation = self.feed.stream().generation
+        for attempt in range(20):
+            if (not pending or monotonic() >= limit or not self.feed.depth.connected.is_set()
+                    or self.feed.history_error or generation != self.feed.stream().generation):
+                break
+            if attempt:
+                print("[Grid repair] retry",attempt,"remaining",pending)
+                delay = min(4., .8 * attempt)
+                if monotonic()+delay >= limit:
+                    break
+                sleep(delay)
+            pending = [k for k in pending if not self.feed.stream().inactive(str(contracts[k]["token"]),end)]
+            if not pending:
+                break
+            found, excluded = self.batch(contracts,pending,start,end,limit,floor,budget,cache)
+            rows.update(found)
+            screened.extend(excluded)
+            pending = [k for k in pending if k not in rows and k not in screened]
+            if self.fetch_oi is None and pending and all(k in cache for k in pending):
+                break
+        return rows, screened
+
+    def batch(self, contracts, missing, start, end, limit, floor, budget, cache):
         rows, screened = {}, []
         stream = self.feed.stream()
         for k in missing:
@@ -44,7 +71,7 @@ class GridRepair:
             contract = contracts[k]
             token = str(contract["token"])
             try:
-                data = self.download(token, start, end, "NFO", limit)
+                data = cache.get(k) or self.download(token, start, end, "NFO", limit)
                 if end not in data:
                     continue
                 frame = pd.DataFrame.from_dict(
@@ -60,11 +87,21 @@ class GridRepair:
                 if start.time() == time(9,15):
                     with stream.lock:
                         total = stream.totals.get(token,{}).get(end)
-                    if total is None:
-                        if not pd.date_range(start,end,freq="min").isin(frame.index).all():
-                            continue
-                    elif frame.volume.sum() != total:
+                    # A dense broker session independently covers every minute.
+                    # Sparse sessions require proof from the sealed cumulative counter.
+                    full = pd.date_range(start,end,freq="min").equals(frame.index)
+                    if total is None and not full:
+                        total = self.feed.depth.confirmed_volume(token,end,price)
+                    matched = total is not None and frame.volume.sum() == total
+                    if not full and not matched:
+                        print("[Grid repair] sparse session",token,"history units",int(frame.volume.sum()),
+                              "sealed units",total)
                         continue
+                    if full and total is not None and not matched:
+                        print("[Grid repair] complete broker history replaced drifting WS volume",token)
+                cache[k] = data
+                if monotonic() >= limit:
+                    break
                 oi = self.signal_oi(token, end, limit)
                 if oi is None or not isfinite(oi) or oi < 0:
                     continue
@@ -81,6 +118,9 @@ class GridRepair:
             job = pool.submit(self.read, contracts, missing, start, end, limit, floor, budget)
             while not job.done() and monotonic() < limit:
                 self.service(.1)
+                if not job.done():
+                    # Avoid spinning when the service callback returns early.
+                    sleep(.01)
             if job.done() and monotonic() < limit:
                 return job.result()
             return {}, []

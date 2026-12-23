@@ -169,6 +169,16 @@ class TestStreamRouting(unittest.TestCase):
             result=self.tape.f1(params)
             self.assertEqual(result["data"][-1][1],25002.)
 
+    def test_f1_repeat_reuses_only_validated_same_boundary(self):
+        params=dict(symboltoken=SPOT,exchange="NSE",fromdate=str(self.t-MIN),todate=str(self.t))
+        self.tape.read=Mock(return_value={t:(25000.,25000.,25000.,25000.,0.) for t in (self.t-MIN,self.t)})
+        self.tape.f1(params)
+        self.tape.f1(params)
+        self.assertEqual(self.tape.read.call_count,1)
+        self.stream.reset()
+        self.tape.f1(params)
+        self.assertEqual(self.tape.read.call_count,2)
+
     def test_overnight_history_requires_the_previous_close(self):
         start=datetime(2026,12,22,15,28)
         end=datetime(2026,12,23,9,15)

@@ -141,6 +141,9 @@ class LiveTests(unittest.TestCase):
         with patch.object(self.depth,"signal_oi",return_value=11000):
             self.assertEqual(self.select()["strike"],26100)
             self.assertEqual(self.feed.scan["repaired_strikes"],[26100])
+            self.assertEqual(self.feed.scan["repaired_volume_units"],{"26100":130})
+            self.assertEqual(self.feed.scan["sealed_volume_units"],{"26100":None})
+            self.assertEqual(self.feed.scan["shared_history_throttles"],0)
             def late(*args):
                 self.now = self.now.replace(second=59)
                 return read.return_value
@@ -152,9 +155,55 @@ class LiveTests(unittest.TestCase):
         read=Mock(return_value={self.end:(80,82,79,81,2)})
         repair=GridRepair(self.feed,read,None,self.feed.sleep)
         with patch.object(self.depth,"signal_oi",return_value=11000):
-            self.assertEqual(repair({42:dict(token="42",lotsize=65,symbol="TEST")},
+            from time import monotonic
+            self.assertEqual(repair.batch({42:dict(token="42",lotsize=65,symbol="TEST")},
                                     [42],self.end.replace(hour=9,minute=15),self.end,
-                                    self.now+MIN,25,6000),({},[]))
+                                    monotonic()+20,25,6000,{}),({},[]))
+
+    def test_grid_retries_only_unresolved_with_exit_service(self):
+        from src.data.grid_repair import GridRepair
+        from src.data.history_gate import HistoryThrottle
+        from time import sleep
+        calls=[]
+        def download(token,*args):
+            calls.append(token)
+            if token=="2" and calls.count(token)==1:
+                raise HistoryThrottle()
+            return {self.end:(80,82,79,81,2)}
+        service=Mock(side_effect=lambda s:sleep(.01))
+        repair=GridRepair(self.feed,download,None,service)
+        contracts={i:dict(token=str(i),lotsize=65,symbol=str(i)) for i in (1,2)}
+        with patch.object(self.depth,"signal_oi",return_value=11000):
+            rows,_=repair(contracts,[1,2],self.end-MIN,self.end,self.now+MIN,25,6000)
+        self.assertEqual(calls,["1","2","2"])
+        self.assertEqual(set(rows),{1,2})
+        self.assertTrue(service.called)
+        self.assertEqual(rows[1][0].at[self.end,"volume"],130)
+
+    def test_sparse_history_requires_same_last_trade_across_boundary(self):
+        from src.data.grid_repair import GridRepair
+        from time import monotonic
+        end=self.end
+        before=(end+timedelta(seconds=59),81.,end,130,11000)
+        after=(end+MIN,81.,end,130,11000)
+        self.depth.boundaries["42"]=(before,after)
+        repair=GridRepair(self.feed,Mock(return_value={end:(80,82,79,81,2)}),None,self.feed.sleep)
+        args=({42:dict(token="42",lotsize=65,symbol="TEST")},[42],
+              end.replace(hour=9,minute=15),end,monotonic()+10,25,6000)
+        self.assertIn(42,repair.batch(*args,{})[0])
+        self.depth.boundaries["42"]=(before,(end+MIN,81.,end,195,11000))
+        self.assertFalse(repair.batch(*args,{})[0])
+
+    def test_full_sealed_history_can_repair_drifting_cumulative_counter(self):
+        from src.data.grid_repair import GridRepair
+        first=self.end.replace(hour=9,minute=15)
+        bars={first+i*MIN:(80,82,79,81,2) for i in range((self.end-first)//MIN+1)}
+        self.m.totals["42"][self.end]=42
+        repair=GridRepair(self.feed,Mock(return_value=bars),None,self.feed.sleep)
+        with patch.object(self.depth,"signal_oi",return_value=11000):
+            rows,_=repair({42:dict(token="42",lotsize=65,symbol="TEST")},
+                          [42],first,self.end,self.now+MIN,25,6000)
+        self.assertEqual(len(rows[42][0]),len(bars))
 
     def test_missing_grid(self):
         self.minute("26100",81,self.end,65)

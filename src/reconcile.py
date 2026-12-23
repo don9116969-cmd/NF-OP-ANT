@@ -73,6 +73,19 @@ class History(Historical):
             self.raw[key] = checked(super().candles(str(token),exchange), self.day, exchange=="NSE")
         return self.raw[key].copy()
 
+    def complete_session(self, token, exchange):
+        # A transient partial response must not poison all later comparisons.
+        for attempt in range(2):
+            try:
+                frame = checked(self.candles(token,exchange), self.day, True)
+                if exchange == "NFO" and (frame.volume<=0).any():
+                    raise ValueError("F1 liquidity gap")
+                return frame
+            except ValueError:
+                self.raw.pop((exchange,str(token)),None)
+                if attempt:
+                    raise
+
 
 class ReplayFeed(Feed):
     """Run the deployed Growth scanner with cached histories and a strict time cutoff."""
@@ -141,8 +154,12 @@ def f1(feed, ref, lines, save):
         contract = get_active_futures_contract(pd.Timestamp(day).date())
     if contract["symbol"]!=old["active_symbol"] or str(contract["token"])!=str(old["active_token"]):
         raise ValueError("contract mismatch")
-    spot = merged("hybrid_spot.csv",feed.candles("99926000","NSE"))
-    today = checked(feed.candles(contract["token"]),day,True)
+    if isinstance(feed,History):
+        spot = merged("hybrid_spot.csv",feed.complete_session("99926000","NSE"))
+        today = feed.complete_session(contract["token"],"NFO")
+    else:
+        spot = merged("hybrid_spot.csv",feed.candles("99926000","NSE"))
+        today = checked(feed.candles(contract["token"]),day,True)
     if (today.volume<=0).any():
         raise ValueError("F1 liquidity gap")
     fut = merged("nifty_fut_1min_real.csv",today)
@@ -172,16 +189,20 @@ def f1(feed, ref, lines, save):
         lines.append("⚠️ F1 mismatch · checkpoint unchanged")
         return
     if result:
-        if any(result[k]!=nowpos[k] for k in ("sl_p","stop_stage","peak_pts","be_armed")):
-            lines.append("⚠️ F1 trailing state differs · checkpoint unchanged")
-            return
+        drift = [k for k in ("sl_p","stop_stage","peak_pts","be_armed") if result[k]!=nowpos[k]]
+        if drift:
+            details = ", ".join(f"{k} {nowpos[k]} → {result[k]}" for k in drift)
+            lines.append("⚠️ F1 trades matched but trailing state differs (paper → replay) · "+details+" · checkpoint unchanged")
         final = _bars(spot,5).iloc[-1]
         signal = compute_futures_15m_indicators(_bars(spot,15).reset_index()).iloc[-1].signal
         short = result["direction"]=="SHORT"
         hit = final.high>=result["sl_p"] if short else final.low<=result["sl_p"]
         lines.append(f"{result['direction']} {result['symbol']} · stop {result['sl_p']:.2f} · close ₹{today.close.iloc[-1]:.2f}")
-        if hit or signal==(1 if short else -1):
+        live_hit = final.high>=nowpos["sl_p"] if short else final.low<=nowpos["sl_p"]
+        if hit or live_hit or signal==(1 if short else -1):
             lines.append("⚠️ Final bar calls for exit at next open")
+        if drift:
+            return
     if not save:
         lines.append("F1 matched · read-only")
         return
@@ -270,6 +291,7 @@ def entries(feed, growthfeed, frame, records, scans, audit, lines):
         try:
             if slot in EVALUATE:
                 if frame.empty:raise ValueError("No spot history")
+                feed.use_scan(rows,slot,at)
                 feed.scan=None
                 feed.spot_reason="No signal"
                 signal=EVALUATE[slot](feed,frame[frame.timestamp<at],at.date(),at,
@@ -285,7 +307,7 @@ def entries(feed, growthfeed, frame, records, scans, audit, lines):
             if not signal and not filled and slot in EVALUATE:
                 result=feed.scan["reason"] if feed.scan else feed.spot_reason
         except Exception as exc:
-            result="❓ Unverified "+type(exc).__name__+(" · paper "+filled if filled else "")
+            result="❓ Unverified "+diagnosis(exc)+(" · paper "+filled if filled else "")
         if reason in ("missing","data error","paused or timed out","awaiting quote") or reason.startswith("flagged"):
             reason="⚠️ "+reason
         lines.append(f"{label} · {result} | live {reason}")
@@ -379,12 +401,21 @@ def exits(feed, growthfeed, records, candidates, ref, lines):
             detail="❓ Exit unverified · "+type(exc).__name__
         lines.append(label+" | "+detail)
 
+def diagnosis(exc):
+    # Only fixed local messages are safe to send. SDK exceptions can contain headers.
+    known = {"bad timestamps","session gap","invalid prices","Missing historical data",
+             "Missing signal minute or OI","Session mismatch","roll or previous gap",
+             "contract mismatch","F1 liquidity gap","prior close missing","incomplete F1 replay",
+             "previous trades unresolved","ledger mismatch","F1 summary mismatch","Missing contract"}
+    return str(exc) if isinstance(exc,ValueError) and str(exc) in known else type(exc).__name__
+
+
 def section(lines,title,fn,*args):
     lines.append("\n"+title)
     try:
         return fn(*args)
     except Exception as exc:
-        lines.append("❓ Unverified · "+type(exc).__name__)
+        lines.append("❓ Unverified · "+diagnosis(exc))
         return None
 
 

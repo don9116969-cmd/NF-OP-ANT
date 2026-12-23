@@ -50,12 +50,26 @@ class Historical(CandleFeed):
         self.day = day
         self.depth = self
         self.frames = {}
+        self.zero_evidence = {}
         self.until = clock.monotonic()+720
+
+    def use_scan(self, records, slot, at):
+        """Only accept explicit sealed zero-volume evidence for this decision."""
+        self.zero_evidence = {}
+        for row in records:
+            if (row.get("book") != "E" or row.get("slot") != slot
+                    or row.get("direction") not in ("CE","PE")
+                    or pd.Timestamp(row.get("time")) != at
+                    or pd.Timestamp(row.get("signal")) != at-pd.Timedelta(minutes=1)):
+                continue
+            for strike in row.get("zero_volume_strikes",[]):
+                if strike in row.get("screened_strikes",[]):
+                    self.zero_evidence[at-pd.Timedelta(minutes=1),row["direction"],strike] = True
 
     def download(self, token, method, exchange="NFO"):
         params = dict(exchange=exchange,symboltoken=token,interval="ONE_MINUTE",
                       fromdate=self.day+" 09:15",todate=self.day+" 15:29")
-        for attempt in range(4):
+        for attempt in range(6):
             if clock.monotonic() >= self.until:
                 raise TimeoutError
             clock.sleep(1.1+attempt)
@@ -88,12 +102,16 @@ class Historical(CandleFeed):
             token = str(c["token"])
             if token not in self.frames:
                 df = self.candles(token)
+                if end not in df.index and self.zero_evidence.get((end,side,k)):
+                    continue
                 df.volume = nfo_quantity(df.volume,c)
                 oi = pd.DataFrame(self.download(token,self.oi))
                 oi.index = pd.to_datetime(oi.time).dt.tz_localize(None)
                 df["oi"] = oi.oi
                 self.frames[token] = df
             frame = self.frames[token].loc[start:end]
+            if end not in frame.index and self.zero_evidence.get((end,side,k)):
+                continue
             if end not in frame.index or pd.isna(frame.at[end,"oi"]):
                 raise ValueError("Missing signal minute or OI")
             rows[k] = (frame,c["symbol"],"Historical audit",c)
@@ -156,6 +174,8 @@ def review(feed,spot,events,book):
             lines.append(label+"P3 priority unresolved")
             continue
         try:
+            if hasattr(feed,"use_scan"):
+                feed.use_scan(rows,slot,stamp)
             feed.scan = None
             feed.spot_reason = "No signal"
             pos = EVALUATE[slot](feed,spot[spot.timestamp<stamp],stamp.date(),stamp,

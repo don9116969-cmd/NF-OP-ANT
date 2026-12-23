@@ -431,9 +431,25 @@ class CandleFeed:
         if (live and missing and repair and all(k in valid for k in missing)
                 and not self.history_error and self.depth.connected.is_set()
                 and generation == stream.generation and self.now() < deadline):
+            from src.data.history_gate import history
+            calls, throttled = history.calls, history.throttles
+            with stream.lock:
+                self.scan["sealed_volume_units"] = {
+                    str(k):stream.totals.get(str(contracts[k]["token"]),{}).get(end)
+                    for k in missing
+                }
             repaired, excluded = repair(contracts,missing,start,end,deadline,floor,budget)
+            # The same paced lane serves F1, held positions and strike recovery.
+            self.scan["shared_history_calls"] = history.calls-calls
+            self.scan["shared_history_throttles"] = history.throttles-throttled
+            self.scan["repaired_volume_units"] = {
+                str(k):int(row[0].volume.sum()) for k,row in repaired.items()
+            }
             rows.update(repaired)
             screened.extend(excluded)
+            inactive.extend(k for k in missing if k not in repaired and k not in excluded
+                            and stream.inactive(str(contracts[k]["token"]),end))
+            screened.extend(k for k in inactive if k not in screened)
             self.scan["repaired_strikes"] = sorted(repaired)
             self.scan["history_screened"] = excluded
             missing = [k for k in missing if k not in rows and k not in screened]

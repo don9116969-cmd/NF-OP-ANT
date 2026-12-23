@@ -177,6 +177,21 @@ class MarketDepth:
                 return before[1]
         return None
 
+    def confirmed_volume(self, token, end, close):
+        """Independent cumulative units when the WS minute failed to seal."""
+        boundary = end + timedelta(minutes=1)
+        with self.condition:
+            pair = self.boundaries.get(str(token))
+            if not pair:
+                return None
+            before, after = pair
+            # The same last trade on both sides proves the pre-boundary total.
+            if (boundary-timedelta(seconds=2) <= before[0] < boundary <= after[0] < boundary+timedelta(seconds=3)
+                    and end <= before[2] <= before[0] and before[1:4] == after[1:4]
+                    and before[3] > 0 and abs(before[1]-close)<.001):
+                return before[3]
+        return None
+
     def signal_oi(self, token, end):
         bar = self.minutes.signal(str(token),end)
         if bar and bar[5] is not None:

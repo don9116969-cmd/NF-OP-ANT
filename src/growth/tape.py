@@ -16,6 +16,7 @@ class Tape:
         self.grid = {}
         self.next_probe = 0
         self.probed = {}
+        self.boundary_cache = {}
 
     def watch(self, token, lot):
         token = str(token)
@@ -115,7 +116,14 @@ class Tape:
         """F1 receives the current open plus the prior decision interval."""
         from datetime import datetime
         start,end = [datetime.fromisoformat(params[k]) for k in ("fromdate","todate")]
-        rows = self.read(str(params["symboltoken"]), start,end,params["exchange"],
+        token = str(params["symboltoken"])
+        generation = self.stream.generation
+        key = (params["exchange"],token,start,end,generation)
+        # A retry of the second leg must not consume another history request
+        # for the same validated first leg. Never reuse an open in a later bar.
+        if key in self.boundary_cache:
+            return self.boundary_cache[key]
+        rows = self.read(token,start,end,params["exchange"],deadline=time.monotonic()+6.,
                          partial=end>=ist_now().replace(second=0,microsecond=0))
         # History sometimes lags by one minute. A validated, calibrated
         # stream can supply the current open, never a made-up prior bar.
@@ -136,4 +144,9 @@ class Tape:
             if left not in rows:
                 raise ConnectionError("incomplete F1 interval")
             left += MIN
-        return dict(status=True,data=[[t.isoformat(),*r] for t,r in rows.items()])
+        if self.stream.generation != generation:
+            raise ConnectionError("F1 stream changed")
+        result = dict(status=True,data=[[t.isoformat(),*r] for t,r in sorted(rows.items())])
+        self.boundary_cache = {k:v for k,v in self.boundary_cache.items() if k[3:]==key[3:]}
+        self.boundary_cache[key] = result
+        return result

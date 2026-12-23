@@ -20,6 +20,7 @@ class HistoryGate:
         self.clock, self.sleep = clock, sleep
         self.lock = threading.Lock()
         self.next_at = 0.
+        self.interval = 1.05
         self.streak = self.throttles = self.calls = 0
 
     def read(self, fetch, params, attempts=2, deadline=None):
@@ -42,10 +43,14 @@ class HistoryGate:
                         raise
                     blocked = True
                 finally:
-                    self.next_at = self.clock() + 1.05
+                    self.next_at = self.clock() + self.interval
                 if not blocked:
+                    self.interval = max(1.05, self.interval-.10)
                     self.streak = 0
                     return response
+                # Back off across callers too. A successful spot request should
+                # not immediately send futures back to the minimum spacing.
+                self.interval = min(3., self.interval+.55)
                 self.throttles += 1
                 self.streak = min(3, self.streak+1)
                 cooldown = 3 * 2**(self.streak-1) + random.uniform(.25, 1.25)

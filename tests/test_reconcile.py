@@ -25,6 +25,26 @@ class DailyTests(unittest.TestCase):
                       self.frame.assign(low=103.),self.frame.assign(open=float("nan"))):
             with self.assertRaises(ValueError):audit.checked(frame,self.day,True)
 
+    def test_retry_partial_futures_session_and_redact_errors(self):
+        feed=audit.History(Mock(),self.day)
+        with patch.object(feed,"candles",side_effect=[self.frame.iloc[:-1],self.frame]):
+            self.assertTrue(feed.complete_session("123","NFO").equals(self.frame))
+        self.assertEqual(audit.diagnosis(ValueError("session gap")),"session gap")
+        self.assertEqual(audit.diagnosis(ValueError("private data")),"ValueError")
+
+    def test_zero_volume_evidence_only_on_matching_decision(self):
+        feed=audit.History(Mock(),self.day)
+        at=self.grid[160]
+        row=dict(time=at.isoformat(),signal=(at-audit.MIN).isoformat(),book="E",
+                 slot="p4",direction="PE",screened_strikes=[24950],zero_volume_strikes=[24950])
+        feed.use_scan([row],"p4",at)
+        feed.frames["1"]=self.frame.drop(at-audit.MIN)
+        with patch("src.missed_scans.get_option_contract_by_rank",return_value={"token":"1"}):
+            args=(at.date(),[24950],"PE",2,self.grid[0],at-audit.MIN)
+            self.assertEqual(feed.chain(*args),{})
+            feed.use_scan([row],"p4",at+audit.MIN)
+            with self.assertRaises(ValueError):feed.chain(*args)
+
     def test_p2_pause_and_priority(self):
         t=pd.Timestamp(self.day+" 15:00")
         for opened,closed in ((t,None),(t-pd.Timedelta(days=1),t-pd.Timedelta(hours=1))):
