@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "day": "2026-12-22",
+  "day": "2026-12-23",
   "last": 971.54,
   "month_base": 0.0,
   "week_base": 0.0,
@@ -8,10 +8,8 @@
   "armed": "",
   "trigger": "",
   "restart": "",
-  "seen": [
-    "6341c3c2dd2d4831bbdedfa723cf926f"
-  ],
+  "seen": [],
   "realized": 971.54,
-  "daily": 971.54,
-  "updated": "2026-12-22T15:29:05.031951"
+  "daily": 0.0,
+  "updated": "2026-12-23T09:15:00.879542"
 }

@@ -61,23 +61,9 @@
     "expired2026-12-22 15:14",
     "coverage2026-12-22"
   ],
-  "audit": {
-    "2026-12-22 09:29": "no qualified setup",
-    "2026-12-22 09:59": "no qualified setup",
-    "2026-12-22 10:29": "no qualified setup",
-    "2026-12-22 10:59": "no qualified setup",
-    "2026-12-22 11:29": "no qualified setup",
-    "2026-12-22 11:59": "no qualified setup",
-    "2026-12-22 12:29": "no qualified setup",
-    "2026-12-22 12:59": "no qualified setup",
-    "2026-12-22 13:29": "no qualified setup",
-    "2026-12-22 13:59": "no qualified setup",
-    "2026-12-22 14:54": "no qualified setup",
-    "2026-12-22 15:09": "no qualified setup",
-    "2026-12-22 15:14": "data error"
-  },
+  "audit": {},
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-22 15:30 IST \u00b7 WS connected \u00b7 WS reads Nifty 52 / Bank 4 / derivatives 0 \u00b7 repairs 187 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-23 09:16 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 12 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -93,24 +79,12 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "out_of_order": 4356,
-    "discarded": 8968,
-    "spot": 452,
-    "option": 17967,
-    "verified": 10,
-    "ohl_drift": 4,
-    "mismatch": 1,
-    "calibrated": 6,
-    "spot_ready": true,
-    "bank_ready": true,
-    "last": {
-      "spot": "15:28",
-      "option": "15:28"
-    },
+    "calibrated": 0,
+    "spot_ready": false,
+    "bank_ready": false,
+    "last": {},
     "reconnects": 0,
-    "repairs": 187,
-    "ws_99926000": 52,
-    "ws_99926009": 4,
+    "repairs": 12,
     "full": 0,
     "errors": 0
   },
@@ -121,30 +95,35 @@
     "history": [
       {
         "exit": "2026-12-11",
+        "exit_time": "13:45:15",
         "net": 7505.29,
         "symbol": "NIFTY29DEC26FUT",
         "direction": "SHORT"
       },
       {
         "exit": "2026-12-14",
+        "exit_time": "09:26:17",
         "net": -777.87,
         "symbol": "NIFTY29DEC26FUT",
         "direction": "LONG"
       },
       {
         "exit": "2026-12-16",
+        "exit_time": "09:40:00",
         "net": -6420.65,
         "symbol": "NIFTY29DEC26FUT",
         "direction": "LONG"
       },
       {
         "exit": "2026-12-17",
+        "exit_time": "14:15:00",
         "net": 5110.8,
         "symbol": "NIFTY29DEC26FUT",
         "direction": "SHORT"
       },
       {
         "exit": "2026-12-18",
+        "exit_time": "09:20:00",
         "net": -6641.54,
         "symbol": "NIFTY29DEC26FUT",
         "direction": "LONG"
@@ -166,7 +145,7 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 179,
-    "throttles": 123
+    "reads": 5,
+    "throttles": 5
   }
 }

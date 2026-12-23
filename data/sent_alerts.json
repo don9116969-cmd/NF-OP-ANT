@@ -112,8 +112,19 @@
     "message_id": 436
   },
   "E:SUMMARY:2026-12-22": {
-    "pending": true,
-    "message": "\ud83d\udcca \ud83d\udfe2 Final E \u00b7 PAPER \u00b7 2026-12-22\n\ud83d\udfe2 Realized \u20b9+971.54 \u00b7 1 closed\n\ud83d\udccc Open 0 \u00b7 Flat\n\ud83d\udee1 Last mark 2026-12-22T15:29 IST \u00b7 equity \u20b9100,971.54\nWeek \u20b9+971.54 \u00b7 low \u20b9-520.59 \u00b7 month \u20b9+971.54\nP3: 25350 PE \u00b7 \u20b9+971.54",
-    "markup": null
+    "sent_at": "2026-12-23T08:51:07.771113+05:30",
+    "message_id": 464
+  },
+  "PREMARKET:2026-12-23": {
+    "sent_at": "2026-12-23T08:51:08.317634+05:30",
+    "message_id": 465
+  },
+  "PORTFOLIO:2026-12-23:morning": {
+    "sent_at": "2026-12-23T09:15:00.846870+05:30",
+    "message_id": 471
+  },
+  "NINE:bc18b2860fae2bf9cba61b87": {
+    "sent_at": "2026-12-23T09:15:28.659711+05:30",
+    "message_id": 472
   }
 }
