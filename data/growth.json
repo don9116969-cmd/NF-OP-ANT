@@ -63,10 +63,11 @@
     "coverage2026-12-22"
   ],
   "audit": {
-    "2026-12-23 09:29": "no qualified setup"
+    "2026-12-23 09:29": "no qualified setup",
+    "2026-12-23 09:59": "data error"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-23 09:56 IST \u00b7 WS connected \u00b7 WS reads Nifty 6 / Bank 0 / derivatives 2 \u00b7 repairs 48 \u00b7 reconnects 2 \u00b7 FULL errors 0",
+  "health": "2026-12-23 10:00 IST \u00b7 WS connected \u00b7 WS reads Nifty 6 / Bank 0 / derivatives 2 \u00b7 repairs 48 \u00b7 reconnects 2 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -78,13 +79,14 @@
   },
   "mode": "unified",
   "scan_errors": {
-    "2026-12-22 15:14": "TimeoutError"
+    "2026-12-22 15:14": "TimeoutError",
+    "2026-12-23 09:59": "HistoryThrottle \u00b7 spot"
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 10643,
-    "spot": 60,
-    "option": 973,
+    "discarded": 11136,
+    "spot": 68,
+    "option": 1692,
     "ohl_drift": 6,
     "verified": 10,
     "mismatch": 2,
@@ -92,8 +94,8 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "spot": "09:54",
-      "option": "09:54"
+      "spot": "09:58",
+      "option": "09:58"
     },
     "reconnects": 2,
     "repairs": 48,
