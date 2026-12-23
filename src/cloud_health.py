@@ -454,6 +454,8 @@ class FeedMonitor:
                     if os.getenv("NFOP_NINE")=="1" and nine:
                         lines[0]=lines[0].replace("Final E","NIFTY P1–P4")
                         detail,flags=nine.coverage(now)
+                        if getattr(nine,"backup",None):
+                            lines.append(nine.backup.status())
                         lines.append("📡 "+detail[1:].replace("_"," "))
                         if flags:lines.append("⚠️ "+", ".join(flags))
                 telegram("\n".join(lines))

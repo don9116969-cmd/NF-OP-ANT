@@ -18,6 +18,16 @@ class GridRepair:
         self.fetch_oi, self.service = fetch_oi, service
 
     def signal_oi(self, token, end, limit):
+        backup = getattr(self.feed,"backup",None)
+        if not backup:
+            return self.primary_oi(token,end,limit)
+        try:
+            value = self.primary_oi(token,end,limit)
+        except (TimeoutError,ConnectionError):
+            value = None
+        return value if value is not None else backup.oi(token,end,limit)
+
+    def primary_oi(self, token, end, limit):
         value = self.feed.depth.signal_oi(token, end)
         if value is not None or self.fetch_oi is None:
             return value

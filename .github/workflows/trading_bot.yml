@@ -121,6 +121,7 @@ jobs:
         env:
           GH_TOKEN: ${{ inputs.check_scan && github.token || '' }}
           NFOP_NINE: "1"
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
           TRADING_MODE: PAPER
           ALLOW_REAL_ORDERS: "0"
           CHECK_SCAN: ${{ inputs.check_scan }}
@@ -150,6 +151,8 @@ jobs:
               assert nine.free()>=0 and nine.engine.feed.tape.stream is trader.broker.depth.growth_minutes
               nine.futures.pool.shutdown()
               nine.engine.worker.shutdown()
+              from src.data.upstox_backup import verify
+              verify()
               print("Nine strategy restore and WebSocket handshake passed. No orders or alerts.")
               import os
               if os.getenv("CHECK_SCAN") == "true":
@@ -167,6 +170,7 @@ jobs:
         env:
           TZ: 'Asia/Kolkata'
           NFOP_NINE: '1'
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
           TRADING_MODE: PAPER
           ALLOW_REAL_ORDERS: '0'
           PAPER_LANE: ${{ needs.route.outputs.lane }}

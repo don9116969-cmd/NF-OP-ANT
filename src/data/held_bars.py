@@ -72,6 +72,13 @@ class HeldBars:
         raw = download(token,holes[0],holes[-1],"NFO",monotonic()+2.5)
         wide=[t for t in holes if t in raw and raw[t][1]-raw[t][2]>.25*max(1.,raw[t][3])]
         oi=self.wide_oi(token,wide,fetch_oi)
+        backup=getattr(self,"backup",None)
+        if backup and wide:
+            limit=monotonic()+2.
+            for t in wide:
+                if t not in oi and monotonic()<limit:
+                    value=backup.oi(token,t,limit)
+                    if value is not None:oi[t]=value
         updates = {}
         for t in holes:
             if t not in raw:

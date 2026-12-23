@@ -44,6 +44,7 @@ def universe(day, nifty):
 class Feed:
     def __init__(self,api,depth):
         self.fetch = api.getCandleData
+        self.backup = None
         self.depth = depth
         self.deadline = None
         self.cache = {}
@@ -90,6 +91,21 @@ class Feed:
         return ordered
 
     def download(self, token, start, end, exchange, deadline):
+        if self.backup is None:
+            return self._angel(token,start,end,exchange,deadline)
+        limit = deadline if deadline is not None else time.monotonic()+2.5
+        try:
+            primary = self._angel(token,start,end,exchange,limit)
+        except ValueError:
+            raise  # Malformed primary responses require investigation.
+        except Exception:
+            repaired = self.backup.repair(token,start,end,exchange,limit,{})
+            if repaired:
+                return repaired
+            raise
+        return self.backup.repair(token,start,end,exchange,limit,primary)
+
+    def _angel(self, token, start, end, exchange, deadline):
         payload = dict(exchange=exchange,symboltoken=str(token),interval="ONE_MINUTE",
                        fromdate=start.strftime("%Y-%m-%d %H:%M"),todate=end.strftime("%Y-%m-%d %H:%M"))
         # A cooldown must not park the serial option worker while healthy

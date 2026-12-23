@@ -143,12 +143,17 @@ class Nine:
         reader=SimpleNamespace(getCandleData=trader.smart_api.getCandleData,ltpData=trader.smart_api.ltpData)
         self.engine=Engine(self.state,self.store,self.messages.put,reader,GrowthDepth(trader.broker.depth))
         self.engine.pool=self
+        from src.data.upstox_backup import configured
+        self.backup=configured(trader.broker.depth,self.messages.put)
+        self.engine.feed.backup=self.backup
         from src.data.held_bars import HeldBars
         trader.held_bars=HeldBars(trader.broker.depth.minutes)
         from src.data.live_feed import LiveFeed
         from src.data.grid_repair import GridRepair
         if isinstance(trader.feed,LiveFeed):
             trader.feed.sleep=trader._paper_wait
+            trader.feed.backup=self.backup
+            trader.held_bars.backup=self.backup
             trader.feed.grid_repair=GridRepair(trader.feed,self.engine.feed.download,
                                                getattr(trader.smart_api,"getOIData",None),trader._paper_wait)
         if trader.receipt.get("previous"):
@@ -210,6 +215,8 @@ class Nine:
 
     def start(self):
         self.sender.start()
+        if self.backup:
+            self.backup.thread.start()
         self.thread.start()
         self.repair_thread=Thread(target=self.repair_history,daemon=True)
         self.repair_thread.start()
@@ -325,6 +332,7 @@ class Nine:
     def close(self,closing=False):
         if self.closed:return
         self.stop.set()
+        if self.backup:self.backup.close()
         self.thread.join(timeout=12)
         if getattr(self,"repair_thread",None):self.repair_thread.join(timeout=5)
         if self.publisher:
