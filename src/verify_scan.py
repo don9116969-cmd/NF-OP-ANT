@@ -20,7 +20,7 @@ def describe(candidate):
             f"· signal close INR {candidate['entry_p']:.2f} · fill unverified")
 
 
-def verify_scan(api):
+def verify_scan(api, scans=()):
     now = ist_now()
     decision = now.replace(hour=15,minute=0,second=0,microsecond=0)
     if now < decision + timedelta(minutes=30):
@@ -50,8 +50,7 @@ def verify_scan(api):
     print(f"P3 spot range={(high-low)/close:.3%} IBS={ibs:.6f} "
           f"thresholds={config.P3_IBS_LOW}/{config.P3_IBS_HIGH} "
           f"spot_trigger={feed.scan is not None}")
-    if result:
-        print("Recheck evaluate_p3_entry 15:00 result="+describe(result))
+
     history = pd.read_csv("data/nifty_1min_real.csv",parse_dates=["timestamp"])
     history = history[(history.timestamp < pd.Timestamp(opening).normalize()) &
                       (history.timestamp > opening-timedelta(days=111))]
@@ -60,8 +59,7 @@ def verify_scan(api):
     if feed.scan is None:
         pillar = "P2"
         result = evaluate_p2_entry(feed,complete,now.date(),clock(),signal_only=True,max_entry_lag_mins=1)
-        print("Recheck evaluate_p2_entry 15:00 result="+(describe(result) if result else
-              feed.scan["reason"] if feed.scan else "no spot setup"))
+
     if feed.scan is None:
         pillar = "fallback"
         # Only probe a non-signal grid when neither swing setup triggered.
@@ -72,28 +70,28 @@ def verify_scan(api):
     count = feed.scan["received"]
     print(f"Historical {pillar} diagnostic: 345 spot bars, {count}/13 option signal bars, "
           f"{feed.requests} requests, {feed.throttles} throttles, {time.monotonic()-start:.2f}s elapsed, "
-          f"candidate={result is not None}. No execution attempted.")
+          "latency probe only. No execution attempted.")
     if not count or "missing" in feed.scan:
         raise RuntimeError("Incomplete option scan or deadline exceeded")
     # Recheck the disputed decision windows against finalized spot bars. No fills inferred.
     from src.scan_report import expected
-    evaluators = {"p1":evaluate_p1_entry,"p4":evaluate_p4_entry}
+    from src.reconcile import History
+    # REST timing alone has no signal OI. Use the reconciler for actual
+    # decisions, including strict, time-bound proof of inactive contracts.
+    replay = History(api,str(now.date()))
+    replay.book = "E"
+    evaluators = {"p1":evaluate_p1_entry,"p4":evaluate_p4_entry,
+                  "p2":evaluate_p2_entry,"p3":evaluate_p3_entry}
     for slot,minute_str in expected(str(now.date())):
-        if slot in ("p3","p2"):
-            continue
         fn = evaluators[slot]
         hour,minute = map(int,minute_str.split(":"))
         boundary = decision.replace(hour=hour,minute=minute)
-        started = time.monotonic()
-        def replay_clock():
-            return boundary+timedelta(seconds=5+time.monotonic()-started)
-        feed.now = replay_clock
-        feed.cache.clear()
-        feed.scan = None
-        candidate = fn(feed,complete[complete.timestamp < boundary],now.date(),replay_clock(),
+        replay.use_scan(scans,slot,pd.Timestamp(boundary))
+        replay.scan = None
+        candidate = fn(replay,complete[complete.timestamp < boundary],now.date(),boundary,
                        signal_only=True,max_entry_lag_mins=1)
-        reason = "no spot setup" if feed.scan is None else feed.scan["reason"]
+        reason = "no spot setup" if replay.scan is None else replay.scan["reason"]
         print(f"Recheck {fn.__name__} {boundary:%H:%M} "
               f"result={describe(candidate) if candidate else reason}")
-        if feed.scan and "missing" in feed.scan:
+        if replay.scan and "missing" in replay.scan:
             raise RuntimeError("Decision recheck incomplete")

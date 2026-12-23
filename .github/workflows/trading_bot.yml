@@ -117,8 +117,9 @@ jobs:
 
       - name: Verify Angel One market data connection only
         if: inputs.verify_only
-        timeout-minutes: 4
+        timeout-minutes: 24
         env:
+          GH_TOKEN: ${{ inputs.check_scan && github.token || '' }}
           NFOP_NINE: "1"
           TRADING_MODE: PAPER
           ALLOW_REAL_ORDERS: "0"
@@ -153,7 +154,8 @@ jobs:
               import os
               if os.getenv("CHECK_SCAN") == "true":
                   from src.verify_scan import verify_scan
-                  verify_scan(trader.smart_api)
+                  from src.missed_scans import archives
+                  verify_scan(trader.smart_api, archives()["E"])
           finally:
               if trader.broker:
                   trader.broker.depth.close()
