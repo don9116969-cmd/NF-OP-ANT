@@ -75,23 +75,9 @@
     "coverage2026-12-22",
     "feedscanNIFTY2026-12-23"
   ],
-  "audit": {
-    "2026-12-23 09:29": "no qualified setup",
-    "2026-12-23 09:59": "no qualified setup",
-    "2026-12-23 10:29": "no qualified setup",
-    "2026-12-23 10:59": "no qualified setup",
-    "2026-12-23 11:29": "no qualified setup",
-    "2026-12-23 11:59": "no qualified setup",
-    "2026-12-23 12:29": "no qualified setup",
-    "2026-12-23 12:59": "no qualified setup",
-    "2026-12-23 13:29": "no qualified setup",
-    "2026-12-23 13:59": "no qualified setup",
-    "2026-12-23 14:54": "no qualified setup",
-    "2026-12-23 15:09": "no qualified setup",
-    "2026-12-23 15:14": "no qualified setup"
-  },
+  "audit": {},
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-23 15:30 IST \u00b7 WS connected \u00b7 WS reads Nifty 87 / Bank 7 / derivatives 0 \u00b7 repairs 126 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-24 09:16 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 10 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -109,23 +95,13 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 22255,
-    "spot": 302,
-    "option": 24032,
-    "verified": 23,
-    "ohl_drift": 31,
-    "mismatch": 28,
-    "calibrated": 9,
-    "spot_ready": true,
-    "bank_ready": true,
-    "last": {
-      "spot": "15:28",
-      "option": "15:28"
-    },
+    "discarded": 1,
+    "calibrated": 0,
+    "spot_ready": false,
+    "bank_ready": false,
+    "last": {},
     "reconnects": 0,
-    "repairs": 126,
-    "ws_99926000": 87,
-    "ws_99926009": 7,
+    "repairs": 10,
     "full": 0,
     "errors": 0
   },
@@ -193,7 +169,7 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 114,
-    "throttles": 63
+    "reads": 7,
+    "throttles": 4
   }
 }
