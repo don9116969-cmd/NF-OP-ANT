@@ -96,7 +96,7 @@
     "2026-12-24 13:29": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-24 13:51 IST \u00b7 WS connected \u00b7 WS reads Nifty 11 / Bank 0 / derivatives 0 \u00b7 repairs 63 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-24 13:56 IST \u00b7 WS connected \u00b7 WS reads Nifty 12 / Bank 0 / derivatives 0 \u00b7 repairs 68 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -117,29 +117,29 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 9344,
-    "spot": 98,
-    "option": 7091,
+    "discarded": 10087,
+    "spot": 108,
+    "option": 7932,
     "ohl_drift": 10,
     "verified": 6,
-    "mismatch": 13,
+    "mismatch": 14,
     "calibrated": 3,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "spot": "13:49",
-      "option": "13:49"
+      "spot": "13:54",
+      "option": "13:54"
     },
     "reconnects": 0,
-    "repairs": 63,
-    "ws_99926000": 11,
+    "repairs": 68,
+    "ws_99926000": 12,
     "full": 0,
     "errors": 0
   },
   "f1": {
     "balance": 348257.55,
     "base": 350000.0,
-    "cursor": "2026-12-24T13:50:00",
+    "cursor": "2026-12-24T13:55:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -201,13 +201,13 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 27.4,
-      "mark": 25331.1,
-      "asof": "2026-12-24 13:50"
+      "mark": 25325.0,
+      "asof": "2026-12-24 13:55"
     }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 55,
-    "throttles": 33
+    "reads": 59,
+    "throttles": 36
   }
 }
