@@ -56,7 +56,8 @@
     "2026-12-23 13:59",
     "2026-12-23 14:54",
     "2026-12-23 15:09",
-    "2026-12-23 15:14"
+    "2026-12-23 15:14",
+    "2026-12-24 09:29"
   ],
   "alerts": [
     "2026-12-21pm",
@@ -75,9 +76,11 @@
     "coverage2026-12-22",
     "feedscanNIFTY2026-12-23"
   ],
-  "audit": {},
+  "audit": {
+    "2026-12-24 09:29": "no qualified setup"
+  },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-24 09:30 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 65 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-24 09:31 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 75 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -91,15 +94,16 @@
   "scan_errors": {
     "2026-12-22 15:14": "TimeoutError",
     "2026-12-23 09:59": "HistoryThrottle \u00b7 spot",
-    "2026-12-23 10:29": "HistoryThrottle \u00b7 spot"
+    "2026-12-23 10:29": "HistoryThrottle \u00b7 spot",
+    "2026-12-24 09:29": "HistoryThrottle \u00b7 spot"
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 3966,
+    "discarded": 4269,
     "spot": 12,
     "option": 236,
-    "verified": 3,
-    "mismatch": 1,
+    "verified": 4,
+    "mismatch": 3,
     "calibrated": 2,
     "spot_ready": false,
     "bank_ready": true,
@@ -108,14 +112,14 @@
       "option": "09:27"
     },
     "reconnects": 0,
-    "repairs": 65,
+    "repairs": 75,
     "full": 0,
     "errors": 0
   },
   "f1": {
     "balance": 356916.89,
     "base": 350000.0,
-    "cursor": "2026-12-24T09:25:00",
+    "cursor": "2026-12-24T09:30:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -170,13 +174,13 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 73.7,
-      "mark": 25461.0,
-      "asof": "2026-12-24 09:25"
+      "mark": 25495.0,
+      "asof": "2026-12-24 09:30"
     }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 55,
-    "throttles": 38
+    "reads": 63,
+    "throttles": 43
   }
 }
