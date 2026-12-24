@@ -82,7 +82,7 @@
     "2026-12-24 09:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-24 10:20 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 169 \u00b7 reconnects 5 \u00b7 FULL errors 0",
+  "health": "2026-12-24 10:21 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 172 \u00b7 reconnects 5 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -102,25 +102,28 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 18214,
-    "spot": 38,
-    "option": 584,
-    "verified": 20,
+    "discarded": 18341,
+    "spot": 40,
+    "option": 758,
+    "verified": 21,
     "mismatch": 4,
     "ohl_drift": 2,
-    "calibrated": 0,
-    "spot_ready": false,
-    "bank_ready": false,
-    "last": {},
+    "calibrated": 2,
+    "spot_ready": true,
+    "bank_ready": true,
+    "last": {
+      "spot": "10:19",
+      "option": "10:19"
+    },
     "reconnects": 5,
-    "repairs": 169,
+    "repairs": 172,
     "full": 0,
     "errors": 0
   },
   "f1": {
-    "balance": 356916.89,
+    "balance": 348257.55,
     "base": 350000.0,
-    "cursor": "2026-12-24T10:15:00",
+    "cursor": "2026-12-24T10:20:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -163,25 +166,20 @@
         "net": 8140.86,
         "symbol": "NIFTY29DEC26FUT",
         "direction": "SHORT"
+      },
+      {
+        "exit": "2026-12-24",
+        "exit_time": "10:20:00",
+        "net": -8659.34,
+        "symbol": "NIFTY29DEC26FUT",
+        "direction": "LONG"
       }
     ],
-    "position": {
-      "symbol": "NIFTY29DEC26FUT",
-      "direction": "LONG",
-      "entry_p": 25487.1,
-      "sl_p": 25347.97171648828,
-      "lots": 1,
-      "lot_size": 65,
-      "cost": 165000.0,
-      "stop_stage": "ATR",
-      "peak_pts": 73.7,
-      "mark": 25392.0,
-      "asof": "2026-12-24 10:15"
-    }
+    "position": null
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 205,
-    "throttles": 131
+    "reads": 208,
+    "throttles": 132
   }
 }
