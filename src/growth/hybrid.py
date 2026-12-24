@@ -294,6 +294,9 @@ def f1_boundary(now):
 class Hybrid:
     def __init__(self,api):
         self.smart_api=api
+        # Shift-local observations only. Never change the model's fill clock.
+        self.entry_observations=[]
+        self.first_boundary=None
         self.active_positions=json.loads(POSITION.read_bytes())
         state=load_futures_state()
         if not state.get("last_1m_bar"):
@@ -311,6 +314,8 @@ class Hybrid:
         pos["strategy_name"]=config.F1_STRATEGY_NAME
         self.active_positions["f1"]=pos
         self.save_active_positions()
+        if hasattr(self,"entry_observations"):
+            self.entry_observations.append((str(pos.get("entry_time")),ist_now().isoformat()))
 
     def on_futures_exit(self,tr_log):
         tr_log["record_type"]="forward_paper"
@@ -440,6 +445,10 @@ class Hybrid:
             state_changed = True
         if state_changed:
             save_futures_state(f_state)
+            if (new_1m_ts is not None and new_1m_ts!=last_1m_ts
+                    and getattr(self,"first_boundary",None) is None):
+                from src.data.paper_depth import ist_now as observed_now
+                self.first_boundary=(new_1m_ts.isoformat(),observed_now().isoformat())
 
         # Check the held contract's last bar before rolling.
         self._roll_f1(self.active_positions.get("f1"), contract, today_date, ist_now)

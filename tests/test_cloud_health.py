@@ -30,6 +30,30 @@ class HealthTests(unittest.TestCase):
         self.depth=MarketDepth(Mock())
         self.monitor=h.FeedMonitor(self.depth)
 
+    def test_monday_timing_separates_submission_fill_and_model(self):
+        day="2026-12-24"
+        p3=dict(side="BUY",status="FILLED",slot="p3",submitted=day+"T15:00:31.759222",
+                signal_to_submit_ms=31759,latency_ms=1934,signal_to_fill_ms=33693)
+        growth=dict(history=[dict(strategy="E4",entry=day+" 14:55",delay=1.34)],
+                    positions={"BN1":dict(strategy="BN1",entry=day+" 15:10",delay=2.5)})
+        text=" ".join(h.entry_timing([p3,dict(p3,side="SELL")],dict(growth=growth),
+                     [(day+"T09:15:00",day+"T09:15:09.500")],day))
+        self.assertEqual(text.count("33.693s"),1)
+        for part in ("31.759s","1.934s","1.340s","2.500s","9.500s","no broker fill"):
+            self.assertIn(part,text)
+        p3.pop("latency_ms")
+        self.assertIn("inconsistent",h.entry_timing([p3],{},[],day)[1])
+        self.assertIn("No entry",h.entry_timing([],{},[],day)[1])
+
+    def test_opening_evidence_requires_first_boundary(self):
+        day="2026-12-28"
+        stats=dict(day=day,held_books={"P3 NIFTY":{}},first_books_seen={"P3 NIFTY":day+"T09:15:02"})
+        self.assertIn("unverified",h.opening_evidence(stats,None)[-1])
+        self.assertIn("unverified",h.opening_evidence(stats,(day+"T09:20:00",day+"T09:20:09"))[-1])
+        lines=h.opening_evidence(stats,(day+"T09:15:00",day+"T09:15:10"))
+        self.assertIn("09:15:02",lines[0])
+        self.assertIn("09:15:10",lines[1])
+
     def test_no_fill_and_no_duplicate(self):
         self.depth.latest["17"]=Depth("17",self.now,((80,65),),((81,65),),"WS")
         self.monitor.tick(self.now)

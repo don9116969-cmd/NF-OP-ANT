@@ -317,6 +317,7 @@ class FeedMonitor:
                 if q.token != token or q.source != "WS" or not self.depth.connected.is_set():
                     raise ValueError("No current WebSocket book")
                 counts["fresh"] += 1
+                self.stats.setdefault("first_books_seen",{}).setdefault(key,now.isoformat())
             except (KeyError,ValueError):
                 missing.add(key)
                 if live:
@@ -456,6 +457,8 @@ class FeedMonitor:
                     if os.getenv("NFOP_NINE")=="1" and nine:
                         lines[0]=lines[0].replace("Final E","NIFTY P1–P4")
                         detail,flags=nine.coverage(now)
+                        if "09:20" in due:
+                            lines.extend(opening_evidence(s,nine.futures.trader.first_boundary))
                         if getattr(nine,"backup",None):
                             lines.append(nine.backup.status())
                         lines.append("📡 "+detail[1:].replace("_"," "))
@@ -495,6 +498,10 @@ class FeedMonitor:
         self.stats["start"] = self.start_time.isoformat()
         self.stats["end"] = now_ist().isoformat()
         self.stats["outcome"] = outcome
+        nine=getattr(self.runner,"nine",None)
+        if nine and os.getenv("NFOP_NINE")=="1":
+            self.stats["f1_first"]=nine.futures.trader.first_boundary
+            self.stats["f1_entries"]=list(nine.futures.trader.entry_observations)
         from src.data.stream_minutes import StreamMinutes
         stream = getattr(self.depth,"minutes",None)
         if isinstance(stream,StreamMinutes):
@@ -537,6 +544,61 @@ def day_runs():
             if r["event"] in ("schedule","workflow_dispatch") and r.get("conclusion") != "cancelled"
             and r.get("display_title") != "Verify paper runner"
             and str(datetime.fromisoformat(r["created_at"].replace("Z","+00:00")).astimezone(IST).date()) == DAY]
+
+
+def opening_evidence(stats,first):
+    lines=[]
+    for key,book in stats.get("held_books",{}).items():
+        if key.startswith("P3 "):
+            seen=stats.get("first_books_seen",{}).get(key)
+            lines.append(f"📡 {key} · first fresh book observed {seen[11:19]} IST"
+                         if seen else "⚠️ P3 · no fresh book observed")
+    if first and first[0][:16]==stats["day"]+"T09:15":
+        lines.append(f"⚡ F1 09:15 boundary recorded at {first[1][11:19]} IST")
+    else:
+        lines.append("⚠️ F1 09:15 processing time unverified")
+    return lines
+
+
+def entry_timing(events,state,entries,day):
+    lines=["⏱ Paper entry delays · IST · Configuration B"]
+    for e in events:
+        if (e.get("side")!="BUY" or e.get("status")=="SUBMITTED" or
+                str(e.get("submitted",""))[:10]!=day):
+            continue
+        label=str(e.get("slot","?")).upper()
+        if e.get("status")!="FILLED":
+            lines.append(f"⚠️ {label} · {e.get('status')} · no verified fill")
+            continue
+        try:
+            total=e["signal_to_fill_ms"]/1000
+            submit=e["signal_to_submit_ms"]/1000
+            fill=e["latency_ms"]/1000
+            if not (0<=submit<=total<=60 and 0<=fill and abs(total-submit-fill)<.003):
+                raise ValueError
+            lines.append(f"{label} · {total:.3f}s total · {submit:.3f}s to submit + {fill:.3f}s to fill")
+        except (KeyError,ValueError,TypeError):
+            lines.append(f"⚠️ {label} · timing missing or inconsistent")
+    book=state.get("growth",{})
+    for p in [*book.get("history",[]),*book.get("positions",{}).values()]:
+        if str(p.get("entry",""))[:10]!=day:
+            continue
+        delay=p.get("delay")
+        slot=p.get("strategy","?")
+        lines.append(f"{slot} · {delay:.3f}s signal to paper fill"
+                     if isinstance(delay,(float,int)) and 0<=delay<=60
+                     else f"⚠️ {slot} · fill delay unverified")
+    for at,observed in entries:
+        try:
+            lag=(datetime.fromisoformat(observed)-datetime.fromisoformat(at)).total_seconds()
+            if lag<0 or at[:10]!=day:
+                raise ValueError
+            lines.append(f"F1 {at[11:19]} · {lag:.3f}s to record modeled entry (no broker fill)")
+        except (TypeError,ValueError):
+            lines.append("⚠️ F1 entry timing unverified")
+    if len(lines)==1:
+        lines.append("No entry timing records available.")
+    return lines
 
 
 def unified_coverage(state, day):
@@ -613,6 +675,7 @@ def account_report(runs,account,cache):
     events = []
     verified = []
     transfers = []
+    f1_entries = []
     scans = []
     for r in runs:
         lines.append(f"Run {r['id']} · {r['conclusion'] or r['status']}")
@@ -635,6 +698,13 @@ def account_report(runs,account,cache):
                 lines.append("Wrong session date")
                 continue
             sessions.add(s["session"])
+            if account=="E" and "f1_entries" in s:
+                f1_entries.extend(s["f1_entries"])
+                if s["session"]=="morning":
+                    lines.extend(opening_evidence(s,s.get("f1_first")))
+                elif s.get("f1_first"):
+                    at,observed=s["f1_first"]
+                    lines.append(f"⚡ F1 after transfer · {at[11:16]} processed at {observed[11:19]}")
             if s["session"] == "afternoon":
                 transfers.append(s.get("handoff_verified") is True and bool(s.get("handoff")))
             if s.get("handoff"):
@@ -731,7 +801,9 @@ def account_report(runs,account,cache):
         lines.append("Check archived fills against saved positions and journal")
     if account=="E" and (DATA/"nine_import.json").exists():
         try:
-            lines.extend(unified_coverage(json.loads((DATA/"growth.json").read_bytes()),DAY))
+            state=json.loads((DATA/"growth.json").read_bytes())
+            lines.extend(unified_coverage(state,DAY))
+            lines.extend(entry_timing(events,state,f1_entries,DAY))
         except (OSError,ValueError,TypeError,AttributeError):
             lines.append("⚠️ Unreadable unified checkpoint. Additional strategies unverified.")
     if DAY >= DETAIL_DAY:
