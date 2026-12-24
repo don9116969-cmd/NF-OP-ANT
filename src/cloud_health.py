@@ -502,6 +502,7 @@ class FeedMonitor:
         if nine and os.getenv("NFOP_NINE")=="1":
             self.stats["f1_first"]=nine.futures.trader.first_boundary
             self.stats["f1_entries"]=list(nine.futures.trader.entry_observations)
+            self.stats["upstox"]=nine.backup.evidence() if nine.backup else None
         from src.data.stream_minutes import StreamMinutes
         stream = getattr(self.depth,"minutes",None)
         if isinstance(stream,StreamMinutes):
@@ -560,8 +561,80 @@ def opening_evidence(stats,first):
     return lines
 
 
-def entry_timing(events,state,entries,day):
+def backup_report(shifts,day):
+    lines=["🛰 Upstox backup · shared across nine strategies"]
+    seen=set()
+    gaps=set()
+    supplied={}
+    minutes=set()
+    for session,s in shifts:
+        if not s or s.get("day")!=day:
+            lines.append(f"⚠️ {session} · backup evidence unavailable")
+            continue
+        seen.add(session)
+        ticks=s["minutes"]
+        minutes.update(ticks)
+        gaps.update(s["gaps"])
+        supplied.update(s["supplied"])
+        span=f"{ticks[0]}–{ticks[-1]}" if ticks else "no live ticks verified"
+        flag="⚠️ access denied" if s["denied"] else "📡" if ticks else "⚠️"
+        lines.append(f"{flag} {session} · {span} · matches {s['matches']} · drift {s['drift']} · blocked checks {s['blocked']}")
+    if seen!={"morning","afternoon"}:
+        lines.append("⚠️ Incomplete backup coverage. Totals reflect available evidence only.")
+    if not seen:
+        return lines
+    lines.append(f"Live ticks in {len(minutes)}/375 market minutes (any tracked instrument)")
+    index=sum(v=="NSE" for v in supplied.values())
+    lines.append(f"Unique requested gaps {len(gaps)} · supplied {len(supplied)} "
+                 f"(index {index}, derivatives {len(supplied)-index}) · not supplied by Upstox {len(gaps-set(supplied))}")
+    if not gaps:
+        lines.append("No eligible missing candles requested. Failover untested.")
+    elif not supplied:
+        lines.append("⚠️ No confirmed candle recoveries. Check scan coverage.")
+    else:
+        lines.append("Validated candles returned, counted once per instrument and minute.")
+    return lines
+
+
+def previous_delays(state,positions,day):
+    # Compare like with like. Do not compare an F1 model clock with option fills.
+    previous={}
+    def add(label,at,value,scale=1):
+        try:
+            delay=float(value)/scale
+            stamp=str(at)[:10]
+            datetime.strptime(stamp,"%Y-%m-%d")
+            if stamp<day and 0<delay<=60 and stamp>previous.get(label,("",0))[0]:
+                previous[label]=(stamp,delay)
+        except (ValueError,TypeError):
+            pass
+    file=DATA/"trade_journal.csv"
+    if file.exists():
+        with file.open(encoding="utf-8-sig",newline="") as f:
+            for r in csv.DictReader(f):
+                if r.get("record_type")=="forward_paper":
+                    for slot in SLOTS:
+                        if r.get("strategy","").startswith("Portfolio "+slot.upper()+":"):
+                            add(slot.upper(),r.get("entry_date"),r.get("entry_signal_to_fill_ms"),1000)
+    for p in positions:
+        e=p.get("entry_order") or {}
+        add(str(e.get("slot")).upper(),e.get("submitted"),e.get("signal_to_fill_ms"),1000)
+    for p in state.get("growth",{}).get("history",[]):
+        add(p.get("strategy"),p.get("entry"),p.get("delay"))
+    return previous
+
+
+def entry_timing(events,state,entries,day,previous=None):
     lines=["⏱ Paper entry delays · IST · Configuration B"]
+    measured=set()
+    def comparison(label,delay):
+        measured.add(label)
+        if not previous or label not in previous:
+            return " · no prior baseline"
+        date,baseline=previous[label]
+        diff=round(delay-baseline,3)
+        result="unchanged" if not diff else f"{abs(diff):.3f}s "+("faster" if diff<0 else "slower")
+        return f" · {result} vs {date} ({baseline:.3f}s)"
     for e in events:
         if (e.get("side")!="BUY" or e.get("status")=="SUBMITTED" or
                 str(e.get("submitted",""))[:10]!=day):
@@ -576,7 +649,7 @@ def entry_timing(events,state,entries,day):
             fill=e["latency_ms"]/1000
             if not (0<=submit<=total<=60 and 0<=fill and abs(total-submit-fill)<.003):
                 raise ValueError
-            lines.append(f"{label} · {total:.3f}s total · {submit:.3f}s to submit + {fill:.3f}s to fill")
+            lines.append(f"{label} · {total:.3f}s total · {submit:.3f}s to submit + {fill:.3f}s to fill"+comparison(label,total))
         except (KeyError,ValueError,TypeError):
             lines.append(f"⚠️ {label} · timing missing or inconsistent")
     book=state.get("growth",{})
@@ -585,7 +658,7 @@ def entry_timing(events,state,entries,day):
             continue
         delay=p.get("delay")
         slot=p.get("strategy","?")
-        lines.append(f"{slot} · {delay:.3f}s signal to paper fill"
+        lines.append(f"{slot} · {delay:.3f}s signal to paper fill"+comparison(slot,delay)
                      if isinstance(delay,(float,int)) and 0<=delay<=60
                      else f"⚠️ {slot} · fill delay unverified")
     for at,observed in entries:
@@ -598,6 +671,16 @@ def entry_timing(events,state,entries,day):
             lines.append("⚠️ F1 entry timing unverified")
     if len(lines)==1:
         lines.append("No entry timing records available.")
+    if previous is not None:
+        absent=[s for s in ("P1","P2","P3","P4","NIFTY","E4","BN1","Buffer") if s not in measured]
+        if absent:
+            lines.append("No measured option fill · "+", ".join(absent))
+        if not entries:
+            lines.append("F1 · no modeled entry timing recorded")
+        if not measured.intersection(previous):
+            lines.append("No same-strategy delay comparison available.")
+        if "P3" in previous and "P3" not in measured:
+            lines.append(f"P3 prior fill {previous['P3'][0]} · {previous['P3'][1]:.3f}s")
     return lines
 
 
@@ -676,6 +759,7 @@ def account_report(runs,account,cache):
     verified = []
     transfers = []
     f1_entries = []
+    backup_shifts = []
     scans = []
     for r in runs:
         lines.append(f"Run {r['id']} · {r['conclusion'] or r['status']}")
@@ -698,6 +782,7 @@ def account_report(runs,account,cache):
                 lines.append("Wrong session date")
                 continue
             sessions.add(s["session"])
+            backup_shifts.append((s["session"],s.get("upstox")))
             if account=="E" and "f1_entries" in s:
                 f1_entries.extend(s["f1_entries"])
                 if s["session"]=="morning":
@@ -803,9 +888,13 @@ def account_report(runs,account,cache):
         try:
             state=json.loads((DATA/"growth.json").read_bytes())
             lines.extend(unified_coverage(state,DAY))
-            lines.extend(entry_timing(events,state,f1_entries,DAY))
+            lines.extend(entry_timing(events,state,f1_entries,DAY,previous_delays(state,positions,DAY)))
         except (OSError,ValueError,TypeError,AttributeError):
             lines.append("⚠️ Unreadable unified checkpoint. Additional strategies unverified.")
+        try:
+            lines.extend(backup_report(backup_shifts,DAY))
+        except (KeyError,TypeError,ValueError,AttributeError):
+            lines.append("⚠️ Upstox evidence unreadable. Recovery totals unverified.")
     if DAY >= DETAIL_DAY:
         details = report(DAY,scans)
         if account=="E":

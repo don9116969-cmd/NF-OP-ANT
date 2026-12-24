@@ -54,6 +54,34 @@ class HealthTests(unittest.TestCase):
         self.assertIn("09:15:02",lines[0])
         self.assertIn("09:15:10",lines[1])
 
+    def test_backup_report_unique_minutes_and_shift_overlap(self):
+        day="2026-12-28"
+        first=dict(day=day,minutes=["13:01"],denied=False,blocked=0,matches=8,drift=1,
+                   gaps=["1@13:00","2@13:00"],supplied={"1@13:00":"NFO"})
+        second=dict(first,minutes=["13:01","13:02"],gaps=["1@13:00","3@13:01"],
+                    supplied={"1@13:00":"NFO","3@13:01":"NSE"})
+        text=" ".join(h.backup_report([("morning",first),("afternoon",second)],day))
+        self.assertIn("2/375",text)
+        self.assertIn("gaps 3 · supplied 2",text)
+        self.assertIn("not supplied by Upstox 1",text)
+        self.assertIn("untested"," ".join(h.backup_report([("morning",dict(first,gaps=[],supplied={}))],day)))
+        self.assertIn("Incomplete"," ".join(h.backup_report([("morning",None)],day)))
+
+    def test_prior_fill_comparison_uses_only_same_strategy(self):
+        day="2026-12-28"
+        (h.DATA/"trade_journal.csv").write_text(
+            "strategy,record_type,entry_date,entry_signal_to_fill_ms\n"
+            "Portfolio P3: IBS,forward_paper,2026-12-21,30714.0\n"
+            "Portfolio P3: IBS,forward_paper,2026-12-28,2500\n")
+        p=dict(entry_order=dict(slot="p3",submitted="2026-12-24T15:00:31",signal_to_fill_ms=33693))
+        prev=h.previous_delays({},[p],day)
+        event=dict(slot="p3",submitted=day+"T15:00:02",side="BUY",status="FILLED",
+                   signal_to_submit_ms=2000,latency_ms=500,signal_to_fill_ms=2500)
+        text=" ".join(h.entry_timing([event,dict(event,slot="p2")],{},[],day,prev))
+        self.assertEqual(text.count("31.193s faster"),1)
+        self.assertIn("no prior baseline",text)
+        self.assertIn("No same-strategy"," ".join(h.entry_timing([],{},[],day,prev)))
+
     def test_no_fill_and_no_duplicate(self):
         self.depth.latest["17"]=Depth("17",self.now,((80,65),),((81,65),),"WS")
         self.monitor.tick(self.now)

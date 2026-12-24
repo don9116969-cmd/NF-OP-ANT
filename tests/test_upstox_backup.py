@@ -57,6 +57,12 @@ class BackupTests(unittest.TestCase):
         result=self.feed.download("58875",end,self.t,"NFO",monotonic()+3)
         self.assertEqual(result,{end:self.known[end][:5]})
         self.assertEqual(self.b.repairs,1)
+        self.feed.download("58875",end,self.t,"NFO",monotonic()+3)
+        self.assertEqual(self.b.repairs,1)
+        evidence=self.b.evidence()
+        self.assertEqual(evidence["gaps"],["58875@10:29"])
+        self.assertEqual(evidence["supplied"],{"58875@10:29":"NFO"})
+        self.assertNotIn("not-a-credential",str(evidence))
         self.assertIn("NSE_FO%7C58875",self.read.call_args.args[0])
         self.assertIsNone(self.b.compare("58875",end,self.known[end][3],0))
         self.assertEqual(self.depth.latest,{})
@@ -94,6 +100,8 @@ class BackupTests(unittest.TestCase):
                                               close=row[3],vol=int(row[4]*65),ts=msg.ts-60000)
         self.b.observe(msg.SerializeToString(),{entry.key:"58875"})
         self.assertEqual(self.b.matches,1)
+        self.assertEqual(self.b.evidence()["minutes"],["10:30"])
+        self.assertFalse(self.b.evidence()["supplied"])
         self.assertEqual(self.depth.latest,{})
         self.b.last_packet=None
         msg.ts-=6000

@@ -97,6 +97,11 @@ class Backup:
         self.next_read = 0.
         self.last_packet = None
         self.used = set()
+        self.audit_lock = threading.Lock()
+        self.gaps = set()
+        self.sources = {}
+        self.tick_minutes = set()
+        self.packet_minute = None
         self.compared = {}
         self.sealed = {}
         self.ws_lock = threading.Lock()
@@ -154,6 +159,11 @@ class Backup:
             token = keys.get(entry.key)
             if not token:
                 continue
+            if self.packet_minute!=(stamp.hour,stamp.minute):
+                self.packet_minute=(stamp.hour,stamp.minute)
+                if stamp.date()==self.day and 555<=stamp.hour*60+stamp.minute<930:
+                    with self.audit_lock:
+                        self.tick_minutes.add(stamp.strftime("%H:%M"))
             self.last_packet = now
             full = entry.value.full
             source = full.index if token in INDEX else full.market
@@ -307,8 +317,14 @@ class Backup:
                 or end.date()!=self.day or start>end):
             return primary
         last = min(end,self.now().replace(second=0,microsecond=0)-MIN)
-        if last<start or all(start+i*MIN in primary for i in range((last-start)//MIN+1)):
+        if last<start:
             return primary
+        missing = {(token,t) for i in range((last-start)//MIN+1)
+                   if (t:=start+i*MIN) not in primary and 555<=t.hour*60+t.minute<930}
+        if not missing:
+            return primary
+        with self.audit_lock:
+            self.gaps.update(missing)
         try:
             data = self.confirmed(token,last,deadline,start)
             if not data:
@@ -320,8 +336,11 @@ class Backup:
                     return primary
             additions = {t:r[:5] for t,r in data.items() if r and start<=t<=last and t not in primary}
             if additions and time.monotonic()<deadline:
-                self.used.update((token,t) for t in additions)
-                self.repairs += len(additions)
+                with self.audit_lock:
+                    self.used.update((token,t) for t in additions)
+                    self.repairs = len(self.used)
+                    for t in additions:
+                        self.sources.setdefault((token,t),exchange)
                 print("[Upstox] sealed recovery",token,len(additions),start,last)
                 return dict(sorted({**additions,**primary}.items()))
         except Exception as exc:
@@ -336,6 +355,19 @@ class Backup:
         except Exception as exc:
             print("[Upstox] OI unavailable",type(exc).__name__)
         return None
+
+    def evidence(self):
+        # Same instrument-minute can be requested repeatedly or on both shifts.
+        # Only record sealed candles actually returned to a caller, never OI,
+        # overlap samples or mere WebSocket observations.
+        def key(item):
+            return item[0]+"@"+item[1].strftime("%H:%M")
+        with self.audit_lock:
+            return dict(day=str(self.day),denied=self.invalid,mapped=len(self.mapping),
+                        minutes=sorted(self.tick_minutes),matches=self.matches,
+                        drift=self.drift,blocked=self.rejected,
+                        gaps=sorted(map(key,self.gaps)),
+                        supplied={key(pair):exchange for pair,exchange in self.sources.items()})
 
     def status(self):
         fresh = self.last_packet and 0<=(self.now()-self.last_packet).total_seconds()<=15
