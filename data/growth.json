@@ -80,7 +80,7 @@
     "2026-12-24 09:29": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-24 09:47 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 100 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-24 09:50 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 100 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -99,7 +99,7 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 9088,
+    "discarded": 9993,
     "spot": 20,
     "option": 238,
     "verified": 12,
@@ -181,7 +181,7 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 109,
-    "throttles": 70
+    "reads": 114,
+    "throttles": 72
   }
 }
