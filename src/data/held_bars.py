@@ -29,7 +29,15 @@ class HeldBars:
         start = max(first, pd.Timestamp(cursor).floor("min").to_pydatetime()+MIN,
                     pd.Timestamp(pos["entry_time"]).floor("min").to_pydatetime()+MIN)
         end = min(now.replace(second=0,microsecond=0)-MIN,first+374*MIN)
-        return start, end
+        # A runner ending at 15:30 may never see the final sealed candle.
+        # Keep that session separate from today's range across holidays.
+        prior = pd.Timestamp(cursor).floor("min").to_pydatetime()+MIN
+        if prior.date()<first.date() and prior.hour*60+prior.minute<930:
+            from src.utils.market_calendar import get_next_trading_day
+            if get_next_trading_day(prior.date())==first.date():
+                yield max(prior,prior.replace(hour=9,minute=15)),prior.replace(hour=15,minute=29)
+        if start<=end:
+            yield start,end
 
     def rows(self, token, start, end):
         with self.stream.lock:
@@ -65,7 +73,13 @@ class HeldBars:
         """One bounded fetch for all holes. Historical NFO volume is in lots."""
         token = str(pos["contract"]["token"])
         lot = int(pos["lot_size"])
-        start,end = self.bounds(pos,now)
+        missing = 0
+        # A failed prior session request must not starve live gap repair.
+        for start,end in reversed(list(self.bounds(pos,now))):
+            missing += self.repair_span(token,lot,start,end,download,fetch_oi)
+        return missing
+
+    def repair_span(self,token,lot,start,end,download,fetch_oi):
         holes = [t for t,r in self.rows(token,start,end).items() if r is None]
         if not holes:
             return 0
@@ -101,16 +115,16 @@ class HeldBars:
     def advance(self, pos, now):
         """Replay from before the earliest hole, even if newer WS bars arrived first."""
         token = str(pos["contract"]["token"])
-        start,end = self.bounds(pos,now)
-        if start>end:
+        spans = list(self.bounds(pos,now))
+        if not spans:
             return False
         key = (token,pos["entry_time"],pos.get("slot_key"))
         with self.stream.lock:
             sealed = self.stream.closed.get(token,{})
-            version = (end,self.version,len(sealed))
+            version = (spans[-1][1],self.version,len(sealed))
         if self.checked.get(key)==version:
             return False
-        rows = self.rows(token,start,end)
+        rows = {t:r for start,end in spans for t,r in self.rows(token,start,end).items()}
         gap = None in rows.values()
         anchor = pos.get("exit_gap_anchor") if pos.get("exit_gap_day")==str(now.date()) else None
         work = dict(pos)

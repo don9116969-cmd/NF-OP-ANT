@@ -179,6 +179,30 @@ class TestStreamRouting(unittest.TestCase):
         self.tape.f1(params)
         self.assertEqual(self.tape.read.call_count,2)
 
+    def test_f1_holiday_retry_only_requests_missing_session(self):
+        self.stream.snap_units=True
+        start=datetime(2026,12,24,15,25)
+        end=datetime(2026,12,28,9,15)
+        bars=list(self.recorded("nifty").values())
+        prior={start+i*MIN:r for i,r in enumerate(bars[:5])}
+        args=dict(symboltoken=SPOT,exchange="NSE",fromdate=str(start),todate=str(end))
+        self.tape.read=Mock(side_effect=[dict(list(prior.items())[:-1]),prior,{}])
+        with patch("src.growth.tape.ist_now",return_value=end+timedelta(seconds=9)):
+            with self.assertRaisesRegex(ConnectionError,"incomplete F1 interval"):
+                self.tape.f1(args)
+            with self.assertRaisesRegex(ConnectionError,"missing F1 boundary"):
+                self.tape.f1(args)
+            self.assertEqual(self.tape.read.call_args.args[1:3],(end,end))
+            self.stream.current_bar=Mock(return_value=bars[-1])
+            result=self.tape.f1(args)
+            self.assertEqual(len(result["data"]),6)
+            self.assertEqual(result["data"][-1][1],bars[-1][0])
+            self.assertEqual(self.tape.read.call_count,3)
+            self.stream.reset()
+            self.tape.read=Mock(return_value={})
+            with self.assertRaisesRegex(ConnectionError,"incomplete F1 interval"):
+                self.tape.f1(args)
+
     def test_overnight_history_requires_the_previous_close(self):
         start=datetime(2026,12,22,15,28)
         end=datetime(2026,12,23,9,15)

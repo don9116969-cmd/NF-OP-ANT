@@ -17,6 +17,7 @@ class Tape:
         self.next_probe = 0
         self.probed = {}
         self.boundary_cache = {}
+        self.prior_close = {}
         self.full_repair = {}
 
     def watch(self, token, lot):
@@ -166,14 +167,33 @@ class Tape:
         if key in self.boundary_cache:
             return self.boundary_cache[key]
         live = self.stream.current_bar(token,end) if end==current else None
+        # Keep a holiday/weekend out of the live opening request. A missing
+        # opening print may need retries, but the sealed close does not.
+        from src.utils.market_calendar import get_next_trading_day
+        exchange = params["exchange"]
+        deadline = time.monotonic()+6.
+        prior = {}
+        left = start
+        if (self.stream.snap_units and start.hour==15 and 25<=start.minute<=29
+                and start.date()<end.date() and end>=end.replace(hour=9,minute=15)
+                and get_next_trading_day(start.date())==end.date()):
+            close = start.replace(minute=29)
+            identity = (start,exchange,generation)
+            saved,prior = self.prior_close.get(token,(None,{}))
+            if saved!=identity:
+                prior = self.read(token,start,close,exchange,deadline=deadline)
+                if set(prior)!={start+i*MIN for i in range((close-start)//MIN+1)}:
+                    raise ConnectionError("incomplete F1 interval")
+                self.prior_close[token] = (identity,prior)
+            left = end.replace(hour=9,minute=15)
         # If the open is already observed, repair only sealed holes. Never ask
         # for a forming candle when a valid current snapshot is available.
-        if live and start < end and start.date()==end.date():
-            rows = self.read(token,start,end-MIN,params["exchange"],deadline=time.monotonic()+6.)
+        if live and left<=end and left.date()==end.date():
+            rows = self.read(token,left,end-MIN,exchange,deadline=deadline) if left<end else {}
             rows = {**rows,end:(*live[:4],float(live[4])/self.lots.get(token,1))}
         else:
-            rows = self.read(token,start,end,params["exchange"],deadline=time.monotonic()+6.,
-                             partial=end>=current)
+            rows = self.read(token,left,end,exchange,deadline=deadline,partial=end>=current)
+        rows = {**prior,**rows}
         # History sometimes lags by one minute. A validated, calibrated
         # stream can supply the current open, never a made-up prior bar.
         token=str(params["symboltoken"])
@@ -184,7 +204,6 @@ class Tape:
         if end not in rows:
             raise ConnectionError("missing F1 boundary")
         # A next-day open alone must never hide a missing previous close.
-        from src.utils.market_calendar import get_next_trading_day
         left = max(start,start.replace(hour=9,minute=15))
         while left<=end:
             if left.hour*60+left.minute>=930:

@@ -56,6 +56,24 @@ class HeldTests(unittest.TestCase):
         self.assertIsNone(pending["reference"])
         self.assertNotIn("closed_record",self.pos)
 
+    def test_prior_close_recovery_before_open_across_holiday(self):
+        close=datetime(2026,12,24,15,29)
+        opening=datetime(2026,12,28,9,15)
+        self.pos.update(entry_time="2026-12-24 15:00:30",last_checked_ts=str(close-MIN),
+                        last_session_day="2026-12-24",hold_days_elapsed=0)
+        read=Mock(return_value={close:BARS[0]})
+        self.assertEqual(self.cache.repair(self.pos,opening,read),0)
+        self.assertEqual(read.call_args.args[1:3],(close,close))
+        self.assertTrue(self.cache.advance(self.pos,opening))
+        self.assertTrue(self.pos["trail_armed"])
+        self.assertEqual(self.pos["hold_days_elapsed"],0)
+        self.assertNotIn("pending_exit",self.pos)
+        self.stream.closed["63990"][opening]=(*BARS[-1][:4],40300,474955)
+        self.cache.advance(self.pos,opening+MIN)
+        self.assertEqual(self.pos["hold_days_elapsed"],1)
+        self.assertEqual(self.pos["pending_exit"]["reason"],"Trail Stop Hit")
+        self.assertNotIn("closed_record",self.pos)
+
     def test_late_hole_survives_newer_bar_and_restart(self):
         now=FIRST+5*MIN
         self.stream.closed["63990"][FIRST+4*MIN]=(*BARS[4][:4],40300,474955)
@@ -102,7 +120,9 @@ class HeldTests(unittest.TestCase):
     def test_wide_opening_bar_needs_verified_oi(self):
         self.pos["last_checked_ts"]="2026-12-21 15:28:00"
         t=FIRST.replace(minute=15)
-        read=Mock(return_value={t:(80.55,90.15,69.05,70.35,1130)})
+        # Supply the previous close separately so only opening OI is missing.
+        close=datetime(2026,12,21,15,29)
+        read=Mock(return_value={close:BARS[0],t:(80.55,90.15,69.05,70.35,1130)})
         self.assertEqual(self.cache.repair(self.pos,t+MIN,read),1)
         oi=Mock(return_value={"status":True,"data":[dict(time=t.isoformat()+"+05:30",oi=455455)]})
         self.assertEqual(self.cache.repair(self.pos,t+MIN,read,oi),0)
