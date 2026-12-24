@@ -108,6 +108,23 @@ def dashboard(state,rows,positions,day,command,depth,now):
                 lines.append("Margin unavailable")
             else:
                 lines.append(f"Held ₹{used:,.2f} · free ₹{max(0,equity-used):,.2f}")
+        paired=False
+        if key=="NIFTY":
+            lines.append("🅱️ P2 + P3 · independent entries · full size each")
+            a,b=active.get("P2"),active.get("P3")
+            if a and b and a.get("symbol") and a["symbol"]==b.get("symbol"):
+                paired=True
+                lots=int(a.get("lots",1))+int(b.get("lots",1))
+                premium=float(a["cost"])+float(b["cost"])
+                lines.append(f"⚠️ Same contract · {lots} lots total · entry premium ₹{premium:,.2f}")
+                from src.final_e import liquidation_bid, bid_value
+                try:
+                    qty=sum(int(p["lot_size"])*int(p.get("lots",1)) for p in (a,b))
+                    bid=liquidation_bid(a,depth,now,qty)
+                    net=sum(bid_value(p,depth,now,bid=bid)*int(p.get("lots",1)) for p in (a,b))
+                    lines.append(f"📡 Combined bid ₹{bid:.2f} × {qty} · est. net ₹{net:+,.2f}")
+                except (ValueError,AttributeError,KeyError,TypeError):
+                    lines.append("⚠️ Combined bid unavailable · check depth")
         if key=="NIFTY" and detail==key:
             from src.paper_execution import final_e_lots
             prior=sum(r["net_pnl"] for r in exits if r["slot"]!="NIFTY" and
@@ -120,8 +137,9 @@ def dashboard(state,rows,positions,day,command,depth,now):
                 done=[r for r in exits if r["slot"]==slot]
                 lines.append(f"{name} · {'open' if p else 'flat'} · {len(done)} exits · ₹{sum(r['net_pnl'] for r in done):+,.2f}")
             if p:
-                lines.extend([f"📍 {name} {p.get('symbol','')} × {p.get('lots',1)} lot(s) · ₹{p.get('ep',p.get('entry_p'))}",
-                              mark(slot,p,depth,now)])
+                lines.append(f"📍 {name} {p.get('symbol','')} × {p.get('lots',1)} lot(s) · ₹{p.get('ep',p.get('entry_p'))}")
+                if not paired or slot not in ("P2","P3"):
+                    lines.append(mark(slot,p,depth,now))
     if len(keys)>1:
         lines.append(f"\n💼 Booked ₹{total:,.2f} · today ₹{realized:+,.2f}")
     lines.append("🔒 Real orders disabled · marks excluded from totals")

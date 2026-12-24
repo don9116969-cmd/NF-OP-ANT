@@ -1,6 +1,6 @@
 """
-Portfolio Pillar P2: Disjoint EOD EMA(20) + Session-Open Overnight Swing (Next-Week Expiry).
-Triggers strictly at 14:59 completed bar ONLY on days when P3 (Daily IBS) did NOT trigger.
+Portfolio Pillar P2: EOD EMA(20) + Session-Open Overnight Swing (Next-Week Expiry).
+Final E evaluates the completed 14:59 bar independently of P3.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def evaluate_p2_entry(
     signal_only: bool = False,
 ) -> Optional[dict]:
     """
-    Evaluates P2 at 14:59 IST completed bar (m=344) ONLY when p3_entered_today is False.
+    Evaluates P2 at 14:59 IST completed bar (m=344) with an optional legacy P3 veto.
     Direction: close_1459 > prior Daily EMA20 AND > today 09:15 Open -> CE; symmetric -> PE.
     Buys next-week contract (expiry_rank=2) near target_prem=80 (<= INR 6,000) at 15:00 open.
     """

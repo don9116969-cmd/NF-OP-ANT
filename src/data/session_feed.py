@@ -399,6 +399,14 @@ class CandleFeed:
                     # An uncalibrated token can only be ruled out when the first
                     # post-boundary snapshot confirms the identical prior trade.
                     price = self.depth.confirmed_close(token,end)
+                # A sealed Final E minute with known insufficient OI cannot
+                # win, even when the session VWAP history is incomplete.
+                low_oi = (live and self.book=="E" and bar and bar[5] is not None
+                          and 0 < bar[5] < 10000)
+                if low_oi:
+                    self.scan["oi_screened"] = self.scan.get("oi_screened",0)+1
+                    screened.append(k)
+                    continue
                 if price is not None and int(c.get("lotsize") or 0)>0 and (price < floor or price*int(c["lotsize"]) > budget):
                     screened.append(k)
             valid = [k for k in valid if k not in screened]
@@ -464,7 +472,8 @@ class CandleFeed:
         if inactive:
             stats["zero_volume_strikes"] = inactive
         if len(screened) == len(strikes):
-            stats["reason"] = ("All strikes outside premium limits or confirmed zero volume"
+            stats["reason"] = ("All strikes outside OI, price or volume limits" if self.scan.get("oi_screened") else
+                               "All strikes outside premium limits or confirmed zero volume"
                                if inactive else "All confirmed strike prices outside premium limits")
         if missing or self.now() >= deadline:
             stats["missing"] = len(missing)

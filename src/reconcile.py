@@ -257,10 +257,8 @@ def compare_entry(signal, filled, reason):
 
 def entry_guard(records,slot,at):
     for key,_,opened,closed,_ in records:
-        if slot=="p2" and key in ("p2","p3") and closed is not None and closed<=at:
+        if slot=="p2" and key in ("p2","p3") and closed is not None and closed.date()==at.date() and closed<=at:
             return "Pause after swing exit"
-        if slot=="p2" and key=="p3" and opened.floor("min")==at:
-            return "P3 already entered"
         if key==slot and opened.floor("min")<at:
             if closed is None or closed>=at:return "Managing existing position"
             if opened.date()==at.date():return "Daily entry limit"
@@ -422,6 +420,7 @@ def section(lines,title,fn,*args):
 def reconcile(api,day,scans,ref,save=False):
     feed=History(api,day)
     lines=[f"🔍 Nine · {day} IST · PAPER",
+           "🅱️ P2 + P3 · independent entries",
            "Candle replay vs paper records. Signals are candidates, not guaranteed fills.",
            "Bid paths, partial entry minutes, P3 bid protection and available capital cannot be reconstructed from candles."]
     if git("ls-tree","--name-only",ref,"data/hybrid_position.json"):

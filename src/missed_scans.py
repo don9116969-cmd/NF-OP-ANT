@@ -167,10 +167,10 @@ def review(feed,spot,events,book):
         if rows and not any(e.get("warning") for e in rows):
             continue
         label = f"{minute} {slot.upper()} · "
-        if slot in entered or (slot=="p2" and "p3" in entered):
+        if slot in entered or (book!="E" and slot=="p2" and "p3" in entered):
             lines.append(label+"Skipped after earlier entry")
             continue
-        if slot=="p2" and "p3" in ambiguous:
+        if book!="E" and slot=="p2" and "p3" in ambiguous:
             lines.append(label+"P3 priority unresolved")
             continue
         try:

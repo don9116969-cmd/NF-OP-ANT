@@ -86,7 +86,7 @@ def summary(state,day,command="/status",depth=None,now=None):
         return "📊 /status · /today · /strategies\n🟢 /nifty · 🔵 /banknifty · ⚡ /futures\n📒 /journal · /download · /scans · /health\n🔒 Paper only"
     if command=="/scans":
         path=Path("data/paper_scans.jsonl")
-        lines=["🟢 NIFTY · P1–P4 · this shift"]
+        lines=["🟢 NIFTY · P1–P4 · this shift · 🅱️ P2 + P3 independent"]
         if path.exists():
             for line in path.read_text(encoding="utf8").splitlines():
                 if not line.strip():continue
@@ -223,7 +223,7 @@ class Nine:
 
     def repair_history(self):
         from src.data.live_feed import LiveFeed
-        from src.data.history_gate import history
+        from src.data.history_gate import history, purpose
         import time
         feed=self.trader.feed
         if not isinstance(feed,LiveFeed):return
@@ -242,7 +242,8 @@ class Nine:
                     key=(slot,pos["entry_time"])
                     if now<attempts.get(key,datetime.min):continue
                     try:
-                        missing=self.trader.held_bars.repair(dict(pos),now,self.engine.feed.download,
+                        with purpose("final_e_exit",0):
+                            missing=self.trader.held_bars.repair(dict(pos),now,self.engine.feed.download,
                                                              getattr(self.trader.smart_api,"getOIData",None))
                     except Exception as exc:
                         print("[Held] Repair deferred",slot,type(exc).__name__)
@@ -261,7 +262,8 @@ class Nine:
             if checked==minute or not 5<=now.second<=50 or history.next_at>time.monotonic():
                 continue
             try:
-                restored=feed.repair_spot(self.engine.feed.download,now)
+                with purpose("spot_gap"):
+                    restored=feed.repair_spot(self.engine.feed.download,now)
                 if restored and self.recovering_history and not self.store.failed:
                     self.trader.handoff_verified=True
                     self.recovering_history=self.store.history_block=False

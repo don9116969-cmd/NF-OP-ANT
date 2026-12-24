@@ -11,7 +11,7 @@ from src.data.real_option_feed import ensure_scrip_master, SCRIP_MASTER_PATH
 from src.strategies.nifty_cond60 import signals
 from src.utils.market_calendar import get_next_trading_day
 from . import model as gm
-from src.data.history_gate import history
+from src.data.history_gate import history, purpose
 from src.data.paper_depth import ist_now
 from .tape import Tape
 from .stream_minutes import StreamMinutes
@@ -45,6 +45,10 @@ class Feed:
     def __init__(self,api,depth):
         self.fetch = api.getCandleData
         self.backup = None
+        from threading import Lock
+        self._sealed_lock = Lock()
+        self._sealed = {}
+        self._sealed_day = None
         self.depth = depth
         self.deadline = None
         self.cache = {}
@@ -91,6 +95,45 @@ class Feed:
         return ordered
 
     def download(self, token, start, end, exchange, deadline):
+        # Only cache independently observed, completed Angel history. Never
+        # reuse a forming minute, an order book, or an incomplete range.
+        token = str(token)
+        boundary = ist_now().replace(second=0,microsecond=0)
+        if (not self.tape or not self.tape.stream.snap_units or start.date()!=boundary.date()
+                or start>end or end.date()!=boundary.date()):
+            return self._download(token,start,end,exchange,deadline)
+        key = exchange,token
+        with self._sealed_lock:
+            if self._sealed_day!=boundary.date():
+                self._sealed.clear()
+                self._sealed_day=boundary.date()
+            known=self._sealed.get(key,{})
+            cached={t:r for t,r in known.items() if start<=t<=end}
+        if deadline is not None and time.monotonic()>=deadline:
+            raise TimeoutError("history deadline")
+        if len(cached)==(end-start)//MIN+1:
+            self.tape.stats["history_hits"]+=1
+            return dict(sorted(cached.items()))
+        left,right=start,end
+        while left in cached:
+            left+=MIN
+        while right in cached:
+            right-=MIN
+        # One contiguous request even if multiple gaps are present.
+        fresh=self._download(token,left,right,exchange,deadline)
+        for t,r in fresh.items():
+            if t in cached and cached[t]!=r:
+                with self._sealed_lock:
+                    self._sealed.pop(key,None)
+                raise ValueError("conflicting history")
+        # An optional secondary source must revalidate against the live feed.
+        if self.backup is None:
+            with self._sealed_lock:
+                if self._sealed_day==boundary.date():
+                    self._sealed.setdefault(key,{}).update({t:r for t,r in fresh.items() if t<boundary})
+        return dict(sorted({**cached,**fresh}.items()))
+
+    def _download(self,token,start,end,exchange,deadline):
         if self.backup is None:
             return self._angel(token,start,end,exchange,deadline)
         limit = deadline if deadline is not None else time.monotonic()+2.5
@@ -130,6 +173,7 @@ class Feed:
                 bars[t] = (o,h,l,c,v)
         return dict(sorted(bars.items()))
 
+    @purpose("warmup",2)
     def prepare(self, now, held):
         # Seed before the first signal of each shift. Never use a forming bar.
         if 331<=minute(now)<=358:
@@ -154,7 +198,12 @@ class Feed:
         if 331<=minute(now)<=358 and self.chains.get(False):
             self.prepare_bank(now,end)
             return
-        self.tape.probe(now,held)
+        # Unified SNAP already carries traded units. Avoid speculative REST
+        # calibration across unheld strikes. Bank anchor warmup above is required.
+        if not self.tape.stream.snap_units:
+            self.tape.probe(now,held)
+        else:
+            self.tape.next_probe = time.monotonic()+60
 
     def prepare_bank(self,now,end):
         """One bounded background read, well away from the next decision."""
@@ -224,6 +273,7 @@ class Feed:
         self.nifty_cache = {end:computed}
         return computed
 
+    @purpose("growth_scan")
     def scan(self,end,slot):
         # Only this serial history worker owns the deadline. Never hold the
         # live exit monitor while waiting for a retry.
@@ -316,6 +366,7 @@ class Feed:
             if eligible:
                 return min(eligible,key=lambda x:(-x["v"],x["strike"]))
 
+    @purpose("growth_exit",0)
     def completed(self,token,start,end,nifty):
         # A sparse strike snapshot may suffice for ranking but must never
         # pin a hole in the held-position replay on a same-minute retry.

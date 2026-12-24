@@ -6,7 +6,7 @@ from time import monotonic, sleep
 
 import pandas as pd
 
-from src.data.history_gate import history
+from src.data.history_gate import history, purpose
 from src.data.session_feed import nfo_quantity
 
 MIN = timedelta(minutes=1)
@@ -45,6 +45,7 @@ class GridRepair:
                     values.append(float(item["oi"]))
         return values[0] if len(values) == 1 else None
 
+    @purpose("strike_grid")
     def read(self, contracts, missing, start, end, limit, floor, budget):
         # Revisit unresolved strikes only. Preserve the same sealed signal minute
         # and avoid re-downloading a verified volume history on an OI retry.

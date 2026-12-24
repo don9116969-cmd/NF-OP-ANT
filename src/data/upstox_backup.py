@@ -62,6 +62,7 @@ def contracts(angel, upstox, day):
 def parse(rows, day, lot, index, boundary):
     """Upstox volume is units. Convert once to the historical reader's lots."""
     out = {}
+    seen = set()
     for row in rows:
         stamp = datetime.fromisoformat(row[0])
         if stamp.tzinfo is None:
@@ -72,10 +73,14 @@ def parse(rows, day, lot, index, boundary):
         if t>=boundary:
             continue
         o,h,l,c,v,oi = map(float,row[1:7])
-        if (t in out or not all(map(math.isfinite,(o,h,l,c,v,oi)))
-                or not 0<l<=min(o,c)<=max(o,c)<=h or v<0 or v%lot or oi<0
-                or (not index and v==0)):
+        if (t in seen or not all(map(math.isfinite,(o,h,l,c,v,oi)))
+                or not 0<l<=min(o,c)<=max(o,c)<=h or v<0 or v%lot or oi<0):
             raise ValueError("bad candle")
+        seen.add(t)
+        # Zero-volume placeholders never count as trades or overlap evidence.
+        # One such minute must not invalidate every other traded bar.
+        if not index and not v:
+            continue
         out[t]=(o,h,l,c,v/lot,oi)
     return dict(sorted(out.items()))
 

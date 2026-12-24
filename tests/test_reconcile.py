@@ -45,10 +45,12 @@ class DailyTests(unittest.TestCase):
             feed.use_scan([row],"p4",at+audit.MIN)
             with self.assertRaises(ValueError):feed.chain(*args)
 
-    def test_p2_pause_and_priority(self):
+    def test_p2_pause_and_independent_entry(self):
         t=pd.Timestamp(self.day+" 15:00")
-        for opened,closed in ((t,None),(t-pd.Timedelta(days=1),t-pd.Timedelta(hours=1))):
-            guard=audit.entry_guard([("p3","PUT",opened,closed,{})],"p2",t)
+        self.assertFalse(audit.entry_guard([("p3","PUT",t,None,{})],"p2",t))
+        for slot in ("p2","p3"):
+            opened,closed=t-pd.Timedelta(days=1),t-pd.Timedelta(hours=1)
+            guard=audit.entry_guard([(slot,"PUT",opened,closed,{})],"p2",t)
             self.assertIn("Filtered",audit.compare_entry("PE","",guard))
         self.assertFalse(audit.entry_guard([("p3","PUT",t-pd.Timedelta(days=1),t+audit.MIN,{})],"p2",t))
         self.assertIn("missed entry",audit.compare_entry("CE","","no setup"))

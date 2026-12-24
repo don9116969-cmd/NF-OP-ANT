@@ -70,7 +70,7 @@ class MarketDepth:
         self.growth_minutes = None
         if live and os.getenv("NFOP_NINE")=="1":
             from src.growth.stream_minutes import StreamMinutes as GrowthMinutes
-            self.growth_minutes=GrowthMinutes()
+            self.growth_minutes=GrowthMinutes(snap_units=True)
         self.live = live
         self.minutes = StreamMinutes(live=live)
         self.fetch = None if live else api.getMarketData

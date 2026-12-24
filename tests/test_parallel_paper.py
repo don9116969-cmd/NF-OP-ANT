@@ -71,6 +71,79 @@ class ParallelPaper(unittest.TestCase):
         pos.update(lots=11,sizing_equity=900000)
         self.assertIsNone(broker.execute(pos,"BUY",80,free_cash=900000))
 
+    def test_replay_scans_p2_even_with_p3_signal(self):
+        Path("data/nifty_1min_real.csv").write_text("timestamp,close\n2026-12-16 14:59:00,25000\n")
+        for slot in ("p1","p2","p3","p4"):
+            self.enterContext(patch.object(live,"evaluate_"+slot+"_entry",return_value={"symbol":"TEST"}))
+        live.LivePaperTrader("portfolio").run_replay_demonstration()
+        self.assertFalse(live.evaluate_p2_entry.call_args.kwargs["p3_entered_today"])
+
+    def test_final_e_b_same_contract_scan_restart_and_risk(self):
+        from threading import RLock
+        from src.final_e import initial
+        from src.growth.state import initial as growth_initial
+        from src.nine import summary
+        self.enterContext(patch.dict(os.environ,NFOP_NINE="1"))
+        self.enterContext(patch.object(live,"get_ist_now",side_effect=lambda:self.now))
+        Path("data/final_e.json").write_text(json.dumps(initial()))
+        Path("data/active_positions.json").write_text("{}")
+        Path("data/trade_journal.csv").write_text(
+            "date,strategy,record_type,net_pnl,exit_time,exit_order_id,entry_time\n"
+            "2026-12-15,Portfolio P1,forward_paper,50000,12:00:00,old,11:00:00\n")
+        def restore():
+            t=live.LivePaperTrader("portfolio")
+            t.enable_final_e()
+            t.broker=self.broker()
+            t.init_today_state(self.day)
+            t.nine=Mock(cash=RLock())
+            t.nine.free.side_effect=lambda:150000-t._deployed_option_capital()
+            t.notifications=[]
+            return t
+        t=restore()
+        t.feed=Mock(requests=0,hits=0,throttles=0,spot_status="ok")
+        self.depth.connected.set()
+        self.depth.snapshot=lambda token,arrival:Depth(token,arrival,((79,130),),((80,130),),"WS")
+        frame=pd.DataFrame({"timestamp":pd.date_range("2026-12-16 09:15","2026-12-16 14:59",freq="min")})
+        frame.attrs["confirmed"]=set(frame.timestamp)
+        self.assertFalse(t.risk.refresh(t,self.now))
+        audit=self.enterContext(patch.object(live,"audit_scan"))
+        for slot in ("p3","p2"):
+            self.depth.latest["42"]=self.depth.snapshot("42",self.now)
+            pos=dict(self.position("E"),slot_key=slot,entry_p=80,max_hold_days=3 if slot=="p3" else 1,
+                     strategy_name=getattr(config,slot.upper()+"_STRATEGY_NAME"))
+            with patch.object(live,"evaluate_"+slot+"_entry",return_value=pos) as evaluate:
+                t._scan_pillar(slot,frame,self.day,self.now,25000)
+                self.assertEqual(audit.call_args.args[0]["reason"],"Filled")
+                if slot=="p2":
+                    self.assertFalse(evaluate.call_args.kwargs["p3_entered_today"])
+        self.assertEqual(len(t.notifications),2)
+        other=restore()
+        a,b=[other.active_positions[k] for k in ("p2","p3")]
+        self.assertEqual((a["lots"],b["lots"]),(2,2))
+        self.assertNotEqual(a["entry_order"]["order_id"],b["entry_order"]["order_id"])
+        self.assertLess(a["deadline"],b["deadline"])
+        self.assertAlmostEqual(other._deployed_option_capital(),a["reserve"]+b["reserve"])
+        self.assertIn("insufficient displayed quantity",other.risk.refresh(other,self.now))
+        def report():
+            return summary(dict(growth_initial(),f1=dict(history=[],position=None)),self.day,"/nifty",self.depth,self.now)
+        self.assertIn("Combined bid unavailable",report())
+        self.depth.latest["42"]=Depth("42",self.now,((79,130),(78,130)),((80,130),),"WS")
+        self.assertFalse(other.risk.refresh(other,self.now))
+        self.assertIn("4 lots total",report())
+        self.assertIn("Combined bid ₹78.50 × 260",report())
+        self.assertEqual(t.daily_trade_count["p2"],1)
+        self.enterContext(patch.object(live,"refresh_markdown_journal"))
+        self.enterContext(patch.object(journal,"LEDGER_CSV","data/ledger.csv"))
+        for slot,pos in (("p2",a),("p3",b)):
+            pos["pending_exit"]=dict(reason="test")
+            sell=other.broker.execute(pos,"SELL",79)
+            other.on_trade_exit(slot,pos["strategy_name"],close_record(pos,sell))
+            if slot=="p2":
+                self.assertIs(other.active_positions["p3"],b)
+        rows=pd.read_csv(other.journal_path).tail(2)
+        self.assertEqual(list(rows.strategy),[config.P2_STRATEGY_NAME,config.P3_STRATEGY_NAME])
+        self.assertEqual(rows.exit_order_id.nunique(),2)
+
     def test_unified_compound_fill_restart_exit_and_guards(self):
         from src.final_e import initial, bid_value
         from config import option_charges

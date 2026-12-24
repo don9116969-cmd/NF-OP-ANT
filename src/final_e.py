@@ -20,16 +20,21 @@ def initial():
                 daily=0., updated="")
 
 
-def bid_value(pos, depth, now):
+def liquidation_bid(pos, depth, now, quantity):
     token = str(pos["contract"]["token"])
     with depth.condition:
         quote = depth.latest.get(token)
     if not depth.connected.is_set() or not quote or quote.source != "WS" or quote.token != token:
         raise ValueError("Missing live book")
     quote.validate(now)
+    return sweep(quote.bids, quantity)[0]
+
+
+def bid_value(pos, depth, now, *, bid=None):
     lots = position_lots(pos)
     qty = int(pos["lot_size"]) * lots
-    bid, _ = sweep(quote.bids, qty)
+    if bid is None:
+        bid = liquidation_bid(pos, depth, now, qty)
     # Price the full exit, then normalize the protection mark to one lot.
     sell = bid * qty / lots
     buy = float(pos["cost"]) / lots
@@ -134,18 +139,25 @@ class FinalE:
             if self.state["day"] == str(now.date()) and not set(self.state["seen"]) <= ids:
                 raise ValueError("Missing journal exit")
             floating = 0.
+            grouped = {}
             for slot in SLOTS:
                 pos = trader.active_positions.get(slot)
                 if not pos:
                     continue
                 if pos.get("closed_record") or pos.get("pending_exit"):
                     raise ValueError("Unsettled exit")
-                floating += bid_value(pos, trader.broker.depth, now)
+                grouped.setdefault(str(pos["contract"]["token"]), []).append(pos)
+            for legs in grouped.values():
+                # One executable depth ladder per contract. Allocate the sweep
+                # VWAP to both slots before normalizing each to one lot.
+                quantity = sum(int(p["lot_size"]) * position_lots(p) for p in legs)
+                price = liquidation_bid(legs[0], trader.broker.depth, now, quantity)
+                floating += sum(bid_value(p, trader.broker.depth, now, bid=price) for p in legs)
             self.observe(now, round(realized, 2), floating, exits)
             self.booked_pnl = round(booked, 2)
         except Exception as exc:
             safe = {"Missing live book","stale or future quote","empty or crossed book",
-                    "Unsettled exit","invalid depth","duplicate price levels","Missing journal exit"}
+                    "Unsettled exit","insufficient displayed quantity","invalid depth","duplicate price levels","Missing journal exit"}
             self.error += " · " + (str(exc) if str(exc) in safe else type(exc).__name__)
         return self.reason()
 

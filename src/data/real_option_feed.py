@@ -689,8 +689,11 @@ def select_real_portfolio_strike(
     from src.data.session_feed import CandleFeed
     chain = None
     if require_live_contract and isinstance(api, CandleFeed):
+        # Use the same Final E VWAP debit ceiling before requesting strike
+        # history. Swing signals still need their original full price window.
+        ceiling = .965*max_budget if require_opt_vwap and getattr(api,"book","")=="E" else max_budget
         chain = api.chain(target_date,strikes_to_scan,opt_u,expiry_rank,t_start,t_end,
-                          target=target_prem,floor=min_prem,budget=max_budget)
+                          target=target_prem,floor=min_prem,budget=ceiling)
         if not chain:
             return None
     for k in strikes_to_scan:

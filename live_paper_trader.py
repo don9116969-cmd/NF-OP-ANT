@@ -1197,7 +1197,7 @@ class LivePaperTrader:
         """Continuously monitors Validated Options Portfolio (P1-P4) + Futures (F1) during market hours."""
         print("\n" + "=" * 85)
         print("   NIFTY OPTIONS PORTFOLIO (P1-P4) + FUTURES (F1) LIVE TRADING ENGINE ACTIVE")
-        print("   Portfolio P1-P4: P1(15m PM ST), P2(Disjoint EMA20 ON), P3(3D IBS ON), P4(10m AM Pullback)")
+        print("   Portfolio P1-P4: P1(15m PM ST), P2(EMA20 ON), P3(3D IBS ON), P4(10m AM Pullback)")
         print("   Futures: F1 (Nifty 15M SMA 10/30 Trend · Overnight ON · ₹3,50,000 Pool)")
         print("=" * 85)
 
@@ -1266,6 +1266,7 @@ class LivePaperTrader:
             send_telegram_alert(
                 (f"🚀 Nine · PAPER · Compounding · {ist_now:%H:%M:%S} IST\n"
                  "🟢 NIFTY ₹1,00,000 · P1–P4 (1–10 lots) + Cond60\n"
+                 "🅱️ P2 + P3 · independent entries · full size each\n"
                  "🔵 BANKNIFTY ₹75,000 · BN1 + E4 + Buffer\n"
                  "⚡ Futures ₹3,50,000 · F1\n"
                  "🔒 Real orders disabled · /status · /scans" if self.nine else
@@ -1281,7 +1282,7 @@ class LivePaperTrader:
             f"📅 *Date:* {ist_now.strftime('%A, %d-%b-%Y')}\n\n"
             f"📊 *Portfolio P1-P4 (₹{config.INITIAL_CAPITAL:,.0f} Shared Pool · 0% BSM · Real Options Only):*\n"
             f"• P1: 15m PM SuperTrend+VWAP (`<=₹9,500`, SL -24%, TP +65%)\n"
-            f"• P2: Disjoint 14:59 EMA20 1D Next-Wk Swing (`<=₹6,000`, SL -24%, TP +60%)\n"
+            f"• P2: 14:59 EMA20 1D Next-Wk Swing (`<=₹6,000`, SL -24%, TP +60%)\n"
             f"• P3: 14:59 Daily IBS 3D Next-Wk Swing (`<=₹6,000`, SL -24%, TP +75%)\n"
             f"• P4: 10m AM Trend Pullback-Reclaim Next-Wk (`<=₹6,000`, SL -22%, TP +65%)\n\n"
             f"⚡ *Futures Trend F1 (Dedicated ₹{config.FUTURES_INITIAL_CAPITAL:,.0f} Pool · Overnight ON):*\n"
@@ -1760,7 +1761,7 @@ class LivePaperTrader:
                 event["reason"] = "Entries paused"
             elif slot == "p2" and self.book in ("B", "E") and self.swing_exit_day == today:
                 event["reason"] = "Pause after P2/P3 exit today"
-            elif slot == "p2" and self.p3_entered_today_date == today:
+            elif slot == "p2" and self.book != "E" and self.p3_entered_today_date == today:
                 event["reason"] = "P3 already entered"
             elif self.daily_trade_count.get(slot,0) or self._active_option_count() >= config.PORTFOLIO_MAX_SLOTS:
                 event["reason"] = ("Daily entry already used" if self.daily_trade_count.get(slot,0)
@@ -2102,7 +2103,7 @@ class LivePaperTrader:
                 return "Pause after P2/P3 exit today"
             new_pos = evaluate_p2_entry(
                 signal_api, df_nifty, today_date, ist_now,
-                p3_entered_today=(self.p3_entered_today_date == today_date),
+                p3_entered_today=(self.book != "E" and self.p3_entered_today_date == today_date),
                 candles_override=candles_override,
                 signal_only=live, max_entry_lag_mins=eff_lag,
             )
@@ -2195,7 +2196,7 @@ class LivePaperTrader:
     def run_replay_demonstration(self):
         """Simulates Portfolio P1-P4 on the latest recorded NIFTY session using real cached options only."""
         print("=" * 85)
-        print("   P1-P4 SIGNAL DIAGNOSTIC ONLY · NO FINAL E FILLS OR RISK STATE")
+        print("   P1-P4 CONFIG B SIGNAL DIAGNOSTIC ONLY · NO FINAL E FILLS OR RISK STATE")
         print("=" * 85)
         df_n = pd.read_csv("data/nifty_1min_real.csv") if os.path.exists("data/nifty_1min_real.csv") else pd.DataFrame()
         if df_n.empty:
@@ -2212,13 +2213,13 @@ class LivePaperTrader:
         p4_pos = evaluate_p4_entry(self.smart_api, df_n, last_date, replay_now)
         p1_pos = evaluate_p1_entry(self.smart_api, df_n, last_date, replay_now)
         p3_pos = evaluate_p3_entry(self.smart_api, df_n, last_date, replay_now)
-        p2_pos = evaluate_p2_entry(self.smart_api, df_n, last_date, replay_now, p3_entered_today=(p3_pos is not None))
+        p2_pos = evaluate_p2_entry(self.smart_api, df_n, last_date, replay_now, p3_entered_today=False)
 
         print(f"\n[PORTFOLIO EVALUATION RESULTS FOR {last_date}]")
         print(f"P4 (10M Morning Pullback-Reclaim)      : {'SIGNAL @ ' + p4_pos['symbol'] if p4_pos else 'No Signal / No Real Cached Opt'}")
         print(f"P1 (15M Afternoon SuperTrend+VWAP)     : {'SIGNAL @ ' + p1_pos['symbol'] if p1_pos else 'No Signal / No Real Cached Opt'}")
         print(f"P3 (Daily IBS 3D Next-Wk Swing)        : {'SIGNAL @ ' + p3_pos['symbol'] if p3_pos else 'No Signal / No Real Cached Opt'}")
-        print(f"P2 (Disjoint 14:59 EMA20 1D Swing)     : {'SIGNAL @ ' + p2_pos['symbol'] if p2_pos else 'No Signal / No Real Cached Opt'}")
+        print(f"P2 (14:59 EMA20 1D Swing)     : {'SIGNAL @ ' + p2_pos['symbol'] if p2_pos else 'No Signal / No Real Cached Opt'}")
 
 
     def process_live_strategy_2(self, df_all: pd.DataFrame, today_date, ist_now, spot: float):

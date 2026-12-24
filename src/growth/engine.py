@@ -102,6 +102,9 @@ class Engine:
                 try:
                     contract = get_active_futures_contract(day,"NIFTY")
                     self.feed.tape.watch(contract["token"],contract["lotsize"])
+                    owner = getattr(self.depth,"depth",None)
+                    if owner is not None:
+                        owner.watch_priority(contract["token"])
                 except Exception as exc:
                     print("Futures preload deferred",type(exc).__name__)
         return self.worker.submit(prepare)
@@ -307,10 +310,7 @@ class Engine:
         s = self.signals.get(minute(end))
         if end.minute in (29,59) and minute(end)<285:
             s = "NIFTY"
-        if s and stamp(end) not in self.state["seen"]:
-            tag = ("scan",s,end)
-            if tag not in self.jobs and self.retry.get(tag,now)<=now:
-                self.jobs[tag] = self.worker.submit(self.feed.scan,end,s)
+        # Existing positions get first use of the serial candle worker.
         for key,slot,p in self.open():
             token = p["token"]
             tag = ("bars",token,end)
@@ -321,6 +321,11 @@ class Engine:
             start=min(map(replay_start,held))
             if start<=end:
                 self.jobs[tag] = self.worker.submit(self.feed.completed,token,start,end,slot=="NIFTY")
+
+        if s and stamp(end) not in self.state["seen"]:
+            tag = ("scan",s,end)
+            if tag not in self.jobs and self.retry.get(tag,now)<=now:
+                self.jobs[tag] = self.worker.submit(self.feed.scan,end,s)
 
     def enter(self,now):
         for s,(end,c,after) in list(self.offers.items()):
@@ -430,7 +435,7 @@ class Engine:
                 print("[Feed]",self.state["feed"],"throttles",history.throttles)
             for key in self.books:
                 gm.month(self.state[key],day)
-            self.state["history_requests"] = dict(reads=history.calls, throttles=history.throttles)
+            self.state["history_requests"] = history.report()
             self.store.save(self.state,now.minute%10==0)
         if 0<=minute(now)<375:
             for key,s,p in self.open():
@@ -458,6 +463,16 @@ class Engine:
             # Clock the Bank warmup separately from the optional volume probe.
             # Observe the shared cooldown, even on a retry after an earlier 429.
             return clock >= max(history.next_at, self.feed.next_bank_probe)
+        if self.unified:
+            # No speculative reads. A prefix is needed only before its first
+            # decision. Do not wake the worker for a loaded prefix.
+            if self.feed.tape.next_probe>clock or history.next_at>clock:
+                return False
+            opening=now.replace(hour=9,minute=15,second=0,microsecond=0)
+            return any(not self.feed.prefix.get((token,opening-timedelta(days=days)))
+                       for token,days,needed in (("99926000",25,minute(now)<=285),
+                                                ("99926009",8,13<=now.hour and minute(now)<360))
+                       if needed)
         return not history.streak and self.feed.tape.next_probe<=clock
 
     def summaries(self,day):

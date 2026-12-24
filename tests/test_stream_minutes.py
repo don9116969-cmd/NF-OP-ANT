@@ -152,6 +152,10 @@ class StreamTests(unittest.TestCase):
             result=review(feed,spot,[],"B")
             self.assertIn("P3 priority unresolved",result)
             EVALUATE["p2"].assert_not_called()
+            EVALUATE["p2"].return_value=None
+            result=review(feed,spot,[],"E")
+            self.assertIn("15:00 P2 · No signal",result)
+            EVALUATE["p2"].assert_called_once()
 
     def test_noon_warm_covers_both_ranks_before_signal_minute(self):
         def instrument(day,k,side,expiry_rank):

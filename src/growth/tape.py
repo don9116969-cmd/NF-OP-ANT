@@ -17,10 +17,15 @@ class Tape:
         self.next_probe = 0
         self.probed = {}
         self.boundary_cache = {}
+        self.full_repair = {}
 
     def watch(self, token, lot):
         token = str(token)
+        if int(lot) <= 0:
+            raise ValueError("invalid contract lot")
         self.lots[token] = int(lot)
+        with self.stream.lock:
+            self.stream.lots[token] = int(lot)
         self.depth.subscribe([token])
 
     def warm_grid(self, chains, now):
@@ -44,6 +49,8 @@ class Tape:
                 if t not in self.lots and len(self.lots)>=450:
                     continue
                 self.lots[t] = lot
+                with self.stream.lock:
+                    self.stream.lots[t] = int(lot)
                 tokens.append(t)
             self.grid[token] = atm,tokens
             self.depth.subscribe(tokens)
@@ -74,6 +81,7 @@ class Tape:
 
     def repair(self, token, start, end, exchange, deadline):
         self.stats["repairs"] += 1
+        self.stats["repair_"+("index" if token in INDICES else "derivative")] += 1
         rows = self.download(token,start,end,exchange,deadline)
         lot = self.lots.get(token,1)
         if rows and (token in INDICES or token in self.lots):
@@ -96,10 +104,41 @@ class Tape:
             if all(r[4].is_integer() for r in out.values()):
                 self.stats["ws_"+token if token in INDICES else "ws_nfo"] += 1
                 return out
+        # Repair only the missing span of a sealed interval. Do not splice
+        # different stream generations or use an uncalibrated token.
+        if (self.stream.snap_units and not partial and start.date()==end.date()
+                and self.full_repair.get(token)!=self.stream.generation
+                and start<=end<ist_now().replace(second=0,microsecond=0)):
+            with self.stream.lock:
+                generation=self.stream.generation
+                scale=self.stream.scale.get(token)
+                bars=self.stream.closed.get(token,{})
+                ready={t:(*r[:4],float(r[4]*scale)/lot) for t,r in bars.items()
+                       if scale and start<=t<=end and (r[4]*scale)%lot==0}
+            if ready:
+                missing=[start+i*MIN for i in range((end-start)//MIN+1) if start+i*MIN not in ready]
+                if missing:
+                    patch=self.repair(token,missing[0],missing[-1],exchange,deadline)
+                    with self.stream.lock:
+                        if (generation!=self.stream.generation or token in self.stream.rejected
+                                or self.stream.scale.get(token)!=scale):
+                            self.full_repair[token]=self.stream.generation
+                            raise ConnectionError("stream changed during gap recovery")
+                    if any(t not in patch for t in missing):
+                        self.full_repair[token]=generation
+                        raise ConnectionError("incomplete gap recovery")
+                    if any(t in ready and ready[t]!=r for t,r in patch.items()):
+                        # Retry once with the entire interval from one source.
+                        self.full_repair[token]=generation
+                        raise ConnectionError("WS and history disagree")
+                    self.stats["gap_reads"]+=1
+                    return dict(sorted({**ready,**patch}.items()))
         # Recalibrate against a sealed minute even for single-minute holding reads.
         overlap = self.stream.overlap(token,sealed)
         left = min(start,overlap) if overlap and overlap>=start-5*MIN else start
         result = self.repair(token,left,end,exchange,deadline)
+        if start in result and end in result:
+            self.full_repair.pop(token,None)
         return {t:r for t,r in result.items() if t>=start}
 
     def buffer(self, token, end):
@@ -118,13 +157,23 @@ class Tape:
         start,end = [datetime.fromisoformat(params[k]) for k in ("fromdate","todate")]
         token = str(params["symboltoken"])
         generation = self.stream.generation
-        key = (params["exchange"],token,start,end,generation)
+        current = ist_now().replace(second=0,microsecond=0)
+        # A forming minute is only usable as the current opening snapshot.
+        # On a late retry fetch its completed candle instead.
+        key = (params["exchange"],token,start,end,generation,end==current)
         # A retry of the second leg must not consume another history request
         # for the same validated first leg. Never reuse an open in a later bar.
         if key in self.boundary_cache:
             return self.boundary_cache[key]
-        rows = self.read(token,start,end,params["exchange"],deadline=time.monotonic()+6.,
-                         partial=end>=ist_now().replace(second=0,microsecond=0))
+        live = self.stream.current_bar(token,end) if end==current else None
+        # If the open is already observed, repair only sealed holes. Never ask
+        # for a forming candle when a valid current snapshot is available.
+        if live and start < end and start.date()==end.date():
+            rows = self.read(token,start,end-MIN,params["exchange"],deadline=time.monotonic()+6.)
+            rows = {**rows,end:(*live[:4],float(live[4])/self.lots.get(token,1))}
+        else:
+            rows = self.read(token,start,end,params["exchange"],deadline=time.monotonic()+6.,
+                             partial=end>=current)
         # History sometimes lags by one minute. A validated, calibrated
         # stream can supply the current open, never a made-up prior bar.
         token=str(params["symboltoken"])

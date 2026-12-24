@@ -140,9 +140,9 @@ class TradingConfig:
     P1_TARGET_PCT: float = 0.65
     P1_MAX_HOLD_MINS: int = 180
 
-    # Pillar 2: Disjoint EOD EMA20 + Open-Aligned 1-Day Next-Week Swing (Only when P3 inactive)
+    # Pillar 2: EOD EMA20 + Open-Aligned 1-Day Next-Week Swing
     P2_ENABLED: bool = True
-    P2_STRATEGY_NAME: str = "Portfolio P2: Nifty Disjoint EOD EMA20 Swing"
+    P2_STRATEGY_NAME: str = "Portfolio P2: Nifty EOD EMA20 Swing"
     P2_SIGNAL_MIN: int = 344  # 14:59 completed bar close -> 15:00 entry
     P2_TARGET_PREMIUM: float = 80.0
     P2_MAX_BUDGET: float = 6000.0
@@ -187,7 +187,7 @@ class TradingConfig:
 
     ACTIVE_STRATEGIES: List[str] = field(default_factory=lambda: [
         "Portfolio P1: Nifty 15M Afternoon SuperTrend+VWAP",
-        "Portfolio P2: Nifty Disjoint EOD EMA20 Swing",
+        "Portfolio P2: Nifty EOD EMA20 Swing",
         "Portfolio P3: Nifty Daily IBS Swing",
         "Portfolio P4: Nifty 10M Morning Pullback-Reclaim",
     ])

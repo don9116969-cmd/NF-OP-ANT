@@ -202,6 +202,8 @@ def compact_status(lines,minute,stats,scans,book,stale):
     for e in scans:
         if e.get("warning") or e["slot"] in ("p2","p3"):
             summary.append(f"{e['time'][11:16]} {e['slot'].upper()} · {e.get('reason','unverified')}")
+    if {e["slot"] for e in scans if e.get("reason")=="Filled"} >= {"p2","p3"}:
+        summary.append("🅱️ P2 + P3 both filled · /nifty for exposure")
     return summary + issues
 
 

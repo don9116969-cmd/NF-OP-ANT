@@ -12,7 +12,10 @@ MIN = timedelta(minutes=1)
 
 class StreamMinutes:
     """Seal only on the next minute. Session history survives only within one connection."""
-    def __init__(self):
+    def __init__(self, *, snap_units=False):
+        # Only the unified owner uses the exact same SNAP packets as Final E.
+        self.snap_units = snap_units
+        self.lots = {}
         self.lock = Lock()
         self.stats = Counter()
         self.latest_minute = {}
@@ -71,6 +74,13 @@ class StreamMinutes:
                     if index or volume > 0:
                         if index and token not in self.rejected:
                             self.scale[token] = 1  # indices have no volume conversion
+                        lot = self.lots.get(token)
+                        if (self.snap_units and not index and lot and token not in self.rejected
+                                and token not in self.scale and not volume % lot and not prev["base"] % lot
+                                and not prev["total"] % lot):
+                            # Unified SNAP uses units. Reject fractional lots again on read.
+                            self.scale[token] = 1
+                            self.stats["snap_units"] += 1
                         self.closed[token][prev["minute"]] = (*prev["prices"],volume,prev["oi"])
                         kind = "spot" if index else "option"
                         self.stats[kind] += 1
@@ -79,6 +89,9 @@ class StreamMinutes:
                     self.stats["discarded"] += 1
                 row = dict(minute=minute,base=prev["total"] if prev else total,
                            prices=None,valid=not gap and not late)
+                if (self.snap_units and not prev and minute.time()==time(9,15)
+                        and (ts-minute).total_seconds() <= 5 and trade >= minute):
+                    row.update(base=0,valid=True)
                 self.current[token] = row
             else:
                 row = prev
@@ -121,7 +134,10 @@ class StreamMinutes:
             if (not row or not row["valid"] or row["minute"] != minute
                     or not row["prices"] or token not in self.scale):
                 return None
-            return (*row["prices"], (row["total"]-row["base"])*self.scale[token])
+            units = (row["total"]-row["base"])*self.scale[token]
+            if token not in INDICES and (units <= 0 or units % self.lots.get(token,1)):
+                return None
+            return (*row["prices"], units)
 
     def center(self, token, now):
         with self.lock:

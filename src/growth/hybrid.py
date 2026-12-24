@@ -12,7 +12,7 @@ from config import config,futures_charges
 from src.data.paper_depth import ist_now
 from src.paper_execution import paused
 from src.data.real_option_feed import get_active_futures_contract
-from src.data.history_gate import history
+from src.data.history_gate import history, purpose
 from src.notifications.notifier import send_futures_entry_alert,send_futures_exit_alert
 from src.strategies.f1_hybrid import step_hybrid_f1,_build_closed_trade_record
 from src.utils.journal_manager import load_futures_state,save_futures_state,get_futures_journal_path
@@ -103,6 +103,26 @@ def log_futures_trade_to_journal(trade_res: Dict[str, Any]):
 
 
 
+def live_start(existing, saved, now):
+    """Reuse a reconciled prior close only when every required minute exists."""
+    from src.utils.market_calendar import get_next_trading_day
+    opening = now.replace(hour=9,minute=15,second=0,microsecond=0)
+    if (now < opening or saved.time()!=dtime(15,25)
+            or get_next_trading_day(saved.date())!=now.date()):
+        return saved
+    prior = existing[existing.timestamp.between(saved,saved+timedelta(minutes=4))]
+    if not pd.DatetimeIndex(prior.timestamp).equals(pd.date_range(saved,periods=5,freq="min")):
+        return saved
+    try:
+        bars=prior[["open","high","low","close"]].to_numpy(dtype=float)
+        if (np.isfinite(bars).all() and (bars>0).all()
+                and (bars[:,1]>=bars.max(axis=1)).all() and (bars[:,2]<=bars.min(axis=1)).all()):
+            return opening
+    except (ValueError,KeyError):
+        pass
+    return saved
+
+
 def sync_and_update_candles(
     api,
     local_file: str = CANDLE_FILE,
@@ -136,6 +156,7 @@ def sync_and_update_candles(
         # Re-read the prior decision interval to repair incomplete overlap bars.
         from_dt = last_dt - timedelta(minutes=15 if refresh_overlap and tape is None else 0)
 
+    saved = None
     if tape and last_dt is not None:
         # Retry both legs from the last *processed* boundary. A successful
         # spot download can run ahead of a failed futures request or vice versa.
@@ -144,6 +165,8 @@ def sync_and_update_candles(
             from_dt = min(from_dt,datetime.fromisoformat(saved))
 
     if api and (now - from_dt) >= timedelta(minutes=1):
+        if tape and last_dt is not None and saved and getattr(getattr(tape,"stream",None),"snap_units",False) is True:
+            from_dt = live_start(df_existing,from_dt,now)
         label = instrument_name or ("BankNIFTY" if symbol_token == "99926009" else "NIFTY 50")
         to_str = now.strftime("%Y-%m-%d %H:%M")
 
@@ -591,6 +614,7 @@ class Futures:
         self.delay_since = None
         self.tape = None
 
+    @purpose("F1",0)
     def cycle(self,day):
         api = self.trader.smart_api
         with self.store.lock:
