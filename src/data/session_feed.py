@@ -340,19 +340,53 @@ class CandleFeed:
         return checked
 
 
-    def completed_grid(self, date, strikes, side, rank, start, end, deadline, floor=0., budget=None):
+    def swing_losers(self,rows,pending,contracts,end,target,floor,budget):
+        """Only P2/P3 use absolute premium distance. Never prune ties."""
+        from src.data.real_option_feed import is_liquid_real_bar
+        scores = []
+        for frame,_,_,contract in rows.values():
+            bar = frame.loc[end]
+            lot = int(contract.get("lotsize") or 0)
+            price = float(bar["close"])
+            if (lot>0 and floor<=price<=budget/lot and bar.get("oi",0)>=10000
+                    and is_liquid_real_bar(bar,min_volume=max(65,lot),allow_zero_oi=False)):
+                scores.append(abs(price-target))
+        if not scores:
+            return []
+        best = min(scores)
+        skipped = []
+        for k in pending:
+            token = str(contracts[k]["token"])
+            if token in self.stream().rejected:
+                continue
+            bar = self.stream().signal(token,end)
+            price = bar[3] if bar else self.depth.confirmed_close(token,end)
+            if price is not None and price>0 and abs(price-target)>best:
+                skipped.append(k)
+        return skipped
+
+    def completed_grid(self, date, strikes, side, rank, start, end, deadline, floor=0., budget=None, swing_target=None):
         """Share completed minute data only. Each book ranks and fills independently."""
         from src.data.real_option_feed import get_option_contract_by_rank
         stream = self.stream()
         generation = stream.generation if stream else None
-        key = (date,tuple(strikes),side,rank,start,end,floor,budget,generation)
+        key = (date,tuple(strikes),side,rank,start,end,floor,budget,generation,swing_target)
         live = getattr(self,"ws_only",False)
         if live and not self.depth.connected.is_set():
             self.scan.update(reason="WS disconnected before strike scan", missing=len(strikes))
             return {}
-        if self.shared_batch and self.shared_batch[0] == key and not live:
+        # Configuration B: identical P2/P3 swing grids can reuse a verified
+        # signal snapshot. Never share the cash check, order or executable bid/ask.
+        swing = live and self.book=="E" and swing_target is not None
+        reuse = (swing and getattr(self,"scan_slot",None)=="p2"
+                 and getattr(self,"batch_slot",None)=="p3" and not self.history_error
+                 and not stream.rejected and self.shared_batch and self.shared_batch[1])
+        if self.shared_batch and self.shared_batch[0] == key and (not live or reuse):
             _,rows,stats = self.shared_batch
             self.scan.update(stats,shared_grid=True)
+            if live:
+                self.scan.update(grid_ms=0,grid_requests=0,ws_rows=0,strike_elapsed_ms={})
+                self.batch_slot=None
             self.hits += len(rows)
             if self.now() >= deadline:
                 self.scan["reason"] = "Shared strike scan late"
@@ -413,10 +447,25 @@ class CandleFeed:
         with ThreadPoolExecutor(max_workers=3) as pool:
             # Live readers wait briefly for the minute boundary. Historical
             # readers use their own paced retries under the same deadline.
-            for attempt in range(21 if getattr(self,"ws_only",False) else 7):
-                if attempt and live and len(rows)+len(inactive) < len(valid):
-                    self.sleep(.25)
+            # Wait for late SNAP only until 3s past the actual boundary.
+            # Do not add a second fixed delay when spot sealing was slow.
+            seal_limit = end+MIN+timedelta(seconds=3)
+            for attempt in range(31 if live else 7):
                 pending = [k for k in valid if k not in rows and k not in screened]
+                if not pending:
+                    break
+                if attempt and live:
+                    if self.book=="E" and swing_target is not None and budget and rows:
+                        losers = self.swing_losers(rows,pending,contracts,end,swing_target,floor,budget)
+                        if losers:
+                            self.scan.setdefault("rank_screened",[]).extend(losers)
+                            screened.extend(losers)
+                            pending = [k for k in pending if k not in losers]
+                            if not pending:
+                                break
+                    if self.now()>=seal_limit:
+                        break
+                    self.sleep(.1)
                 if getattr(self,"ws_only",False):
                     for k in pending:
                         token = str(contracts[k]["token"])
@@ -426,7 +475,9 @@ class CandleFeed:
                         elif attempt:
                             bar = stream.signal(token,end)
                             lot = int(contracts[k].get("lotsize") or 0)
-                            if bar and lot>0 and budget and (bar[3]<floor or bar[3]*lot>budget):
+                            price = bar[3] if bar else (self.depth.confirmed_close(token,end)
+                                                       if token not in stream.rejected else None)
+                            if price is not None and lot>0 and budget and (price<floor or price*lot>budget):
                                 screened.append(k)
                     pending = [k for k in pending if k not in screened]
                 if not pending or self.now() >= deadline:
@@ -481,6 +532,7 @@ class CandleFeed:
                 stats["ws_failures"] = dict(self.failures)
             stats["reason"] = f"Strike scan incomplete or late ({len(rows)+len(screened)}/{len(strikes)} checked)"
             rows = {}
+        self.batch_slot = getattr(self,"scan_slot",None) if swing and not stream.rejected else None
         self.shared_batch = (key,rows,stats)
         self.scan.update(stats,shared_grid=False)
         return rows
@@ -494,7 +546,7 @@ class CandleFeed:
         if (self.parallel_books and rank == 2 and end.hour == 14 and end.minute == 59
                 and target is not None and floor == config.DYNAMIC_MIN_PREMIUM):
             # Swing rankings only need the completed signal minute.
-            return self.completed_grid(date,strikes,side,rank,end-MIN,end,deadline,floor,budget)
+            return self.completed_grid(date,strikes,side,rank,end-MIN,end,deadline,floor,budget,swing_target=target)
         if self.stream():
             return self.completed_grid(date,strikes,side,rank,start,end,deadline,floor,budget)
         pending = list(strikes)

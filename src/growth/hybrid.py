@@ -677,7 +677,8 @@ class Futures:
         if now<start or time.monotonic()<self.next_try:
             return
         boundary = f1_boundary(min(now,last))
-        if now < boundary+timedelta(seconds=9):
+        if now < boundary+timedelta(seconds=9) and not (
+                self.tape and self.tape.f1_ready(boundary.to_pydatetime())):
             return
         cursor = state["f1"].get("cursor")
         if cursor and pd.Timestamp(cursor)>=boundary and not self.lagging:

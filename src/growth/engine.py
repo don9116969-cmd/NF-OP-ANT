@@ -102,6 +102,7 @@ class Engine:
                 try:
                     contract = get_active_futures_contract(day,"NIFTY")
                     self.feed.tape.watch(contract["token"],contract["lotsize"])
+                    self.feed.tape.f1_token = str(contract["token"])
                     owner = getattr(self.depth,"depth",None)
                     if owner is not None:
                         owner.watch_priority(contract["token"])
@@ -305,11 +306,17 @@ class Engine:
                     self.depth.track_open(result["token"])
                     self.offers[token] = (t,result,ist_now()+LATENCY)
                 self.store.save(self.state,False)
-        if now.second<1 or minute(end)<0:
+        if minute(end)<0:
             return
         s = self.signals.get(minute(end))
         if end.minute in (29,59) and minute(end)<285:
             s = "NIFTY"
+        # Start on the sealed index event. Keep the normal one-second
+        # fallback for slow feeds and never request a forming candle.
+        if now.second<1:
+            index = "99926000" if s=="NIFTY" else "99926009"
+            if not s or not self.feed.tape or not self.feed.tape.stream.lookup(index,end,end):
+                return
         # Existing positions get first use of the serial candle worker.
         for key,slot,p in self.open():
             token = p["token"]
@@ -459,6 +466,13 @@ class Engine:
                 or not now.minute%5 or (hasattr(self,"probe") and not self.probe.done())):
             return False
         clock = time.monotonic()
+        # Keep optional history off the shared lane before 15:00 and
+        # the late Bank decisions. Held exits never use this probe gate.
+        if self.unified:
+            from src.data.session_feed import entry_due
+            if (minute(now) in self.signals or minute(now) in range(14,285,30)
+                    or minute(now)==343 or any(entry_due(s,now+MIN) for s in ("p1","p2","p3","p4"))):
+                return False
         if 331<=minute(now)<=358 and self.feed.chains.get(False):
             # Clock the Bank warmup separately from the optional volume probe.
             # Observe the shared cooldown, even on a retry after an earlier 429.

@@ -33,6 +33,21 @@ class UnifiedTests(unittest.TestCase):
         self.engine.pool.free.return_value=175000.
         self.engine.shared_used={}
 
+    def test_growth_starts_on_seal_only_before_one_second(self):
+        self.engine.feed.tape=Mock()
+        lookup=self.engine.feed.tape.stream.lookup
+        with patch.object(self.engine.worker,"submit") as submit:
+            for h,m,s in [(10,0,"NIFTY"),(14,55,"E4"),(15,10,"BN1"),(15,15,"Buffer")]:
+                now=self.now.replace(hour=h,minute=m,second=0,microsecond=200000)
+                lookup.return_value=None
+                self.engine.process(now)
+                submit.assert_not_called()
+                lookup.return_value=[True]
+                self.engine.process(now)
+                submit.assert_called_once_with(self.engine.feed.scan,now.replace(microsecond=0)-timedelta(minutes=1),s)
+                self.engine.jobs.clear()
+                submit.reset_mock()
+
     def test_all_growth_windows_and_one_book(self):
         self.assertEqual(self.engine.signals,{339:"E4",354:"BN1",359:"Buffer"})
         self.assertEqual(self.engine.books,("growth",))

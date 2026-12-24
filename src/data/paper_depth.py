@@ -87,6 +87,8 @@ class MarketDepth:
         self.readers = {}
         self.last_packet = {}
         self.priority = set()
+        self.scan_tokens = set()
+        self.scan_counts = {}
         self.switches = 0
 
     def start(self, api_key, client, jwt, feed):
@@ -111,11 +113,23 @@ class MarketDepth:
             self.tokens.add(str(token))
             self.priority.add(str(token))
 
+    def prepare_scan(self, tokens, group):
+        # The backup socket only adds subscriptions. Cap the whole shift,
+        # mirror primary tokens only, and never displace exit subscriptions.
+        limit = {"intraday":48,"swing":32,"nifty":20,"bank":20}[group]
+        with self.condition:
+            for token in tokens:
+                if self.scan_counts.get(group,0)>=limit:
+                    break
+                if token in self.tokens and token not in self.scan_tokens:
+                    self.scan_tokens.add(token)
+                    self.scan_counts[group] = self.scan_counts.get(group,0)+1
+
     def desired(self, lane):
         # Keep a lightweight independent index and held-contract lane.
         # If the primary disconnects, promote it to the full universe.
         if lane and 0 in self.readers:
-            return self.priority.union(self.transfer)
+            return self.priority.union(self.transfer,self.scan_tokens)
         return self.tokens
 
     def watch_transfer(self, tokens):

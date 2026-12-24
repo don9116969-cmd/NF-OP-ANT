@@ -14,6 +14,7 @@ class Tape:
         self.lots = {}
         self.stats = Counter()
         self.grid = {}
+        self.f1_token = None
         self.next_probe = 0
         self.probed = {}
         self.boundary_cache = {}
@@ -42,6 +43,7 @@ class Tape:
                 continue
             atm = round(spot/step)*step
             if self.grid.get(token, (None,))[0] == atm:
+                self.prepare_scan(nifty,now,self.grid[token][1])
                 continue
             keys = sorted((abs(k-atm),k,s) for k,s in chain if abs(k-atm)<=12*step)
             tokens = []
@@ -55,6 +57,23 @@ class Tape:
                 tokens.append(t)
             self.grid[token] = atm,tokens
             self.depth.subscribe(tokens)
+            self.prepare_scan(nifty,now,tokens)
+
+    def prepare_scan(self,nifty,now,tokens):
+        from .model import SIGNALS
+        m = now.hour*60+now.minute-555
+        upcoming = (range(14,285,30) if nifty else SIGNALS)
+        owner = getattr(self.depth,"depth",None)
+        if owner and any(0<=end-m<5 for end in upcoming):
+            owner.prepare_scan(tokens[:16],"nifty" if nifty else "bank")
+
+    def f1_ready(self,boundary):
+        # Only accelerate a warm, uninterrupted interval. A cold open or
+        # incomplete leg retains the paced history fallback.
+        token = self.f1_token
+        return bool(token and all(self.stream.current_bar(t,boundary) and
+                                  self.stream.lookup(t,boundary-5*MIN,boundary-MIN)
+                                  for t in (SPOT,token)))
 
     def probe(self, now, held):
         """One opportunistic volume check away from decision boundaries."""

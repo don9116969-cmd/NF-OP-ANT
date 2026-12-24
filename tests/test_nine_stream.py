@@ -160,6 +160,34 @@ class TestStreamRouting(unittest.TestCase):
             self.assertEqual(self.feed.scan(end,"E4")["token"],"2")
         self.assertEqual([c.args[0] for c in self.tape.read.call_args_list],["1","2","2"])
 
+    def test_f1_bypasses_timer_only_when_ready(self):
+        from src.growth.hybrid import Futures
+        f=Futures.__new__(Futures)
+        f.job=None
+        f.next_try=0
+        f.pool=Mock()
+        f.tape=Mock()
+        f.tape.f1_ready.return_value=False
+        now=self.t.replace(minute=30,second=1)
+        state={"f1":{"cursor":None}}
+        f.tick(state,now)
+        f.pool.submit.assert_not_called()
+        f.tape.f1_ready.return_value=True
+        f.tick(state,now)
+        f.pool.submit.assert_called_once_with(f.cycle,now.date())
+
+    def test_f1_fast_path_requires_both_complete_legs(self):
+        self.tape.f1_token="58875"
+        self.stream.current_bar=Mock(return_value=(1,1,1,1,65))
+        self.stream.lookup=Mock(side_effect=lambda token,a,b: [True] if token==SPOT else None)
+        self.assertFalse(self.tape.f1_ready(self.t))
+        self.stream.lookup=Mock(return_value=[True])
+        self.assertTrue(self.tape.f1_ready(self.t))
+        self.stream.lookup.assert_called_with("58875",self.t-5*MIN,self.t-MIN)
+        self.stream.current_bar.return_value=None
+        self.assertFalse(self.tape.f1_ready(self.t))
+        self.api.getCandleData.assert_not_called()
+
     def test_f1_lagging_history_uses_only_verified_current_open(self):
         params=dict(symboltoken=SPOT,exchange="NSE",fromdate=str(self.t-MIN),todate=str(self.t))
         self.tape.read=Mock(return_value={self.t-MIN:(25000.,25000.,25000.,25000.,0.)})

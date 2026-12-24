@@ -1466,9 +1466,12 @@ class LivePaperTrader:
                 except Exception as exc:
                     print("[WARM] On-demand scan required",type(exc).__name__)
 
-            # Align next poll near :05s past the minute so 1m candle closes never drift across boundaries
+            # LiveFeed.await_boundary services exits until the actual WS seal.
             wake_now = get_ist_now()
-            next_poll = eval_now.replace(second=5,microsecond=0)+timedelta(minutes=1)
+            next_poll = eval_now.replace(second=0,microsecond=0)+timedelta(minutes=1)
+            if not isinstance(self.feed,LiveFeed) or not any(
+                    entry_due(k,next_poll) for k in ("p1","p2","p3","p4")):
+                next_poll += timedelta(seconds=5)
             # A slow scan or checkpoint can cross into a new decision minute.
             # Poll immediately if already late. Never backfill an expired entry.
             sleep_secs = (next_poll-wake_now).total_seconds()
@@ -1748,6 +1751,7 @@ class LivePaperTrader:
         feed = self.feed
         if feed:
             feed.scan = None
+            feed.scan_slot = slot
             feed.spot_reason = "UNVERIFIED · missing indicator or completed bar"
             before = feed.requests,feed.hits,feed.throttles
         warn = False

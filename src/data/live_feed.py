@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from config import config
-from src.data.session_feed import CandleFeed, Deadline
+from src.data.session_feed import CandleFeed, Deadline, entry_due
 from src.data.stream_minutes import MIN, SPOT
 from src.utils.market_calendar import get_next_trading_day
 
@@ -83,13 +83,30 @@ class LiveFeed(CandleFeed):
             spot = prior.close.iloc[-1]
         step = config.STRIKE_STEP
         center = round(spot/step)*step
-        if self.center and abs(center-self.center) < 4*step:
-            return
+        if not self.center or abs(center-self.center)>=4*step:
+            self._subscribe_grid(today,center,step,depth,get_option_contract_by_rank)
+        # Mirror near-decision strikes on the independent reader. These are
+        # subscriptions only: never freeze ATM, direction or a forming price.
+        for ahead in range(1,6):
+            boundary = now.replace(second=0,microsecond=0)+ahead*MIN
+            for slot,rank,span in (("p1",1,range(-6,16)),("p4",2,range(-2,11)),
+                                   ("p3",2,range(-2,11))):
+                if not entry_due(slot,boundary):
+                    continue
+                grid = []
+                for i in span:
+                    for side,sign in (("CE",1),("PE",-1)):
+                        c = get_option_contract_by_rank(today,center+sign*i*step,side,expiry_rank=rank)
+                        if c and str(c["token"]).isdigit():
+                            grid.append(str(c["token"]))
+                depth.prepare_scan(grid,"swing" if slot=="p3" else "intraday")
+
+    def _subscribe_grid(self,today,center,step,depth,lookup):
         tokens = set()
         for rank in (1,2):
             for i in range(-30,31):
                 for side in ("CE","PE"):
-                    c = get_option_contract_by_rank(today,center+i*step,side,expiry_rank=rank)
+                    c = lookup(today,center+i*step,side,expiry_rank=rank)
                     if c and str(c["token"]).isdigit():
                         tokens.add(str(c["token"]))
         if not tokens or len(depth.tokens | tokens) > 980:
@@ -102,7 +119,7 @@ class LiveFeed(CandleFeed):
         end = boundary-MIN
         stream = self.stream()
         stop = boundary + MIN*0.25
-        for _ in range(60):
+        for _ in range(300):
             if self.now() >= stop or (self.history_error and not self.pending_history):
                 break
             if not self.history_error and self.depth.connected.is_set() and stream.signal(SPOT,end):
@@ -112,7 +129,7 @@ class LiveFeed(CandleFeed):
                 with stream.lock:
                     if all(first+i*MIN in stream.closed[SPOT] for i in range((boundary-first)//MIN)):
                         break
-            service(.25)
+            service(.05)
 
     def frame(self, now):
         prior = self.seed(now.date())

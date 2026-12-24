@@ -357,6 +357,14 @@ class Feed:
             eligible = []
             for _,k in group:
                 token,lot,symbol,expiry = chain[k,side]
+                # Reject a sealed, ineligible signal before repairing older
+                # liquidity bars. Confirmation and ranking still use full data.
+                if self.tape and self.tape.stream.snap_units:
+                    sealed = self.tape.stream.lookup(str(token),end,end)
+                    if sealed:
+                        _,_,_,_,close,units = sealed[0]
+                        if lot>0 and units%lot==0 and not gm.eligible(slot,close,units,lot):
+                            continue
                 data = history((k,side))
                 price,v = data[m][3:]
                 if gm.eligible(slot,price,v,lot):

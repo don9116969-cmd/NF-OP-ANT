@@ -120,6 +120,86 @@ class LiveTests(unittest.TestCase):
             return select_real_portfolio_strike(self.feed,self.end.date(),25600.,self.end,"CE",2,
                     min_prem=25.,max_budget=6000.,target_prem=80.,require_live_contract=True)
 
+    def test_swing_screen_only_proven_inferior_closes(self):
+        for k in range(25500,26100,50):
+            self.minute(str(k),81 if k==25500 else 160,self.end,65)
+        with patch.object(self.depth,"confirmed_close",return_value=84.) as close:
+            self.assertEqual(self.select()["strike"],25500)
+            self.assertEqual(self.feed.scan["rank_screened"],[26100])
+            for price in (79.,80.,None):
+                close.return_value=price
+                self.assertIsNone(self.select())
+                self.assertEqual(self.feed.scan["missing_strikes"],[26100])
+            close.return_value=84.
+            self.m.rejected.add("26100")
+            self.assertIsNone(self.select())
+
+    def test_late_close_proof_avoids_history_on_boundary(self):
+        self.now = self.end+MIN
+        for k in range(25500,26100,50):
+            self.minute(str(k),81 if k==25500 else 160,self.end,65)
+        self.feed.grid_repair=Mock(side_effect=AssertionError("unexpected history"))
+        def wait(seconds):
+            self.now+=timedelta(seconds=seconds)
+        self.feed.sleep=wait
+        with patch.object(self.depth,"confirmed_close",side_effect=[None,160.]):
+            self.assertEqual(self.select()["strike"],25500)
+        self.assertLess((self.now-self.end-MIN).total_seconds(),.3)
+
+    def test_scan_subscriptions_capped_without_displacing_exits(self):
+        self.depth.readers[0]=object()
+        self.depth.track_open("held")
+        self.depth.watch_priority("futures")
+        self.depth.subscribe(map(str,range(200)))
+        self.depth.prepare_scan(["unknown",*map(str,range(200))],"intraday")
+        self.assertEqual(len(self.depth.scan_tokens),48)
+        for group in ("bank","nifty","swing"):
+            self.depth.prepare_scan(map(str,range(200)),group)
+        self.assertEqual(len(self.depth.scan_tokens),120)
+        self.assertEqual(self.depth.scan_counts["swing"],32)
+        self.assertNotIn("unknown",self.depth.desired(1))
+        self.assertTrue({"held","futures"}<=self.depth.desired(1))
+
+    def test_cold_warmup_mirrors_both_swing_sides_before_signal(self):
+        def contract(day,k,side,expiry_rank):
+            return dict(token=f"{expiry_rank}{int(side=='CE')}{k}")
+        with patch("src.data.real_option_feed.get_option_contract_by_rank",contract):
+            self.feed.warm(self.end.date(),25600,self.end-4*MIN,self.depth)
+        self.assertEqual(len(self.depth.scan_tokens),26)
+        self.assertIn("2126100",self.depth.scan_tokens)
+        self.assertIn("2025100",self.depth.scan_tokens)
+        self.assertTrue(self.depth.scan_tokens<=self.depth.tokens)
+
+    def test_missing_strike_wait_budget_is_from_boundary(self):
+        self.now=self.end+MIN+timedelta(seconds=2.8)
+        def wait(seconds):
+            self.now+=timedelta(seconds=seconds)
+        self.feed.sleep=wait
+        self.assertIsNone(self.select())
+        self.assertEqual(self.now,self.end+MIN+timedelta(seconds=3))
+        self.assertEqual(self.feed.scan["missing"],13)
+
+    def test_independent_swing_entries_share_only_complete_grid(self):
+        self.feed.scan_slot="p3"
+        self.minute("26100",81,self.end,65)
+        self.assertIsNone(self.select())
+        self.feed.scan_slot="p2"
+        for k in range(25500,26100,50):
+            self.minute(str(k),160,self.end,65)
+        self.assertEqual(self.select()["strike"],26100)
+        self.assertFalse(self.feed.scan["shared_grid"])
+        self.feed.scan_slot="p3"
+        self.assertEqual(self.select()["strike"],26100)
+        self.feed.scan_slot="p2"
+        self.assertEqual(self.select()["strike"],26100)
+        self.assertTrue(self.feed.scan["shared_grid"])
+        self.assertEqual(self.feed.scan["grid_ms"],0)
+        self.feed.scan_slot="p3"
+        self.select()
+        self.feed.scan_slot="p2"
+        self.depth.connected.clear()
+        self.assertIsNone(self.select())
+
     def test_swing_grid_and_timeout(self):
         for k in range(25500,26101,50):
             self.minute(str(k),81 if k==26100 else 160,self.end,65)
@@ -237,6 +317,10 @@ class LiveTests(unittest.TestCase):
         for side in ("BUY","SELL"):
             order = broker.execute(pos,side,80.,free_cash=100000)
             self.assertEqual(order["status"],"FILLED",order)
+        # A 120 ms audit consumes part of the 200 ms simulated transit.
+        audit.side_effect=lambda order: advance(.12) if order["status"]=="SUBMITTED" else None
+        order=broker.execute(pos,"BUY",80.,free_cash=100000)
+        self.assertEqual(order["latency_ms"],200)
         self.now = self.end+2*MIN
         self.assertIsNone(broker.execute(pos,"BUY",80.,free_cash=100000))
         self.assertIn("deadline",broker.last_rejection)

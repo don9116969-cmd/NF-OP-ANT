@@ -144,7 +144,11 @@ class PaperBroker:
                 if not 0 <= lag < config.PAPER_MAX_ENTRY_SECONDS:
                     raise ValueError("entry deadline exceeded before submission")
             arrival = start + timedelta(milliseconds=config.PAPER_LATENCY_MS)
-            self.sleep(config.PAPER_LATENCY_MS / 1000)
+            # Audit and validation already consume part of the simulated
+            # transit interval. The post-arrival quote check remains mandatory.
+            remaining = (arrival-self.now()).total_seconds()
+            if remaining>0:
+                self.sleep(remaining)
             quote = self.depth.snapshot(token, arrival)
             now = self.now()
             if not quote or quote.token != token or quote.timestamp < arrival:

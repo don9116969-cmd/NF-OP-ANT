@@ -296,7 +296,11 @@ class Nine:
                 if not warned:
                     self.messages.put("⚠️ Growth monitor · "+type(exc).__name__+" · new options paused")
                 warned=True
-            self.stop.wait(.18)
+            # Collect completed scans and post-latency WS offers promptly.
+            # Keep the normal idle cadence and never poll the broker here.
+            busy = (getattr(self.engine,"offers",None) or getattr(self.engine,"jobs",None)
+                    or ist_now().second<2)
+            self.stop.wait(.05 if busy else .18)
 
     def coverage(self,now):
         from src.growth.model import SIGNALS
