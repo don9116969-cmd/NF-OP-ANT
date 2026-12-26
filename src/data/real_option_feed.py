@@ -23,7 +23,108 @@ SCRIP_MASTER_PATH = os.path.join(BASE_DIR, "data", "angel_scrip_master.json")
 _SCRIP_CACHE = {}
 _MASTER_LOCK = threading.Lock()
 
+class DiscoveryPending(RuntimeError):
+    """A paper session has no validated grid yet."""
+
+
+_MANAGED = False
+_READY = threading.Event()
+_ENDPOINTS = (
+    "https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json",
+    "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json",
+)
+
+
+def validate_master(rows):
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Invalid instrument list")
+    today = (datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(hours=5, minutes=30)).date()
+    seen = set()
+    expiries = {}
+    for row in rows:
+        key = (row["name"], row["instrumenttype"])
+        if key not in {("NIFTY","OPTIDX"), ("BANKNIFTY","OPTIDX"), ("NIFTY","FUTIDX")}:
+            continue
+        expiry = datetime.datetime.strptime(row["expiry"], "%d%b%Y").date()
+        if expiry < today:
+            continue
+        token = str(row["token"])
+        if (row["exch_seg"] != "NFO" or not token.isdigit() or token in seen
+                or int(row["lotsize"]) <= 0 or not row["symbol"].startswith(row["name"])):
+            raise ValueError("Invalid NFO contract")
+        seen.add(token)
+        if key[1] == "OPTIDX" and (float(row["strike"]) <= 0 or not row["symbol"].endswith(("CE","PE"))):
+            raise ValueError("Invalid option")
+        expiries.setdefault(key,set()).add(expiry)
+    if (len(expiries.get(("NIFTY","OPTIDX"),())) < 2 or not expiries.get(("BANKNIFTY","OPTIDX"))
+            or not expiries.get(("NIFTY","FUTIDX"))):
+        raise ValueError("Incomplete instrument list")
+    return rows
+
+
+def _read_or_download(max_age_hours):
+    import time
+    try:
+        age = time.time() - os.path.getmtime(SCRIP_MASTER_PATH)
+        if 0 <= age < min(16, max_age_hours)*3600:
+            with open(SCRIP_MASTER_PATH, encoding="utf8") as f:
+                return validate_master(json.load(f))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    for attempt, url in enumerate(_ENDPOINTS * 2):
+        if attempt == 2:
+            time.sleep(1)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                content = resp.read()
+            rows = validate_master(json.loads(content))
+            with tempfile.TemporaryDirectory(dir=os.path.dirname(SCRIP_MASTER_PATH) or ".") as staging:
+                temp = os.path.join(staging, "master.json")
+                with open(temp, "wb") as f:
+                    f.write(content)
+                os.replace(temp, SCRIP_MASTER_PATH)
+            print("[Contracts] Angel master verified", req.host, len(rows))
+            return rows
+        except Exception as exc:
+            print("[Contracts] download failed", url.split("/")[2], type(exc).__name__, getattr(exc,"code",""))
+    raise RuntimeError("No verified Angel contract list")
+
+
+def start_discovery(stop, notify, warm=None):
+    """Isolate all network waits from exit processing, even during a cold start."""
+    global _MANAGED
+    _MANAGED = True
+
+    def worker():
+        warned = False
+        while not stop.is_set():
+            try:
+                with _MASTER_LOCK:
+                    _load_master(16)
+                _READY.set()
+            except Exception as exc:
+                print("[Contracts] discovery deferred", type(exc).__name__)
+            if warned == _READY.is_set():
+                try:
+                    notify("✅ Contract list restored · PAPER" if warned else
+                           "⚠️ Contract list unavailable · retrying · saved exit subscriptions retained · PAPER")
+                except Exception as exc:
+                    print("[Contracts] alert failed", type(exc).__name__)
+            if _READY.is_set():
+                if warm and not stop.is_set():
+                    warm()
+                return
+            warned = True
+            stop.wait(60)
+    thread = threading.Thread(target=worker, daemon=True, name="contract-discovery")
+    thread.start()
+    return thread
+
+
 def ensure_scrip_master(max_age_hours: int = 168, name: str = "NIFTY") -> list:
+    if _MANAGED and not _READY.is_set():
+        raise DiscoveryPending("Contract discovery pending")
     # Growth and futures can start their market-data workers simultaneously.
     with _MASTER_LOCK:
         return _load_master(max_age_hours, name)
@@ -38,35 +139,7 @@ def _load_master(max_age_hours: int = 168, name: str = "NIFTY") -> list:
     parent_dir = os.path.dirname(SCRIP_MASTER_PATH)
     if parent_dir:
         os.makedirs(parent_dir, exist_ok=True)
-    needs_download = True
-
-    if os.path.exists(SCRIP_MASTER_PATH):
-        file_time = datetime.datetime.fromtimestamp(os.path.getmtime(SCRIP_MASTER_PATH))
-        if (datetime.datetime.now() - file_time).total_seconds() < (max_age_hours * 3600):
-            needs_download = False
-
-    if needs_download:
-        url = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                content = resp.read()
-            rows = json.loads(content)
-            if not isinstance(rows, list) or not rows or not all(isinstance(row, dict) for row in rows):
-                raise ValueError("Invalid instrument list")
-            if not any(row.get("name")==target_name and row.get("instrumenttype")=="OPTIDX" for row in rows):
-                raise ValueError("Missing requested options")
-            with tempfile.TemporaryDirectory(dir=parent_dir or ".") as staging:
-                temp = os.path.join(staging, "master.json")
-                with open(temp, "wb") as f:
-                    f.write(content)
-                os.replace(temp, SCRIP_MASTER_PATH)
-        except Exception as e:
-            if not os.path.exists(SCRIP_MASTER_PATH):
-                raise RuntimeError(f"Failed to download Angel One scrip master: {e}")
-
-    with open(SCRIP_MASTER_PATH, "r", encoding="utf-8") as f:
-        master = json.load(f)
+    master = _read_or_download(max_age_hours)
 
     for idx in ["NIFTY", "BANKNIFTY", "FINNIFTY"]:
         _SCRIP_CACHE[idx] = [d for d in master if d.get("name") == idx and d.get("instrumenttype") == "OPTIDX"]

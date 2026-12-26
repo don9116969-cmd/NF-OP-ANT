@@ -202,7 +202,12 @@ class Shift:
             if isinstance(getattr(trader,"feed",None),LiveFeed):
                 price = trader.feed.index_price()
                 if price:
-                    trader.feed.warm(now.date(),price,now,depth)
+                    # Grid discovery must never interrupt held-token readiness checks.
+                    from src.data.real_option_feed import DiscoveryPending
+                    try:
+                        trader.feed.warm(now.date(),price,now,depth)
+                    except DiscoveryPending:
+                        pass
             if (now.time() >= time(13,1,45) and clock.monotonic()-last_ready >= 8
                     and fresh(depth,tokens,now)
                     and (not isinstance(getattr(trader,"feed",None),LiveFeed)

@@ -68,6 +68,14 @@ jobs:
           python-version: '3.11'
           cache: 'pip'
 
+      - name: Restore last Angel instrument list
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: data/angel_scrip_master.json
+          key: nfo-master-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: nfo-master-v1-
+
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
@@ -115,8 +123,14 @@ jobs:
           python live_paper_trader.py --strategy portfolio --replay | tee replay.log
           grep -F 'PORTFOLIO EVALUATION RESULTS' replay.log
 
+      - name: Verify Upstox backup independently
+        if: ${{ !cancelled() && inputs.verify_only }}
+        env:
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python -c "from src.data.upstox_backup import verify; verify()"
+
       - name: Verify Angel One market data connection only
-        if: inputs.verify_only
+        if: ${{ !cancelled() && inputs.verify_only }}
         timeout-minutes: 24
         env:
           GH_TOKEN: ${{ inputs.check_scan && github.token || '' }}
@@ -151,8 +165,9 @@ jobs:
               assert nine.free()>=0 and nine.engine.feed.tape.stream is trader.broker.depth.growth_minutes
               nine.futures.pool.shutdown()
               nine.engine.worker.shutdown()
-              from src.data.upstox_backup import verify
-              verify()
+              from src.data.upstox_backup import saved_contracts
+              assert all(str(row["token"]) in trader.broker.depth.transfer for row in saved_contracts())
+              print("Saved exit subscriptions verified")
               print("Nine strategy restore and WebSocket handshake passed. No orders or alerts.")
               import os
               if os.getenv("CHECK_SCAN") == "true":

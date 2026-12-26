@@ -259,14 +259,19 @@ class LivePaperTrader:
                             if depth.growth_minutes:
                                 from src.nine import tokens
                                 for token in tokens():depth.track_open(token)
-                            if self.shift or get_ist_now().time() < dtime(9,15):
+                            if depth.growth_minutes or self.shift or get_ist_now().time() < dtime(9,15):
                                 self._buffer_overnight()
+                        depth.start(api_key, client_code, data["data"]["jwtToken"], data["data"]["feedToken"])
+                        if depth.live:
+                            if os.getenv("NFOP_SESSION"):
+                                from src.data.real_option_feed import start_discovery
+                                start_discovery(depth.stop, send_telegram_alert,
+                                                lambda: self._warm_depth(get_ist_now().date()))
                             try:
                                 self.feed.preflight(self.smart_api,get_ist_now())
                             except Exception as exc:
                                 print("[WS] Prior history unavailable",type(exc).__name__)
                             self._warm_depth(get_ist_now().date())
-                        depth.start(api_key, client_code, data["data"]["jwtToken"], data["data"]["feedToken"])
                     print("[SUCCESS] Connected to Angel One market data. PAPER only.")
                     return True
                 elif data and "exceeding access rate" in str(data):

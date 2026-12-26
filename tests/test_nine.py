@@ -36,7 +36,7 @@ class UnifiedTests(unittest.TestCase):
         (data/"futures_state.json").write_text(json.dumps(dict(
             last_1m_bar="2026-12-21T15:25:00",active_symbol="TESTFUT")))
         (data/"hybrid_position.json").write_text(json.dumps(dict(
-            f1=dict(symbol="TESTFUT",hybrid_165=True,direction="LONG",lots=1,
+            f1=dict(symbol="TESTFUT",hybrid_165=True,direction="LONG",lots=1,contract=dict(token="123",symbol="TESTFUT"),
                     entry_p=25000,sl_p=24900,lot_size=65))))
         (data/"futures_journal.csv").write_text(
             "date,record_type,net_pnl,symbol,direction\n2026-12-21,forward_paper,25,TESTFUT,LONG\n")
@@ -45,6 +45,34 @@ class UnifiedTests(unittest.TestCase):
         self.trader=SimpleNamespace(book="E",broker=PaperBroker(self.depth),smart_api=Mock(),
                     receipt={},feed=Mock(history_error=None),shift=None,
                     _available_option_equity=lambda:100000.,_deployed_option_capital=lambda:0.)
+
+    def test_no_master_at_open_preserves_both_exit_subscriptions(self):
+        import live_paper_trader as live
+        from src.data import real_option_feed as feed
+        api = Mock()
+        api.generateSession.return_value = dict(status=True,data=dict(jwtToken="fixture",feedToken="fixture"))
+        position = dict(entry_order="saved",contract=dict(token="456"))
+        Path("data/active_positions.json").write_text(json.dumps(dict(p3=position)))
+        seen = []
+        def start(depth,*args):
+            seen.append(set(depth.transfer))
+        with patch.dict(os.environ, ANGEL_API_KEY="fixture", ANGEL_CLIENT_CODE="fixture",
+                        ANGEL_PASSWORD="fixture", ANGEL_TOTP_SECRET="JBSWY3DPEHPK3PXP",
+                        NFOP_SESSION="morning"), patch.object(live,"SmartConnect",return_value=api), \
+                patch.object(live,"get_ist_now",return_value=self.now.replace(hour=9,minute=15)), \
+                patch.object(MarketDepth,"start",start), patch.object(feed,"start_discovery") as discover, \
+                patch.object(live.LiveFeed,"warm",side_effect=feed.DiscoveryPending()):
+            trader = live.LivePaperTrader("portfolio")
+            trader.position_path = "data/active_positions.json"
+            trader.enable_final_e()
+            self.assertTrue(trader.connect_angel_one())
+            discover.assert_called_once()
+            self.assertEqual(seen,[{"123","456"}])
+            owner = Nine(self.trader)
+            self.assertEqual(owner.futures.tape.f1_token,"123")
+            self.assertIn("123", self.depth.priority)
+            owner.futures.pool.shutdown()
+            owner.engine.worker.shutdown()
 
     def test_reserved_cash_across_books_no_futures_cross_funding(self):
         s=initial()
@@ -403,8 +431,9 @@ class UnifiedTests(unittest.TestCase):
         with patch.object(feed,"SCRIP_MASTER_PATH",str(path)), patch.object(feed,"_SCRIP_CACHE",{}), \
                 patch.object(feed.urllib.request,"urlopen") as request:
             request.return_value.__enter__.return_value.read.return_value=b"not json"
-            self.assertEqual(feed.ensure_scrip_master(max_age_hours=0),previous)
-            request.assert_called_once()
+            with self.assertRaises(RuntimeError), patch("time.sleep"):
+                feed.ensure_scrip_master(max_age_hours=0)
+            self.assertEqual(request.call_count, 4)
         self.assertEqual(json.loads(path.read_text()),previous)
 
     def test_f1_unfinished_roll_is_not_healthy(self):

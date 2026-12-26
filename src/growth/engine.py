@@ -97,7 +97,7 @@ class Engine:
                     self.feed.chains[nifty] = universe(day,nifty)
                 except Exception as exc:
                     print("Master unavailable",type(exc).__name__)
-            if self.unified and self.feed.tape:
+            if self.unified and self.feed.tape and not self.feed.tape.f1_token:
                 from src.data.real_option_feed import get_active_futures_contract
                 try:
                     contract = get_active_futures_contract(day,"NIFTY")

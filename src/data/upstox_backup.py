@@ -19,6 +19,29 @@ MASTER = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.g
 BASE = "https://api.upstox.com/v3/"
 
 
+def saved_contracts():
+    """Use only saved Angel identities for held Final E and F1 positions."""
+    from pathlib import Path
+    held = {}
+    for filename, slots in (("active_positions.json", ("p1","p2","p3","p4")),
+                            ("hybrid_position.json", ("f1",))):
+        path = Path("data") / filename
+        if not path.exists():
+            continue
+        positions = json.loads(path.read_text(encoding="utf-8-sig"))
+        for slot in slots:
+            pos = positions.get(slot)
+            if not pos or pos.get("closed_record"):
+                continue
+            row = pos["contract"]
+            if row["symbol"] != pos["symbol"] or not row["symbol"].startswith("NIFTY"):
+                raise ValueError("Saved contract mismatch")
+            fields = dict(instrumenttype="FUTIDX") if slot=="f1" else dict(
+                instrumenttype="OPTIDX", strike=float(pos["strike"])*100)
+            held[str(row["token"])] = dict(row, name="NIFTY", **fields)
+    return list(held.values())
+
+
 def contracts(angel, upstox, day):
     """Map only exact, non-ambiguous NSE contracts. Never infer a key from a ticker."""
     result = {t:(key,1) for t,key in INDEX.items()}
@@ -124,14 +147,20 @@ class Backup:
         return r.json()["data"]
 
     def prepare(self):
-        from src.data.real_option_feed import ensure_scrip_master, SCRIP_MASTER_PATH
-        ensure_scrip_master()
+        from src.data.real_option_feed import ensure_scrip_master, SCRIP_MASTER_PATH, DiscoveryPending
+        try:
+            ensure_scrip_master()
+            with open(SCRIP_MASTER_PATH, encoding="utf8") as f:
+                rows = json.load(f)
+            partial = False
+        except DiscoveryPending:
+            rows, partial = saved_contracts(), True
         response = requests.get(MASTER,timeout=12)
         response.raise_for_status()
-        with open(SCRIP_MASTER_PATH, encoding="utf8") as f:
-            mapping = contracts(json.load(f),json.loads(gzip.decompress(response.content)),self.day)
-        if len(mapping)<=len(INDEX):
+        mapping = contracts(rows,json.loads(gzip.decompress(response.content)),self.day)
+        if not partial and len(mapping)<=len(INDEX):
             raise ValueError("empty derivative map")
+        self.partial = partial
         self.mapping = mapping
         print("[Upstox] mapped",len(mapping),"instruments")
 
@@ -229,6 +258,11 @@ class Backup:
                 while not self.stop.is_set() and not self.invalid:
                     clock = time.monotonic()
                     if clock>=refresh:
+                        if getattr(self, "partial", False):
+                            from src.data.real_option_feed import _READY
+                            if _READY.is_set():
+                                self.mapping = {}
+                                break
                         additions = [(k,t) for k,t in self.wanted().items() if k not in keys]
                         batch = dict(additions[:min(100,max(0,1500-len(keys)))])
                         if batch:
@@ -394,10 +428,14 @@ def verify():
         print("Upstox optional · token absent · Angel only")
         return
     try:
-        backup.prepare()
         backup.get("historical-candle/intraday/NSE_INDEX%7CNifty%2050/minutes/1",6)
         socket = backup.socket()
         socket.close(timeout=1)
         print("Upstox Analytics WebSocket handshake passed")
+        backup.prepare()
+        for held in saved_contracts():
+            if str(held["token"]) not in backup.mapping:
+                raise ValueError("Held instrument absent from backup")
+        print("Upstox held contract mapping verified")
     except Exception as exc:
         raise RuntimeError("Upstox verification error: "+type(exc).__name__) from None

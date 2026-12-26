@@ -244,7 +244,7 @@ def sync_futures_candles(
                 and str(saved.get("token","")).isdigit()
                 and str(saved["token"])==str(f_state.get("active_token"))
                 and saved.get("expiry_date")==f_state.get("expiry_date")
-                and str(saved.get("expiry_date") or "")>str(ref_date)
+                and str(saved.get("expiry_date") or "")>=str(ref_date)
                 and int(saved.get("lotsize",0))==int(held.get("lot_size",0))>0):
             contract = dict(saved,expiry_date=date.fromisoformat(saved["expiry_date"]))
     if not contract:
@@ -475,7 +475,11 @@ class Hybrid:
             roll_h, roll_m = map(int, config.F1_ROLLOVER_TIME.split(":"))
             if exp_dt is not None and (today_date > exp_dt or (today_date == exp_dt and ist_now.time() >= dtime(roll_h, roll_m))):
                 exit_only = paused() or getattr(self, "entries_blocked", False) is True
-                next_c = None if exit_only else get_active_futures_contract(today_date, "NIFTY", exclude_expiry_today=True)
+                from src.data.real_option_feed import DiscoveryPending
+                try:
+                    next_c = None if exit_only else get_active_futures_contract(today_date, "NIFTY", exclude_expiry_today=True)
+                except DiscoveryPending:
+                    next_c, exit_only = None, True
                 if exit_only or (next_c and next_c["symbol"] != pos_contract.get("symbol")):
                     old_raw = None
                     if self.smart_api and pos_contract.get("token"):

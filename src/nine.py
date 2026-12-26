@@ -168,6 +168,12 @@ class Nine:
             self.messages.put("⚠️ Unverified takeover · new entries suspended, exits monitored")
         self.futures=Futures(reader,self.store,ist_now().date(),self.messages.put)
         self.futures.tape=self.engine.feed.tape
+        held = self.futures.trader.active_positions.get("f1")
+        if held and self.futures.tape:
+            token = next(iter(f1_tokens(held)))
+            self.futures.tape.watch(token, held["lot_size"])
+            self.futures.tape.f1_token = token
+            trader.broker.depth.watch_priority(token)
         self.state["f1"]=snapshot(self.futures.trader)
         self.thread=Thread(target=self.run,daemon=True)
         self.engine.shared_used=self.trader.broker.used
