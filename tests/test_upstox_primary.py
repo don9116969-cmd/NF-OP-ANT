@@ -71,6 +71,38 @@ class PrimaryTests(unittest.TestCase):
         self.assertEqual(self.r.getOIData(params)["data"][0]["oi"],11000)
         self.r.feed.get.assert_called_once()
 
+    def test_f1_opening_print_and_reconnect(self):
+        self.r.register([dict(symbol="NIFTY29DEC26FUT",exch_seg="NFO",expiry="29DEC2026",token="58875",lotsize="65")])
+        self.depth.track_open("58875")
+        with patch("threading.Thread.start"):
+            self.r.start(self.depth)
+        msg=self.message()
+        msg.feeds[-1].key="NSE_FO|58875"
+        self.deliver(msg)
+        stream=self.depth.growth_minutes
+        minute=self.t.replace(second=0)
+        self.assertTrue(stream.current_bar("58875",minute))
+        self.assertTrue(stream.current_bar("99926000",minute))
+        self.assertNotIn(minute,stream.closed["58875"])
+        self.depth.disconnect(0)
+        self.assertFalse(stream.current_bar("58875",minute))
+        self.assertIsNone(self.depth.snapshot("58875",self.t,False))
+        self.assertIn("58875",self.depth.transfer)
+
+    def test_stalled_bank_or_derivatives(self):
+        self.assertTrue(self.r.stalled(50,49,{"n":49,"b":1},49,200))
+        self.assertTrue(self.r.stalled(50,49,{"n":49,"b":48},15,200))
+        self.assertFalse(self.r.stalled(50,49,{"n":49,"b":48},49,200))
+
+    def test_no_duplicate_or_reversed_book(self):
+        msg=self.message()
+        self.deliver(msg)
+        self.deliver(msg)
+        msg.ts-=500
+        msg.feeds[-1].value.full.market.ltpc.ltt=msg.ts
+        self.deliver(msg)
+        self.assertEqual(len(self.depth.transfer_ticks("43990")),1)
+
     def test_paper_only(self):
         with patch.dict(os.environ,ALLOW_REAL_ORDERS="1"),self.assertRaises(RuntimeError):
             UpstoxReader(Mock())

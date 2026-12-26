@@ -179,7 +179,7 @@ def sync_and_update_candles(
             cursor = chunk_end
 
         downloaded_parts = []
-        print(f"[AUTO-SYNC] Checking Angel One for new {label} candles from {from_dt.strftime('%Y-%m-%d %H:%M')} to {to_str}...")
+        print(f"[AUTO-SYNC] Checking market data for new {label} candles from {from_dt.strftime('%Y-%m-%d %H:%M')} to {to_str}...")
         for c_from, c_to in chunks:
             try:
                 params = {
@@ -369,6 +369,12 @@ class Hybrid:
             live_ltp=live_ltp,
             allow_entries=not paused() and not getattr(self, "entries_blocked", False),
         )
+
+        if os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX":
+            for event in [*opened_events, *closed_events]:
+                event["data_feed"] = "Upstox V3 NIFTY spot / futures (165)"
+            if opened_events and new_pos:
+                new_pos["data_feed"] = "Upstox V3 NIFTY spot / futures (165)"
 
         def record_entry(entry):
             e_dt = entry["entry_time"]
@@ -568,7 +574,8 @@ class Hybrid:
                         "lots": n_lots,
                         "lot_size": new_lot_size,
                         "overnight": True,
-                        "data_feed": f"Angel One Real Futures ({next_c['symbol']} Rollover)",
+                        "data_feed": ("Upstox V3" if os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX" else "Angel One")
+                                     + f" Real Futures ({next_c['symbol']} Rollover)",
                     }
                     if hybrid:
                         for field in ("hybrid_165", "spot_entry", "peak_pts", "stop_stage", "sl_p", "be_trigger_p"):

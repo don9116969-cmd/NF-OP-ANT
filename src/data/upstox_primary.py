@@ -42,6 +42,7 @@ class UpstoxReader:
         self.cache = OrderedDict()
         self.lock = threading.Lock()
         self.prices = {}
+        self.stamps = {}
         self.symbols = {}
         self.depth = None
         self.subscribed = set()
@@ -165,13 +166,23 @@ class UpstoxReader:
             volume,oi = source.vtt,source.oi
             if (trade.date()!=stamp.date() or trade>stamp or volume<=0 or oi<0 or not math.isfinite(oi)):
                 return False
-        if token in self.prices and stamp<self.prices[token][0]:
+        if token in self.stamps and stamp<=self.stamps[token]:
             return False
+        if token in self.prices and trade < self.prices[token][0]:
+            return False
+        self.stamps[token] = stamp
         self.prices[token] = (trade,price)
         if token!="99926009":
             depth.minutes.observe(token,stamp,price,volume,trade,oi)
         if depth.growth_minutes:
-            depth.growth_minutes.observe(token,stamp,price,volume,trade,oi)
+            stream = depth.growth_minutes
+            stream.observe(token,stamp,price,volume,trade,oi)
+            # F1 reads the opening print before a second minute exists.
+            if stamp.hour==9 and stamp.minute==15 and stamp.second<=5:
+                with stream.lock:
+                    if token not in stream.rejected and (index or
+                            (token in stream.lots and volume>0 and volume%stream.lots[token]==0)):
+                        stream.scale[token]=1
         if index:
             return True
         levels = source.levels.quotes
@@ -198,7 +209,17 @@ class UpstoxReader:
     def start(self, depth):
         self.depth = self.feed.depth = depth
         depth.upstox = self
+        if depth.growth_minutes:
+            with depth.growth_minutes.lock:
+                for token,(_,lot) in self.feed.mapping.items():
+                    if token not in INDEX:
+                        depth.growth_minutes.lots[token] = lot
         threading.Thread(target=self._run,daemon=True,name="upstox-paper").start()
+
+    @staticmethod
+    def stalled(tick, last, index_seen, last_book, count):
+        return (tick-last>15 or tick-min(index_seen.values())>45 or
+                (count>len(INDEX)+10 and tick-last_book>25))
 
     def _run(self):
         import websocket
@@ -210,7 +231,8 @@ class UpstoxReader:
                 ws = self.feed.socket()
                 ws.settimeout(.5)
                 keys = {}
-                last = time.monotonic()
+                last = last_book = time.monotonic()
+                index_seen = dict.fromkeys(INDEX,last)
                 while not depth.stop.is_set():
                     with depth.condition:
                         order = list(INDEX)+sorted(depth.transfer)+sorted(depth.priority)+sorted(depth.tokens)
@@ -237,13 +259,22 @@ class UpstoxReader:
                         break
                     if isinstance(raw,bytes):
                         before = self.feed.last_packet
+                        count = self.books
+                        previous = {t:self.stamps.get(t) for t in INDEX}
                         self.packet(raw,keys)
+                        for t in INDEX:
+                            if previous[t]!=self.stamps.get(t):
+                                index_seen[t]=time.monotonic()
+                        if self.books!=count:
+                            last_book=time.monotonic()
                         if before!=self.feed.last_packet:
                             last = time.monotonic()
                             delay = 1
                     if not clock(9,15)<=self.now().time()<clock(15,30):
-                        last = time.monotonic()
-                    if time.monotonic()-last>15:
+                        last = last_book = time.monotonic()
+                        index_seen = dict.fromkeys(INDEX,last)
+                    tick=time.monotonic()
+                    if self.stalled(tick,last,index_seen,last_book,len(keys)):
                         raise TimeoutError("Upstox live stream stalled")
             except Exception as exc:
                 print("[Upstox] connection retry",type(exc).__name__)
@@ -254,6 +285,7 @@ class UpstoxReader:
                     except Exception:
                         pass
                 depth.disconnect(0)
+                self.stamps.clear()
                 self.prices.clear()
                 self.subscribed.clear()
             self.reconnects+=1

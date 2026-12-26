@@ -34,7 +34,7 @@ Only the designated owner should poll Telegram. Avoid starting a second local ru
 ## Repository guide
 
 - [Unified operations](docs/NINE.md) covers recovery, ownership and reconciliation.
-- [Upstox backup](docs/UPSTOX.md) covers the optional secondary data feed.
+- [Upstox market data](docs/UPSTOX.md) covers the primary cloud feed and its failure checks.
 - [P1–P4 paper execution](docs/PAPER_EXECUTION.md) explains component-level fill simulation. Follow the unified guide for Configuration B and portfolio sizing.
 - [Source](src/), [tests](tests/), [offline tools](tools/) and [TradingView scripts](tradingview/) are in their existing locations.
 - [Data](data/) contains market inputs, journals, risk state, positions and handover records. Preserve these together during maintenance. Local credentials, logs and research caches stay outside version control.

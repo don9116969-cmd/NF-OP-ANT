@@ -68,7 +68,7 @@ jobs:
           python-version: '3.11'
           cache: 'pip'
 
-      - name: Restore last Angel instrument list
+      - name: Restore last NSE instrument list
         uses: actions/cache@v4
         continue-on-error: true
         with:
@@ -161,9 +161,7 @@ jobs:
               from src.data.upstox_backup import saved_contracts
               assert all(str(row["token"]) in trader.broker.depth.transfer for row in saved_contracts())
               from src.data.upstox_primary import UpstoxReader
-              from src.growth.feed import universe
-              from datetime import date, timedelta
-              import time
+              from datetime import timedelta
               reader = trader.smart_api
               assert isinstance(reader,UpstoxReader) and nine.primary is reader and nine.backup is None
               held = {str(row["token"]) for row in saved_contracts()}
@@ -184,6 +182,23 @@ jobs:
                       assert len(candles)>=370
                   elif candles:
                       assert len(reader.getOIData(params)["data"])==len(candles)
+              for token,days in [("99926000",25),("99926009",8)]:
+                  prefix=reader.getCandleData(dict(exchange="NSE",symboltoken=token,interval="ONE_MINUTE",
+                      fromdate=f"{day-timedelta(days=days)} 09:15",todate=f"{day} 15:29"))["data"]
+                  print("Upstox indicator history",token,len(prefix))
+                  assert len(prefix)>=(3000 if token=="99926000" else 750)
+              from src.data.real_option_feed import ensure_scrip_master
+              bank_spot = prefix[-1][4]
+              chain = ensure_scrip_master(name="BANKNIFTY")
+              from datetime import datetime
+              contract = min((c for c in chain if c["symbol"].endswith("CE")
+                              and datetime.strptime(c["expiry"],"%d%b%Y").date()>=ist_now().date()),
+                             key=lambda c:(datetime.strptime(c["expiry"],"%d%b%Y"),abs(float(c["strike"])/100-bank_spot)))
+              bank_params = dict(exchange="NFO",symboltoken=contract["token"],interval="ONE_MINUTE",
+                                 fromdate=f"{day} 09:15",todate=f"{day} 15:29")
+              bars = reader.getCandleData(bank_params)["data"]
+              print("Upstox BANKNIFTY contract",contract["symbol"],len(bars))
+              assert bars and len(reader.getOIData(bank_params)["data"])==len(bars)
               assert trader.broker.depth.connected.is_set()
               print("Upstox independent history and stream checks passed")
               print("Nine strategy restore and WebSocket handshake passed. No orders or alerts.")

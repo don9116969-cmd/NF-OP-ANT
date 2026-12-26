@@ -214,7 +214,7 @@ def apply_entry(pos, order):
                reserve=round(cost+option_fees(cost,0,str(moment.date()),lots),2),
                sl_p=round(price*(1-getattr(config,slot+"_SL_PCT")),2),
                tp_p=round(price*(1+getattr(config,slot+"_TARGET_PCT")),2),
-               feed="PAPER NFO depth "+order["source"])
+               feed=("PAPER Upstox NFO depth " if os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX" else "PAPER NFO depth ")+order["source"])
     final = moment.date()
     for _ in range(pos.get("max_hold_days",0)):
         final = get_next_trading_day(final)

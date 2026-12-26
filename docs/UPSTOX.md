@@ -1,20 +1,15 @@
-# NF-OP-ANT secondary market data
+# Upstox paper market data
 
-The unified paper runner works without an Upstox account. Set the **repository Actions secret** `UPSTOX_ANALYTICS_TOKEN` to a read-only Analytics Token from https://account.upstox.com/developer/apps. Paste the raw value without a Bearer prefix. Do not use a trading token. No API key, TOTP, redirect URL or static IP is required for this market-data flow.
+The GitHub sessions and daily reconciliation use `NFOP_DATA_PROVIDER=UPSTOX`, `TRADING_MODE=PAPER` and `ALLOW_REAL_ORDERS=0`. Both require the GitHub Actions secret `UPSTOX_ANALYTICS_TOKEN`. Use the raw read-only Analytics Token without a Bearer prefix. Keep credentials out of logs, journals and repository files.
 
-GitHub injects the secret into the next newly queued trading or verification run. An already running session does not pick up a new secret. The runner does not place orders with either broker. Never commit credentials, authorization headers or signed WebSocket URLs.
+The cloud runner starts without Angel credentials. It requests full V3 data for NIFTY, BANKNIFTY and held contracts first. The NSE directory supplies remaining subscriptions. Both handover processes use one socket each. Avoid extra connections during the overlap.
+
+The reader uses exchange timestamps, traded volume in units, live depth and completed one-minute history. It rejects stale or crossed quotes. F1 can read the current opening print. Paper options retain the full-quantity and 60-second checks. Historical records cannot provide executable quotes.
 
 ## Verification
 
-From Actions, choose **Nifty Intraday Trading Bot**, select main, set **verify_only** to true and leave **check_scan** off. The check loads the paper state, checks Angel connectivity and, if configured, tests the Upstox Nifty intraday endpoint and V3 WebSocket handshake. The optional same-day scan is a separate after-close Angel diagnostic. Neither a handshake nor an offline test proves live data quality.
+Run the trading workflow with **verify_only** enabled. This loads the paper account, checks saved subscriptions and reads historical candles. The workflow skips trading, alerts and journal commits. Outside market hours it cannot verify streaming depth or an actual handover.
 
-At market hours the secondary socket follows the two indices, held contracts and subscribed instruments. In Telegram, check the Upstox line in the timed reports. Live indicates recent market packets. Matches and drift count comparisons, not unique instruments. Recovered counts supplied candle rows including retries. Blocked counts failed cross-checks. No recovery is expected if Angel supplies all requested minutes.
+Check the opening report for held contracts, F1 progress, live book count, flagged scans and reconnects. If the token is rejected, update the secret and restart only after confirming that the previous owner has stopped. Missing market data blocks affected decisions. There is no automatic switch to Angel in this cloud configuration.
 
-## Safety and limitations
-
-- Only NSE index contracts matched by exchange token, instrument type, expiry, underlying, lot and strike can be used. Snapshot volume must be in units divisible by lot size for derivatives.
-- Only closed one-minute bars can repair same-day gaps. The reader tries sealed V3 bars, then the intraday endpoint. It requires two matching recent Angel observations per instrument and checks overlap. At a cold start, during a prolonged outage or on thin strikes it may refuse recovery. A missing candle never means zero volume.
-- Execution depth, current F1 opens, prior-day warm-up, handover and historical closing reconciliation remain under the existing Angel rules. Forming bars and current packet OI cannot stand in for completed signals. The original deadlines and paper guards still apply.
-- To revert to Angel only, remove the repository secret before the next run. Revoke a compromised token at Upstox immediately.
-
-Reference: https://upstox.com/developer/api-documentation/analytics-token/ and https://upstox.com/developer/api-documentation/v3/get-market-data-feed/
+[Market Data Feed V3](https://upstox.com/developer/api-documentation/v3/get-market-data-feed/) · [Historical candles](https://upstox.com/developer/api-documentation/v3/get-historical-candle-data/)
