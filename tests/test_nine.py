@@ -431,7 +431,7 @@ class UnifiedTests(unittest.TestCase):
         with patch.object(feed,"SCRIP_MASTER_PATH",str(path)), patch.object(feed,"_SCRIP_CACHE",{}), \
                 patch.object(feed.urllib.request,"urlopen") as request:
             request.return_value.__enter__.return_value.read.return_value=b"not json"
-            with self.assertRaises(RuntimeError), patch("time.sleep"):
+            with self.assertRaises(RuntimeError), patch("time.sleep"), patch("src.data.upstox_backup.download_directory",side_effect=OSError):
                 feed.ensure_scrip_master(max_age_hours=0)
             self.assertEqual(request.call_count, 4)
         self.assertEqual(json.loads(path.read_text()),previous)

@@ -19,6 +19,55 @@ MASTER = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.g
 BASE = "https://api.upstox.com/v3/"
 
 
+def exchange_directory(source, day):
+    """Real NSE exchange tokens, normalized to the paper feed's field names."""
+    rows = []
+    seen = set()
+    for item in source:
+        name = item.get("underlying_symbol")
+        if item.get("segment") != "NSE_FO" or name not in ("NIFTY","BANKNIFTY"):
+            continue
+        kind = item["instrument_type"]
+        if kind not in ("FUT","CE","PE"):
+            continue
+        expiry = datetime.fromtimestamp(int(item["expiry"])/1000, IST).date()
+        if expiry < day:
+            continue
+        token = str(item["exchange_token"])
+        lot = int(item["lot_size"])
+        strike = float(item["strike_price"])
+        if (not token.isdigit() or token in INDEX or token in seen or lot<=0
+                or item["instrument_key"] != "NSE_FO|"+token or item["exchange"]!="NSE"
+                or item["underlying_type"]!="INDEX" or not strike.is_integer()
+                or (strike != 0 if kind=="FUT" else strike<=0)):
+            raise ValueError("Invalid NSE instrument")
+        seen.add(token)
+        suffix = "FUT" if kind=="FUT" else str(int(strike))+kind
+        rows.append(dict(token=token, name=name, symbol=name+expiry.strftime("%d%b%y").upper()+suffix,
+                         expiry=expiry.strftime("%d%b%Y").upper(), lotsize=str(lot), exch_seg="NFO",
+                         strike=str(int(strike)*100), instrumenttype="FUTIDX" if kind=="FUT" else "OPTIDX",
+                         source="Upstox NSE"))
+    return rows
+
+
+def download_directory():
+    from email.utils import parsedate_to_datetime
+    response = requests.get(MASTER,timeout=12)
+    response.raise_for_status()
+    modified = parsedate_to_datetime(response.headers["Last-Modified"])
+    now = datetime.now(IST)
+    if not timedelta(0) <= now-modified <= timedelta(days=4):
+        raise ValueError("Stale NSE directory")
+    rows = exchange_directory(json.loads(gzip.decompress(response.content)), now.date())
+    by_token = {r["token"]:r for r in rows}
+    for held in saved_contracts():
+        item = by_token.get(str(held["token"]))
+        if (not item or item["symbol"] != held["symbol"] or item["expiry"] != held["expiry"]
+                or int(item["lotsize"]) != int(held["lotsize"])):
+            raise ValueError("Held token mismatch in NSE directory")
+    return rows
+
+
 def saved_contracts():
     """Use only saved Angel identities for held Final E and F1 positions."""
     from pathlib import Path

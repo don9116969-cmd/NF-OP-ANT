@@ -88,7 +88,21 @@ def _read_or_download(max_age_hours):
             return rows
         except Exception as exc:
             print("[Contracts] download failed", url.split("/")[2], type(exc).__name__, getattr(exc,"code",""))
-    raise RuntimeError("No verified Angel contract list")
+    # No Angel download available. Use actual NSE exchange IDs, never estimate
+    # prices or assume that a display symbol is an exchange token.
+    from src.data.upstox_backup import download_directory
+    try:
+        rows = validate_master(download_directory())
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(SCRIP_MASTER_PATH) or ".") as staging:
+            temp = os.path.join(staging, "master.json")
+            with open(temp, "w", encoding="utf8") as f:
+                json.dump(rows, f)
+            os.replace(temp, SCRIP_MASTER_PATH)
+        print("[Contracts] Upstox NSE directory verified", len(rows))
+        return rows
+    except Exception as exc:
+        print("[Contracts] NSE directory failed", type(exc).__name__)
+        raise RuntimeError("No verified instrument list") from exc
 
 
 def start_discovery(stop, notify, warm=None):
@@ -112,6 +126,11 @@ def start_discovery(stop, notify, warm=None):
                 except Exception as exc:
                     print("[Contracts] alert failed", type(exc).__name__)
             if _READY.is_set():
+                if _SCRIP_CACHE.get("NIFTY") and _SCRIP_CACHE["NIFTY"][0].get("source")=="Upstox NSE":
+                    try:
+                        notify("🟡 Using verified Upstox NSE contract list · Angel quotes · PAPER")
+                    except Exception as exc:
+                        print("[Contracts] alert failed", type(exc).__name__)
                 if warm and not stop.is_set():
                     warm()
                 return

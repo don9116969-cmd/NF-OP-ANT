@@ -26,11 +26,27 @@ class InstrumentRecovery(unittest.TestCase):
             self.assertEqual(get.call_count,2)
             self.assertNotEqual(get.call_args_list[0].args[0].host,get.call_args_list[1].args[0].host)
             os.utime(feed.SCRIP_MASTER_PATH,(1,1))
-            with patch("time.sleep"),patch.object(feed.urllib.request,"urlopen",side_effect=OSError):
+            with patch("time.sleep"),patch.object(feed.urllib.request,"urlopen",side_effect=OSError), \
+                    patch("src.data.upstox_backup.download_directory",side_effect=OSError):
                 with self.assertRaises(RuntimeError):
                     feed._read_or_download(16)
             with self.assertRaises(ValueError):
                 feed.validate_master(rows[:-1])
+
+    def test_nse_directory_identity_and_duplicates(self):
+        from datetime import date
+        from src.data.upstox_backup import exchange_directory
+        row = dict(segment="NSE_FO", exchange="NSE", underlying_type="INDEX", underlying_symbol="NIFTY",
+                   instrument_type="PE", expiry=1799173799000, exchange_token="43990", lot_size=65,
+                   instrument_key="NSE_FO|43990", strike_price=25000)
+        day = date(2026,12,28)
+        result = exchange_directory([row], day)[0]
+        self.assertEqual(result["symbol"],"NIFTY05JAN2725000PE")
+        self.assertEqual(result["strike"],"2500000")
+        self.assertEqual(exchange_directory([row],date(2027,1,6)),[])
+        for invalid in ([row,row],[dict(row,instrument_key="NSE_FO|1")]):
+            with self.assertRaises(ValueError):
+                exchange_directory(invalid,day)
 
     def test_blocked_background_download_and_recovery(self):
         stop=MagicMock()

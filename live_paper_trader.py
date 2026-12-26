@@ -246,8 +246,13 @@ class LivePaperTrader:
         for attempt in range(3):
             try:
                 self.smart_api = SmartConnect(api_key=api_key, timeout=5 if self.target_strategy == "portfolio" else 30)
+                # Allow additional connection time only during authentication.
+                if attempt and self.target_strategy == "portfolio":
+                    self.smart_api.timeout = 12
                 totp = pyotp.TOTP(totp_secret).now()
                 data = self.smart_api.generateSession(client_code, pin, totp)
+                if self.target_strategy == "portfolio":
+                    self.smart_api.timeout = 5
                 if data and data.get("status"):
                     if self.target_strategy in ("all","options","portfolio","p1","p2","p3","p4"):
                         depth = MarketDepth(self.smart_api, live=self.book == "E")
