@@ -61,10 +61,10 @@ jobs:
         timeout-minutes: 25
         env:
           GH_TOKEN: ${{ github.token }}
-          ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
-          ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
-          ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD || secrets.ANGEI_PASSWORD }}
-          ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+          NFOP_DATA_PROVIDER: UPSTOX
+          TRADING_MODE: PAPER
+          ALLOW_REAL_ORDERS: '0'
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |

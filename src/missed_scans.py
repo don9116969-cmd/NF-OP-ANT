@@ -207,11 +207,8 @@ def main():
         return
     import pyotp
     from src.data.smartapi_client import SmartConnect
-    api = SmartConnect(api_key=os.environ["ANGEL_API_KEY"],timeout=6)
-    login = api.generateSession(os.environ["ANGEL_CLIENT_CODE"],os.environ["ANGEL_PASSWORD"],
-                                pyotp.TOTP(os.environ["ANGEL_TOTP_SECRET"]).now())
-    if not login or not login.get("status"):
-        raise RuntimeError("Market data authentication unavailable")
+    from src.data.upstox_primary import history_reader
+    api = history_reader()
     feed = Historical(api,health.DAY)
     today = feed.candles("99926000","NSE")
     if not today.index.equals(pd.date_range(health.DAY+" 09:15",periods=375,freq="min")):

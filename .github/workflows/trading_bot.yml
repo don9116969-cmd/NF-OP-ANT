@@ -118,18 +118,14 @@ jobs:
           PY
 
       - name: Verify offline P1-P4 replay
+        env:
+          NFOP_DATA_PROVIDER: UPSTOX
         if: inputs.verify_only
         run: |
           python live_paper_trader.py --strategy portfolio --replay | tee replay.log
           grep -F 'PORTFOLIO EVALUATION RESULTS' replay.log
 
-      - name: Verify Upstox backup independently
-        if: ${{ !cancelled() && inputs.verify_only }}
-        env:
-          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
-        run: python -c "from src.data.upstox_backup import verify; verify()"
-
-      - name: Verify Angel One market data connection only
+      - name: Verify Upstox primary for nine strategies
         if: ${{ !cancelled() && inputs.verify_only }}
         timeout-minutes: 24
         env:
@@ -139,10 +135,7 @@ jobs:
           TRADING_MODE: PAPER
           ALLOW_REAL_ORDERS: "0"
           CHECK_SCAN: ${{ inputs.check_scan }}
-          ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
-          ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
-          ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD || secrets.ANGEI_PASSWORD }}
-          ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+          NFOP_DATA_PROVIDER: UPSTOX
         run: |
           python - <<'PY'
           from live_paper_trader import LivePaperTrader
@@ -167,7 +160,32 @@ jobs:
               nine.engine.worker.shutdown()
               from src.data.upstox_backup import saved_contracts
               assert all(str(row["token"]) in trader.broker.depth.transfer for row in saved_contracts())
+              from src.data.upstox_primary import UpstoxReader
+              from src.growth.feed import universe
+              from datetime import date, timedelta
+              import time
+              reader = trader.smart_api
+              assert isinstance(reader,UpstoxReader) and nine.primary is reader and nine.backup is None
+              held = {str(row["token"]) for row in saved_contracts()}
+              assert held.issubset(reader.subscribed)
               print("Saved exit subscriptions verified")
+              # Query real completed candles through the same adapter used in production.
+              day = ist_now().date()
+              from src.utils.market_calendar import is_trading_day
+              day -= timedelta(days=1)
+              while not is_trading_day(day):
+                  day -= timedelta(days=1)
+              for token in ["99926000","99926009",*sorted(held)]:
+                  params = dict(exchange="NFO" if token in held else "NSE",symboltoken=token,
+                                interval="ONE_MINUTE",fromdate=f"{day} 09:15",todate=f"{day} 15:29")
+                  candles = reader.getCandleData(params)["data"]
+                  print("Upstox minute records",token,day,len(candles))
+                  if token not in held:
+                      assert len(candles)>=370
+                  elif candles:
+                      assert len(reader.getOIData(params)["data"])==len(candles)
+              assert trader.broker.depth.connected.is_set()
+              print("Upstox independent history and stream checks passed")
               print("Nine strategy restore and WebSocket handshake passed. No orders or alerts.")
               import os
               if os.getenv("CHECK_SCAN") == "true":
@@ -189,10 +207,7 @@ jobs:
           TRADING_MODE: PAPER
           ALLOW_REAL_ORDERS: '0'
           PAPER_LANE: ${{ needs.route.outputs.lane }}
-          ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
-          ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
-          ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD || secrets.ANGEI_PASSWORD }}
-          ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+          NFOP_DATA_PROVIDER: UPSTOX
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -460,12 +460,8 @@ def main():
         scans=archives()["E"]
     except Exception:
         scans=[]
-    import pyotp
-    from src.data.smartapi_client import SmartConnect
-    api=SmartConnect(api_key=os.environ["ANGEL_API_KEY"],timeout=6)
-    if not api.generateSession(os.environ["ANGEL_CLIENT_CODE"],os.environ["ANGEL_PASSWORD"],
-                               pyotp.TOTP(os.environ["ANGEL_TOTP_SECRET"]).now()).get("status"):
-        raise RuntimeError("Authentication failed")
+    from src.data.upstox_primary import history_reader
+    api=history_reader()
     report=reconcile(api,day,scans,ref,True)
     names=["data/"+n for n in SYNC]
     if "✅ F1 matched" in report and git("diff","--name-only","--",*names):

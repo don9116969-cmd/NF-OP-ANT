@@ -459,6 +459,8 @@ class FeedMonitor:
                         detail,flags=nine.coverage(now)
                         if "09:20" in due:
                             lines.extend(opening_evidence(s,nine.futures.trader.first_boundary))
+                        if getattr(nine,"primary",None):
+                            lines.append(f"🛰 Upstox primary · {nine.primary.books} books · {nine.primary.reconnects} reconnects")
                         if getattr(nine,"backup",None):
                             lines.append(nine.backup.status())
                         lines.append("📡 "+detail[1:].replace("_"," "))
@@ -502,7 +504,11 @@ class FeedMonitor:
         if nine and os.getenv("NFOP_NINE")=="1":
             self.stats["f1_first"]=nine.futures.trader.first_boundary
             self.stats["f1_entries"]=list(nine.futures.trader.entry_observations)
-            self.stats["upstox"]=nine.backup.evidence() if nine.backup else None
+            if getattr(nine,"primary",None):
+                self.stats["upstox"]=dict(nine.primary.feed.evidence(),primary=True,
+                                            books=nine.primary.books,reconnects=nine.primary.reconnects)
+            else:
+                self.stats["upstox"]=nine.backup.evidence() if nine.backup else None
         from src.data.stream_minutes import StreamMinutes
         stream = getattr(self.depth,"minutes",None)
         if isinstance(stream,StreamMinutes):
@@ -562,6 +568,16 @@ def opening_evidence(stats,first):
 
 
 def backup_report(shifts,day):
+    if any(s and s.get("primary") for _,s in shifts):
+        lines=["🛰 Upstox primary · nine strategies"]
+        for session,s in shifts:
+            if not s or s.get("day")!=day or not s.get("primary") or not s.get("minutes"):
+                lines.append(f"⚠️ {session} · Upstox ticks unverified")
+            else:
+                lines.append(f"📡 {session} · {len(s['minutes'])} live minutes · {s['books']} books · {s['reconnects']} reconnects")
+        if len(shifts)<2:
+            lines.append("⚠️ Incomplete session evidence")
+        return lines
     lines=["🛰 Upstox backup · shared across nine strategies"]
     seen=set()
     gaps=set()

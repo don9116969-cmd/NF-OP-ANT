@@ -1,0 +1,262 @@
+"""Read-only Upstox V3 data for the unified paper account."""
+from collections import OrderedDict
+from datetime import datetime, time as clock, timedelta
+import json
+import math
+import os
+import threading
+import time
+from urllib.parse import quote
+
+from src.paper_execution import paper_only
+from .paper_depth import Depth, ist_now
+from .upstox_backup import Backup, INDEX, IST, MIN, parse, saved_contracts
+from .upstox_wire import Response
+
+
+def history_reader():
+    if os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX":
+        reader = UpstoxReader(lambda _:None)
+        reader.directory()
+        return reader
+    import pyotp
+    from .smartapi_client import SmartConnect
+    api = SmartConnect(api_key=os.environ["ANGEL_API_KEY"],timeout=6)
+    if not api.generateSession(os.environ["ANGEL_CLIENT_CODE"],os.environ["ANGEL_PASSWORD"],
+                               pyotp.TOTP(os.environ["ANGEL_TOTP_SECRET"]).now()).get("status"):
+        raise RuntimeError("Authentication failed")
+    return api
+
+
+class UpstoxReader:
+    """No order methods. Translate the existing reader interface at the data boundary."""
+
+    def __init__(self, notify, now=ist_now):
+        paper_only()
+        token = os.getenv("UPSTOX_ANALYTICS_TOKEN","").strip()
+        if not token:
+            raise RuntimeError("Missing Upstox Analytics token")
+        self.now = now
+        self.feed = Backup(token,None,notify,now)
+        self.feed.mapping = {t:(key,1) for t,key in INDEX.items()}
+        self.cache = OrderedDict()
+        self.lock = threading.Lock()
+        self.prices = {}
+        self.symbols = {}
+        self.depth = None
+        self.subscribed = set()
+        self.books = 0
+        self.reconnects = 0
+        self.register(saved_contracts())
+
+    def register(self, rows):
+        symbols, mapping = {}, {}
+        for row in rows:
+            token = str(row["token"])
+            lot = int(row["lotsize"])
+            if (not token.isdigit() or token in INDEX or lot<=0 or row["exch_seg"]!="NFO"
+                    or datetime.strptime(row["expiry"],"%d%b%Y").date()<self.now().date()
+                    or self.symbols.get(token,row["symbol"]) != row["symbol"]
+                    or token in mapping):
+                raise ValueError("Inconsistent NSE identity")
+            symbols[token] = row["symbol"]
+            mapping[token] = ("NSE_FO|"+token,lot)
+        self.symbols.update(symbols)
+        self.feed.mapping.update(mapping)
+
+    def directory(self):
+        from .real_option_feed import ensure_scrip_master, ensure_futures_scrip_master
+        rows = ensure_scrip_master(name="NIFTY")+ensure_scrip_master(name="BANKNIFTY")+ensure_futures_scrip_master()
+        self.register([r for r in rows if datetime.strptime(r["expiry"],"%d%b%Y").date()>=self.now().date()])
+
+    def _rows(self, params):
+        token = str(params["symboltoken"])
+        index = token in INDEX
+        if params["interval"]!="ONE_MINUTE" or params["exchange"]!=("NSE" if index else "NFO"):
+            raise ValueError("Unsupported paper data request")
+        if token not in self.feed.mapping:
+            self.directory()
+        key,lot = self.feed.mapping[token]
+        key = quote(key,safe="")
+        start,end = (datetime.fromisoformat(params[k]) for k in ("fromdate","todate"))
+        now = self.now()
+        boundary = now.replace(second=0,microsecond=0)
+        if end<start or end-start>timedelta(days=30):
+            raise ValueError("Invalid history range")
+        today = now.date()
+        requests = []
+        if start.date()<today:
+            last = min(end.date(),today-timedelta(days=1))
+            requests.append(f"historical-candle/{key}/minutes/1/{last}/{start.date()}")
+        if start.date()<=today<=end.date():
+            requests.append(f"historical-candle/intraday/{key}/minutes/1")
+        result = {}
+        for path in requests:
+            cache_key = (path,boundary)
+            with self.lock:
+                rows = self.cache.get(cache_key)
+            if rows is None:
+                groups = {}
+                for row in self.feed.get(path,5)["candles"]:
+                    stamp = datetime.fromisoformat(row[0])
+                    if stamp.tzinfo is None:
+                        raise ValueError("Missing exchange timezone")
+                    stamp = stamp.astimezone(IST).replace(tzinfo=None)
+                    if clock(9,15)<=stamp.time()<clock(15,30) and stamp<boundary:
+                        groups.setdefault(stamp.date(),[]).append(row)
+                rows = {}
+                for day,group in groups.items():
+                    rows.update(parse(group,day,lot,index,boundary))
+                # Allow immediate retry when the last completed minute hasn't arrived.
+                if rows and (end.date()<today or min(end,boundary-MIN) in rows):
+                    with self.lock:
+                        self.cache[cache_key] = rows
+                        if len(self.cache)>128:
+                            self.cache.popitem(last=False)
+            result.update({t:r for t,r in rows.items() if start<=t<=end})
+        return [(t.replace(tzinfo=IST).isoformat(),r) for t,r in sorted(result.items())]
+
+    def getCandleData(self, params):
+        return dict(status=True,data=[[t,*r[:5]] for t,r in self._rows(params)])
+
+    def getOIData(self, params):
+        return dict(status=True,data=[dict(time=t,oi=r[5]) for t,r in self._rows(params)])
+
+    def ltpData(self, exchange, symbol, token):
+        token = str(token)
+        if exchange=="NFO" and self.symbols.get(token)!=symbol:
+            return dict(status=False)
+        item = self.prices.get(token)
+        if item and self.depth.connected.is_set() and 0 <= (self.now()-item[0]).total_seconds()<=2:
+            return dict(status=True,data=dict(ltp=item[1]))
+        return dict(status=False)
+
+    def packet(self, raw, keys):
+        msg = Response.FromString(raw)
+        if msg.type!=1:
+            return
+        stamp = datetime.fromtimestamp(msg.ts/1000,IST).replace(tzinfo=None)
+        now = self.now()
+        if not (0 <= (now-stamp).total_seconds() <= 3 and clock(9,15)<=stamp.time()<clock(15,30)):
+            return
+        for entry in msg.feeds:
+            token = keys.get(entry.key)
+            if not token:
+                continue
+            try:
+                if self._tick(token,entry.value.full,stamp,now):
+                    self.feed.last_packet = now
+                    with self.feed.audit_lock:
+                        self.feed.tick_minutes.add(stamp.strftime("%H:%M"))
+            except (ValueError,OverflowError,OSError):
+                continue
+
+    def _tick(self, token, full, stamp, now):
+        depth = self.depth
+        index = token in INDEX
+        source = full.index if index else full.market
+        price = source.ltpc.ltp
+        if not math.isfinite(price) or price<=0:
+            return False
+        if index:
+            trade, volume, oi = stamp, 0, None
+        else:
+            trade = datetime.fromtimestamp(source.ltpc.ltt/1000,IST).replace(tzinfo=None)
+            volume,oi = source.vtt,source.oi
+            if (trade.date()!=stamp.date() or trade>stamp or volume<=0 or oi<0 or not math.isfinite(oi)):
+                return False
+        if token in self.prices and stamp<self.prices[token][0]:
+            return False
+        self.prices[token] = (trade,price)
+        if token!="99926009":
+            depth.minutes.observe(token,stamp,price,volume,trade,oi)
+        if depth.growth_minutes:
+            depth.growth_minutes.observe(token,stamp,price,volume,trade,oi)
+        if index:
+            return True
+        levels = source.levels.quotes
+        bids = tuple(sorted(((q.bidP,q.bidQ) for q in levels if q.bidQ),reverse=True))
+        asks = tuple(sorted((q.askP,q.askQ) for q in levels if q.askQ))
+        book = Depth(token,stamp,bids,asks,"WS")
+        book.validate(now)
+        with depth.condition:
+            prev = depth.latest.get(token)
+            if prev and stamp<=prev.timestamp:
+                return False
+            sample = (stamp,price,trade,volume,oi)
+            old = depth.trades.get(token)
+            if old and old[0].replace(second=0,microsecond=0)<stamp.replace(second=0,microsecond=0):
+                depth.boundaries[token]=(old,sample)
+            depth.trades[token]=sample
+            depth.latest[token]=book
+            if token in depth.transfer:
+                depth.transfer[token].append((stamp,bids[0][0]))
+            self.books+=1
+            depth.condition.notify_all()
+        return True
+
+    def start(self, depth):
+        self.depth = self.feed.depth = depth
+        depth.upstox = self
+        threading.Thread(target=self._run,daemon=True,name="upstox-paper").start()
+
+    def _run(self):
+        import websocket
+        delay = 1
+        depth = self.depth
+        while not depth.stop.is_set() and not self.feed.invalid:
+            ws = None
+            try:
+                ws = self.feed.socket()
+                ws.settimeout(.5)
+                keys = {}
+                last = time.monotonic()
+                while not depth.stop.is_set():
+                    with depth.condition:
+                        order = list(INDEX)+sorted(depth.transfer)+sorted(depth.priority)+sorted(depth.tokens)
+                    batch = {self.feed.mapping[t][0]:t for t in order if t in self.feed.mapping
+                             and self.feed.mapping[t][0] not in keys}
+                    if len(batch)+len(keys)>1500:
+                        raise RuntimeError("Subscription capacity exceeded")
+                    if batch:
+                        batch = dict(list(batch.items())[:100])
+                        ws.send_binary(json.dumps(dict(guid=str(time.time_ns()),method="sub",
+                            data=dict(mode="full",instrumentKeys=list(batch)))).encode())
+                        keys.update(batch)
+                        self.subscribed.update(batch.values())
+                        with depth.condition:
+                            depth.readers[0]=depth.socket=ws
+                            depth.connected.set()
+                        if len(batch)==100:
+                            continue
+                    try:
+                        raw = ws.recv()
+                    except websocket.WebSocketTimeoutException:
+                        raw = None
+                    if raw==b"" or raw=="":
+                        break
+                    if isinstance(raw,bytes):
+                        before = self.feed.last_packet
+                        self.packet(raw,keys)
+                        if before!=self.feed.last_packet:
+                            last = time.monotonic()
+                            delay = 1
+                    if not clock(9,15)<=self.now().time()<clock(15,30):
+                        last = time.monotonic()
+                    if time.monotonic()-last>15:
+                        raise TimeoutError("Upstox live stream stalled")
+            except Exception as exc:
+                print("[Upstox] connection retry",type(exc).__name__)
+            finally:
+                if ws:
+                    try:
+                        ws.close(timeout=1)
+                    except Exception:
+                        pass
+                depth.disconnect(0)
+                self.prices.clear()
+                self.subscribed.clear()
+            self.reconnects+=1
+            if depth.stop.wait(delay):
+                break
+            delay=min(10,delay*2)

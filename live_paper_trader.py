@@ -232,7 +232,47 @@ class LivePaperTrader:
                     raise RuntimeError("Cannot reconcile option equity")
         return equity
 
+    def connect_upstox(self):
+        from src.data.upstox_primary import UpstoxReader
+        from src.data.real_option_feed import start_discovery
+        from src.nine import tokens
+        paper_only()
+        if self.book!="E" or os.getenv("NFOP_NINE")!="1":
+            raise RuntimeError("Upstox requires unified paper mode")
+        session = bool(os.getenv("NFOP_SESSION"))
+        notify = send_telegram_alert if session else lambda text: None
+        reader = UpstoxReader(notify)
+        depth = MarketDepth(reader,live=True)
+        self.smart_api = reader
+        self.broker = PaperBroker(depth,now=get_ist_now)
+        self.feed = LiveFeed(depth,CANDLE_FILE,get_ist_now)
+        for token in tokens():
+            depth.track_open(token)
+        self._buffer_overnight()
+        reader.start(depth)
+        def warm():
+            reader.directory()
+            self._warm_depth(get_ist_now().date())
+        if session:
+            start_discovery(depth.stop,notify,warm)
+        else:
+            warm()
+        if not depth.connected.wait(25):
+            depth.close()
+            self.broker = None
+            raise RuntimeError("Upstox WebSocket not connected")
+        if session:
+            try:
+                self.feed.preflight(reader,get_ist_now())
+            except Exception as exc:
+                print("[Upstox] Prior history unavailable",type(exc).__name__)
+        print("[PAPER] Upstox primary market data connected")
+        return True
+
     def connect_angel_one(self) -> bool:
+        # Legacy entry point shared by initial startup and the standby lane.
+        if os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX":
+            return self.connect_upstox()
         api_key = os.getenv("ANGEL_API_KEY")
         client_code = os.getenv("ANGEL_CLIENT_CODE")
         pin = os.getenv("ANGEL_PASSWORD") or os.getenv("ANGEL_PIN") or os.getenv("ANGEI_PASSWORD")
@@ -2495,7 +2535,7 @@ class LivePaperTrader:
             self.enable_final_e()
         authenticated = bool(self.broker) or self.connect_angel_one()
         if self.target_strategy == "portfolio" and (not authenticated or not self.broker):
-            raise RuntimeError("Paper portfolio requires authenticated Angel One market data")
+            raise RuntimeError("Paper portfolio requires authenticated market data")
         if not self.receipt:
             retry_pending_alerts()
 

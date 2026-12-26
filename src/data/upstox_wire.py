@@ -20,8 +20,13 @@ def response_type():
             *[(i,k,field.TYPE_DOUBLE) for i,k in enumerate(("open","high","low","close"),2)],
             (6,"vol",field.TYPE_INT64), (7,"ts",field.TYPE_INT64))
     message("Bars", (1,"ohlc",["Candle"]))
-    message("Market", (4,"bars","Bars"))
-    message("Index", (2,"bars","Bars"))
+    message("LTPC", (1,"ltp",field.TYPE_DOUBLE), (2,"ltt",field.TYPE_INT64))
+    message("Quote", (1,"bidQ",field.TYPE_INT64), (2,"bidP",field.TYPE_DOUBLE),
+            (3,"askQ",field.TYPE_INT64), (4,"askP",field.TYPE_DOUBLE))
+    message("Levels", (1,"quotes",["Quote"]))
+    message("Market", (1,"ltpc","LTPC"), (2,"levels","Levels"), (4,"bars","Bars"),
+            (6,"vtt",field.TYPE_INT64), (7,"oi",field.TYPE_DOUBLE))
+    message("Index", (1,"ltpc","LTPC"), (2,"bars","Bars"))
     message("Full", (1,"market","Market"), (2,"index","Index"))
     message("Feed", (2,"full","Full"))
     message("Entry", (1,"key",field.TYPE_STRING), (2,"value","Feed"))

@@ -68,10 +68,13 @@ def _read_or_download(max_age_hours):
         age = time.time() - os.path.getmtime(SCRIP_MASTER_PATH)
         if 0 <= age < min(16, max_age_hours)*3600:
             with open(SCRIP_MASTER_PATH, encoding="utf8") as f:
-                return validate_master(json.load(f))
+                rows = validate_master(json.load(f))
+                if os.getenv("NFOP_DATA_PROVIDER")!="UPSTOX" or rows[0].get("source")=="Upstox NSE":
+                    return rows
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
-    for attempt, url in enumerate(_ENDPOINTS * 2):
+    endpoints = () if os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX" else _ENDPOINTS
+    for attempt, url in enumerate(endpoints * 2):
         if attempt == 2:
             time.sleep(1)
         try:
@@ -126,7 +129,8 @@ def start_discovery(stop, notify, warm=None):
                 except Exception as exc:
                     print("[Contracts] alert failed", type(exc).__name__)
             if _READY.is_set():
-                if _SCRIP_CACHE.get("NIFTY") and _SCRIP_CACHE["NIFTY"][0].get("source")=="Upstox NSE":
+                if (os.getenv("NFOP_DATA_PROVIDER")!="UPSTOX" and _SCRIP_CACHE.get("NIFTY")
+                        and _SCRIP_CACHE["NIFTY"][0].get("source")=="Upstox NSE"):
                     try:
                         notify("🟡 Using verified Upstox NSE contract list · Angel quotes · PAPER")
                     except Exception as exc:

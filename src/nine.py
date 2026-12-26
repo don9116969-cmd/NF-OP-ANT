@@ -144,7 +144,8 @@ class Nine:
         self.engine=Engine(self.state,self.store,self.messages.put,reader,GrowthDepth(trader.broker.depth))
         self.engine.pool=self
         from src.data.upstox_backup import configured
-        self.backup=configured(trader.broker.depth,self.messages.put)
+        self.primary=getattr(trader.broker.depth,"upstox",None)
+        self.backup=None if self.primary else configured(trader.broker.depth,self.messages.put)
         self.engine.feed.backup=self.backup
         from src.data.held_bars import HeldBars
         trader.held_bars=HeldBars(trader.broker.depth.minutes)
