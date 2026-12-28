@@ -76,7 +76,8 @@
     "2026-12-28 10:59",
     "2026-12-28 11:29",
     "2026-12-28 11:59",
-    "2026-12-28 12:29"
+    "2026-12-28 12:29",
+    "2026-12-28 12:59"
   ],
   "alerts": [
     "2026-12-21pm",
@@ -102,10 +103,11 @@
     "2026-12-28 10:59": "no qualified setup",
     "2026-12-28 11:29": "no qualified setup",
     "2026-12-28 11:59": "no qualified setup",
-    "2026-12-28 12:29": "no qualified setup"
+    "2026-12-28 12:29": "no qualified setup",
+    "2026-12-28 12:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-28 12:59 IST \u00b7 WS connected \u00b7 WS reads Nifty 209 / Bank 0 / derivatives 0 \u00b7 repairs 1118 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-28 13:01 IST \u00b7 WS connected \u00b7 WS reads Nifty 212 / Bank 0 / derivatives 0 \u00b7 repairs 1128 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -126,27 +128,27 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 31724,
-    "spot": 446,
-    "option": 33646,
+    "discarded": 32035,
+    "spot": 450,
+    "option": 33940,
     "snap_units": 42,
-    "ohl_drift": 339,
-    "mismatch": 1099,
+    "ohl_drift": 344,
+    "mismatch": 1109,
     "verified": 8,
     "calibrated": 124,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "spot": "12:57",
-      "option": "12:57"
+      "spot": "12:59",
+      "option": "12:59"
     },
     "reconnects": 0,
-    "repairs": 1118,
+    "repairs": 1128,
     "repair_index": 76,
-    "repair_derivative": 1042,
+    "repair_derivative": 1052,
     "history_hits": 1,
     "gap_reads": 1,
-    "ws_99926000": 209,
+    "ws_99926000": 212,
     "full": 0,
     "errors": 0
   },
@@ -221,11 +223,11 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 1180,
+    "reads": 1190,
     "throttles": 0,
     "by_task": {
       "final_e_exit": 52,
-      "F1": 1116,
+      "F1": 1126,
       "warmup": 1,
       "strike_grid": 11
     },
