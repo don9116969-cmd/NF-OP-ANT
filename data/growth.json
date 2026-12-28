@@ -78,7 +78,8 @@
     "2026-12-28 11:59",
     "2026-12-28 12:29",
     "2026-12-28 12:59",
-    "2026-12-28 13:29"
+    "2026-12-28 13:29",
+    "2026-12-28 13:59"
   ],
   "alerts": [
     "2026-12-21pm",
@@ -106,10 +107,11 @@
     "2026-12-28 11:59": "no qualified setup",
     "2026-12-28 12:29": "no qualified setup",
     "2026-12-28 12:59": "no qualified setup",
-    "2026-12-28 13:29": "no qualified setup"
+    "2026-12-28 13:29": "no qualified setup",
+    "2026-12-28 13:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-28 13:59 IST \u00b7 WS connected \u00b7 WS reads Nifty 45 / Bank 0 / derivatives 0 \u00b7 repairs 266 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-28 14:01 IST \u00b7 WS connected \u00b7 WS reads Nifty 45 / Bank 0 / derivatives 0 \u00b7 repairs 286 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -126,29 +128,30 @@
     "2026-12-23 10:29": "HistoryThrottle \u00b7 spot",
     "2026-12-24 09:29": "HistoryThrottle \u00b7 spot",
     "2026-12-24 09:59": "HistoryThrottle \u00b7 spot",
-    "2026-12-24 10:59": "HistoryThrottle \u00b7 spot"
+    "2026-12-24 10:59": "HistoryThrottle \u00b7 spot",
+    "2026-12-28 13:59": "ValueError \u00b7 spot"
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 9139,
-    "option": 9274,
-    "spot": 120,
-    "snap_units": 106,
-    "mismatch": 258,
+    "discarded": 9439,
+    "option": 9590,
+    "spot": 124,
+    "snap_units": 107,
+    "mismatch": 279,
     "verified": 3,
-    "ohl_drift": 47,
-    "calibrated": 106,
+    "ohl_drift": 52,
+    "calibrated": 107,
     "spot_ready": false,
     "bank_ready": true,
     "last": {
-      "option": "13:57",
-      "spot": "13:57"
+      "option": "13:59",
+      "spot": "13:59"
     },
     "reconnects": 0,
-    "repairs": 266,
-    "repair_index": 28,
+    "repairs": 286,
+    "repair_index": 40,
     "gap_reads": 3,
-    "repair_derivative": 238,
+    "repair_derivative": 246,
     "ws_99926000": 45,
     "full": 0,
     "errors": 0
@@ -231,11 +234,12 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 265,
+    "reads": 286,
     "throttles": 0,
     "by_task": {
-      "F1": 263,
-      "warmup": 2
+      "F1": 280,
+      "warmup": 2,
+      "growth_scan": 4
     },
     "throttled_by_task": {}
   }
