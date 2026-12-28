@@ -20,9 +20,9 @@
         "state": "stop",
         "peak": 0.04097363083164285,
         "mae": -0.08235294117647052,
-        "bars": 19,
+        "bars": 20,
         "pending": "",
-        "last": "2026-12-28 15:28",
+        "last": "2026-12-28 15:29",
         "dip": 0,
         "recovered": false,
         "token": "59937",
@@ -30,8 +30,8 @@
         "fill": "2026-12-28T15:10:31.681000",
         "source": "WS",
         "reference": 357.8,
-        "mark": 352.55,
-        "asof": "2026-12-28 15:29:00.689000",
+        "mark": 348.25,
+        "asof": "2026-12-28 15:29:59.678000",
         "first_high": 374.95,
         "first_low": 368.4,
         "first_close": 372.8,
@@ -155,7 +155,7 @@
     "2026-12-28 15:14": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-28 15:29 IST \u00b7 WS connected \u00b7 WS reads Nifty 113 / Bank 7 / derivatives 7 \u00b7 repairs 826 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-28 15:30 IST \u00b7 WS connected \u00b7 WS reads Nifty 114 / Bank 7 / derivatives 7 \u00b7 repairs 832 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -178,26 +178,26 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 22461,
-    "option": 24032,
-    "spot": 300,
+    "discarded": 22605,
+    "option": 24205,
+    "spot": 302,
     "snap_units": 111,
-    "mismatch": 788,
-    "verified": 29,
+    "mismatch": 793,
+    "verified": 30,
     "ohl_drift": 231,
     "calibrated": 109,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "15:27",
-      "spot": "15:27"
+      "option": "15:28",
+      "spot": "15:28"
     },
     "reconnects": 0,
-    "repairs": 826,
+    "repairs": 832,
     "repair_index": 125,
     "gap_reads": 3,
-    "repair_derivative": 701,
-    "ws_99926000": 113,
+    "repair_derivative": 707,
+    "ws_99926000": 114,
     "ws_99926009": 7,
     "ws_nfo": 7,
     "full": 0,
@@ -281,15 +281,15 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 837,
+    "reads": 843,
     "throttles": 0,
     "by_task": {
-      "F1": 780,
+      "F1": 785,
       "warmup": 15,
       "growth_scan": 18,
       "strike_grid": 5,
       "final_e_exit": 8,
-      "growth_exit": 11
+      "growth_exit": 12
     },
     "throttled_by_task": {}
   }
