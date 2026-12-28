@@ -42,7 +42,7 @@ def _bars(spot, minutes):
 
 
 def step_hybrid_f1(df_fut_1m, active_pos, last_1m_ts, last_15m_ts, now_dt,
-                   contract, df_spot_1m, equity, live_ltp=None, allow_entries=True):
+                   contract, df_spot_1m, equity, live_ltp=None, allow_entries=True, live_exit=None):
     """At each 5m open, process the preceding closed spot bar, then fill on futures.
 
     last_1m_bar records the last processed opening minute. The next session's
@@ -118,11 +118,15 @@ def step_hybrid_f1(df_fut_1m, active_pos, last_1m_ts, last_15m_ts, now_dt,
             last_15m_ts = sig_ts.to_pydatetime()
         dt = ts.to_pydatetime()
         sizing_equity = equity
+        expired = live_exit is not None and (pd.Timestamp(now_dt)-ts).total_seconds()>=60
+        if expired and signal:
+            print("[F1] Late entry suppressed", dt)
+        can_enter = allow_entries and not expired
         if pos:
             side = 1 if pos["direction"] == "LONG" else -1
             hit = bar.low <= pos["sl_p"] if side == 1 else bar.high >= pos["sl_p"]
             if hit or signal == -side:
-                if signal and allow_entries:
+                if signal and can_enter:
                     # Reversal size is decided at the signal close, before the next fill.
                     mark_ts = prev + pd.Timedelta(minutes=4)
                     if mark_ts not in fut.index or not math.isfinite(fut.at[mark_ts, "close"]):
@@ -130,7 +134,11 @@ def step_hybrid_f1(df_fut_1m, active_pos, last_1m_ts, last_15m_ts, now_dt,
                     move = side * (float(fut.at[mark_ts, "close"]) - pos["entry_p"])
                     sizing_equity += move * pos["lot_size"] * pos["lots"]
                 reason = pos["stop_stage"] + " spot SL" if hit else "Reversal Signal"
-                trade = _build_closed_trade_record(pos, raw, dt, reason, pos["lot_size"], pos["lots"], slip)
+                exit_raw,exit_at = raw,dt
+                if expired:
+                    exit_raw,exit_at = live_exit(pos)
+                    reason += " (delayed from "+dt.isoformat()+")"
+                trade = _build_closed_trade_record(pos, exit_raw, exit_at, reason, pos["lot_size"], pos["lots"], slip)
                 equity = round(equity + trade["net_pnl"], 2)
                 closed.append(trade)
                 pos = None
@@ -140,7 +148,7 @@ def step_hybrid_f1(df_fut_1m, active_pos, last_1m_ts, last_15m_ts, now_dt,
                 pos["peak_pts"] = max(pos["peak_pts"], peak)
                 if ready:
                     tighten_stop(pos)
-        if signal and not pos and allow_entries:
+        if signal and not pos and can_enter:
             lots = max(1, math.floor(sizing_equity / config.F1_EQUITY_PER_LOT))
             # A reversal can realize a gap loss after the signal-close sizing mark.
             # Keep the exit and advance the cursor even if the new leg is unaffordable.

@@ -461,6 +461,10 @@ class FeedMonitor:
                             lines.extend(opening_evidence(s,nine.futures.trader.first_boundary))
                         if getattr(nine,"primary",None):
                             lines.append(f"🛰 Upstox primary · {nine.primary.books} books · {nine.primary.reconnects} reconnects")
+                            standby=getattr(nine.primary,"reserve",None)
+                            if standby:
+                                mode="active" if standby.active else "authenticated" if standby.ready.is_set() else "unconfirmed"
+                                lines.append(f"Angel One {mode} · {standby.reads} history reads")
                         if getattr(nine,"backup",None):
                             lines.append(nine.backup.status())
                         lines.append("📡 "+detail[1:].replace("_"," "))

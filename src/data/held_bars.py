@@ -21,6 +21,7 @@ class HeldBars:
         self.checked = {}
         self.version = 0
         self.next_oi = {}
+        self.opening = {}
 
     def bounds(self, pos, now):
         first = now.replace(hour=9, minute=15, second=0, microsecond=0)
@@ -74,6 +75,18 @@ class HeldBars:
         token = str(pos["contract"]["token"])
         lot = int(pos["lot_size"])
         missing = 0
+        first=now.replace(hour=9,minute=15,second=0,microsecond=0)
+        if (now>=first+MIN and pd.Timestamp(pos["entry_time"]).date()<now.date()
+                and (token,first) not in self.opening):
+            # A sampled WS minute can miss the first print even when marked valid.
+            raw=download(token,first,first,"NFO",monotonic()+2.5)
+            if first in raw and raw[first][4]>0:
+                o,h,l,c,_=raw[first]
+                if 0<l<=min(o,c)<=max(o,c)<=h:
+                    self.opening[token,first]=(first,o,l,h)
+                    print("[Held] Verified opening range", token, first, o,l,h)
+            else:
+                missing+=1
         # A failed prior session request must not starve live gap repair.
         for start,end in reversed(list(self.bounds(pos,now))):
             missing += self.repair_span(token,lot,start,end,download,fetch_oi)

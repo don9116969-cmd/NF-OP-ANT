@@ -212,6 +212,47 @@ jobs:
                   trader.broker.depth.close()
           PY
 
+      - name: Check Angel One standby
+        if: ${{ !cancelled() && inputs.verify_only }}
+        continue-on-error: true
+        env:
+          TRADING_MODE: PAPER
+          ALLOW_REAL_ORDERS: '0'
+          NFOP_ANGEL_BACKUP: '1'
+          ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+          ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
+          ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD || secrets.ANGEI_PASSWORD }}
+          ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+        run: |
+          python - <<'PY'
+          from contextlib import closing
+          from datetime import timedelta, time
+          from types import SimpleNamespace
+          import websocket
+          from src.data.angel_reserve import AngelReserve
+          from src.data.paper_depth import ist_now
+          from src.utils.market_calendar import is_trading_day
+          now=ist_now()
+          day=now.date()
+          if now.time()<time(15,35):
+              day-=timedelta(days=1)
+          while not is_trading_day(day):
+              day-=timedelta(days=1)
+          try:
+              r=AngelReserve(SimpleNamespace(now=ist_now))
+              r.login()
+              params=dict(exchange="NSE",symboltoken="99926000",interval="ONE_MINUTE",
+                          fromdate=f"{day} 09:15",todate=f"{day} 15:29")
+              assert len(r.candles(params)["data"])==375
+              print("Angel standby history verified",day)
+              with closing(websocket.create_connection("wss://smartapisocket.angelone.in/smart-stream",
+                                                       header=r.headers,timeout=8)):
+                  print("Angel standby socket opened")
+          except Exception as exc:
+              print("Angel standby unavailable",type(exc).__name__)
+              raise SystemExit(1)
+          PY
+
       - name: Run Nifty Trading Bot
         id: bot
         if: inputs.verify_only != true
@@ -221,6 +262,11 @@ jobs:
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
           TRADING_MODE: PAPER
           ALLOW_REAL_ORDERS: '0'
+          NFOP_ANGEL_BACKUP: '1'
+          ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+          ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
+          ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD || secrets.ANGEI_PASSWORD }}
+          ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
           PAPER_LANE: ${{ needs.route.outputs.lane }}
           NFOP_DATA_PROVIDER: UPSTOX
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

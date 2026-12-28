@@ -370,6 +370,18 @@ class MarketDepth:
                                     with self.condition:
                                         if not self.accept_packet(token,lane,stamp,data):
                                             continue
+                                        reader=getattr(self,"upstox",None)
+                                        if reader and reader.reserve and reader.reserve.active:
+                                            ts=local.replace(tzinfo=None)
+                                            minute=ts.replace(second=0,microsecond=0)
+                                            if (token==SPOT or token in self.priority) and (ts-minute).total_seconds()<=5:
+                                                price=struct.unpack_from("<q",data,43)[0]/100
+                                                trade=ts
+                                                if token!=SPOT:
+                                                    raw=struct.unpack_from("<q",data,123)[0]
+                                                    trade=datetime.fromtimestamp(raw/1000 if raw>10**11 else raw,IST).replace(tzinfo=None)
+                                                if price>0 and minute<=trade<=ts and reader.opens.get(token,(None,))[0]!=minute:
+                                                    reader.opens[token]=(minute,price)
                                         if self.growth_minutes:
                                             self.growth_minutes.packet(data,now,IST)
                                             if token=="99926009":continue

@@ -117,6 +117,22 @@ class HeldTests(unittest.TestCase):
         self.assertIn("pending_exit",self.pos)
         trader._finish_portfolio_exit.assert_not_called()
 
+    def test_opening_stop_does_not_fill_at_historical_low(self):
+        from live_paper_trader import LivePaperTrader
+        trader=LivePaperTrader.__new__(LivePaperTrader)
+        trader.held_bars=self.cache
+        trader.buffered_from={}
+        trader.health_monitor=trader.nine=None
+        trader.save_active_positions=Mock()
+        trader.broker=Mock()
+        trader.broker.execute.return_value=None
+        first=FIRST.replace(minute=15)
+        self.cache.opening["63990",first]=(first,60.30,60.30,95.65)
+        self.pos.update(sl_p=66.54,deadline="2026-12-24T15:15:00")
+        trader._check_depth_exit("p3",self.pos,first+MIN)
+        self.assertEqual(self.pos["pending_exit"]["reason"],"SL Hit")
+        trader.broker.execute.assert_called_once_with(self.pos,"SELL",None)
+
     def test_wide_opening_bar_needs_verified_oi(self):
         self.pos["last_checked_ts"]="2026-12-21 15:28:00"
         t=FIRST.replace(minute=15)

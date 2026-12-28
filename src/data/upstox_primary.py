@@ -18,6 +18,13 @@ def history_reader():
     if os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX":
         reader = UpstoxReader(lambda _:None)
         reader.directory()
+        if os.getenv("NFOP_ANGEL_BACKUP")=="1":
+            from .angel_reserve import AngelReserve
+            reader.reserve=AngelReserve(reader)
+            try:
+                reader.reserve.login()
+            except Exception as exc:
+                print("[Reserve] History standby unavailable",type(exc).__name__)
         return reader
     import pyotp
     from .smartapi_client import SmartConnect
@@ -43,6 +50,9 @@ class UpstoxReader:
         self.lock = threading.Lock()
         self.prices = {}
         self.stamps = {}
+        self.opens = {}
+        self.opening_bar = {}
+        self.reserve = None
         self.symbols = {}
         self.depth = None
         self.subscribed = set()
@@ -68,7 +78,15 @@ class UpstoxReader:
     def directory(self):
         from .real_option_feed import ensure_scrip_master, ensure_futures_scrip_master
         rows = ensure_scrip_master(name="NIFTY")+ensure_scrip_master(name="BANKNIFTY")+ensure_futures_scrip_master()
-        self.register([r for r in rows if datetime.strptime(r["expiry"],"%d%b%Y").date()>=self.now().date()])
+        current = [r for r in rows if datetime.strptime(r["expiry"],"%d%b%Y").date()>=self.now().date()]
+        self.register(current)
+        # Warm both legs before expiry. A flat account can still enter F1 today.
+        if self.depth is not None:
+            for r in [r for r in current if r["instrumenttype"]=="FUTIDX"][:2]:
+                self.depth.watch_priority(r["token"])
+                if self.depth.growth_minutes:
+                    with self.depth.growth_minutes.lock:
+                        self.depth.growth_minutes.lots[str(r["token"])]=int(r["lotsize"])
 
     def _rows(self, params):
         token = str(params["symboltoken"])
@@ -109,7 +127,8 @@ class UpstoxReader:
                 for day,group in groups.items():
                     rows.update(parse(group,day,lot,index,boundary))
                 # Allow immediate retry when the last completed minute hasn't arrived.
-                if rows and (end.date()<today or min(end,boundary-MIN) in rows):
+                if rows and (end.date()<today or (min(end,boundary-MIN) in rows and
+                        (not index or len(rows)>=min(375,max(0,(min(end,boundary-MIN)-now.replace(hour=9,minute=15,second=0,microsecond=0))//MIN+1))))):
                     with self.lock:
                         self.cache[cache_key] = rows
                         if len(self.cache)>128:
@@ -118,13 +137,43 @@ class UpstoxReader:
         return [(t.replace(tzinfo=IST).isoformat(),r) for t,r in sorted(result.items())]
 
     def getCandleData(self, params):
-        return dict(status=True,data=[[t,*r[:5]] for t,r in self._rows(params)])
+        try:
+            rows=self._rows(params)
+        except Exception:
+            if not self.reserve or not self.reserve.ready.is_set():
+                raise
+            return self.reserve.candles(params)
+        if self.reserve and self.reserve.ready.is_set():
+            end=datetime.fromisoformat(params["todate"])
+            if (end<self.now().replace(second=0,microsecond=0) and clock(9,15)<=end.time()<clock(15,30)
+                    and (not rows or rows[-1][0][:16]!=end.isoformat()[:16] or
+                         (params["exchange"]=="NSE" and params["fromdate"][:10]==params["todate"][:10]
+                          and len(rows)<(end-datetime.fromisoformat(params["fromdate"]))//MIN+1))):
+                try:
+                    alt=self.reserve.candles(params)
+                except Exception:
+                    alt={"data":[]}
+                if (alt["data"] and len(alt["data"])>=len(rows)
+                        and alt["data"][-1][0][:16]==end.isoformat()[:16]):
+                    return alt
+        return dict(status=True,data=[[t,*r[:5]] for t,r in rows])
 
     def getOIData(self, params):
-        return dict(status=True,data=[dict(time=t,oi=r[5]) for t,r in self._rows(params)])
+        try:
+            return dict(status=True,data=[dict(time=t,oi=r[5]) for t,r in self._rows(params)])
+        except Exception:
+            if self.reserve and self.reserve.ready.is_set():
+                return self.reserve.candles(params,oi=True)
+            raise
 
     def ltpData(self, exchange, symbol, token):
         token = str(token)
+        if self.reserve and self.reserve.active and exchange=="NFO" and self.symbols.get(token)==symbol:
+            with self.depth.condition:
+                sample=self.depth.trades.get(token)
+            if sample and self.depth.connected.is_set() and 0<=(self.now()-sample[2]).total_seconds()<=3:
+                return dict(status=True,data=dict(ltp=sample[1]))
+            return dict(status=False)
         if exchange=="NFO" and self.symbols.get(token)!=symbol:
             return dict(status=False)
         item = self.prices.get(token)
@@ -170,6 +219,19 @@ class UpstoxReader:
             return False
         if token in self.prices and trade < self.prices[token][0]:
             return False
+        # Keep only an actual first print, independent of the volume calibration
+        # used for completed bars. Never turn a late reconnect into an open.
+        minute = stamp.replace(second=0,microsecond=0)
+        if (trade>=minute and (stamp-minute).total_seconds()<=5 and
+                token in (INDEX.keys() | depth.priority) and
+                self.opens.get(token,(None,))[0]!=minute):
+            self.opens[token]=(minute,price)
+        if not index and token in depth.transfer and minute.time()==clock(9,15):
+            for bar in source.bars.ohlc:
+                if (bar.interval in ("1d","I1") and bar.vol>0 and
+                        datetime.fromtimestamp(bar.ts/1000,IST).date()==stamp.date()
+                        and 0<bar.low<=bar.open<=bar.high and math.isfinite(bar.high)):
+                    self.opening_bar[token]=(minute,bar.open,bar.low,bar.high)
         self.stamps[token] = stamp
         self.prices[token] = (trade,price)
         if token!="99926009":
@@ -200,6 +262,8 @@ class UpstoxReader:
                 depth.boundaries[token]=(old,sample)
             depth.trades[token]=sample
             depth.latest[token]=book
+            if token in depth.transfer and minute.time()==clock(9,15) and (not prev or prev.timestamp<minute):
+                print("[Held] First book",token,stamp,"bid",bids[0],"ask",asks[0])
             if token in depth.transfer:
                 depth.transfer[token].append((stamp,bids[0][0]))
             self.books+=1
@@ -208,6 +272,10 @@ class UpstoxReader:
 
     def start(self, depth):
         self.depth = self.feed.depth = depth
+        if os.getenv("NFOP_ANGEL_BACKUP")=="1":
+            from .angel_reserve import AngelReserve
+            self.reserve=AngelReserve(self)
+            self.reserve.start()
         depth.upstox = self
         if depth.growth_minutes:
             with depth.growth_minutes.lock:
@@ -225,7 +293,17 @@ class UpstoxReader:
         import websocket
         delay = 1
         depth = self.depth
-        while not depth.stop.is_set() and not self.feed.invalid:
+        failures=0
+        while not depth.stop.is_set():
+            if self.reserve and (self.feed.invalid or failures>=2):
+                if self.reserve.ready.wait(5 if self.feed.invalid else .1):
+                    if not depth.stop.is_set():
+                        self.reserve.take_over()
+                    return
+            if self.feed.invalid:
+                if not self.reserve:
+                    return
+                continue
             ws = None
             try:
                 ws = self.feed.socket()
@@ -268,6 +346,7 @@ class UpstoxReader:
                         if self.books!=count:
                             last_book=time.monotonic()
                         if before!=self.feed.last_packet:
+                            failures=0
                             last = time.monotonic()
                             delay = 1
                     if not clock(9,15)<=self.now().time()<clock(15,30):
@@ -286,8 +365,10 @@ class UpstoxReader:
                         pass
                 depth.disconnect(0)
                 self.stamps.clear()
+                self.opens.clear()
                 self.prices.clear()
                 self.subscribed.clear()
+            failures+=1
             self.reconnects+=1
             if depth.stop.wait(delay):
                 break

@@ -367,7 +367,10 @@ class Hybrid:
             now_dt=ist_now,
             contract=contract,
             live_ltp=live_ltp,
-            allow_entries=not paused() and not getattr(self, "entries_blocked", False),
+            allow_entries=not paused() and not getattr(self, "entries_blocked", False)
+                and not (str(contract.get("expiry_date"))[:10]==str(today_date)
+                         and ist_now.time()>=dtime.fromisoformat(config.F1_ROLLOVER_TIME)),
+            live_exit=getattr(self,"late_exit",None),
         )
 
         if os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX":
@@ -486,6 +489,8 @@ class Hybrid:
                     next_c = None if exit_only else get_active_futures_contract(today_date, "NIFTY", exclude_expiry_today=True)
                 except DiscoveryPending:
                     next_c, exit_only = None, True
+                if not next_c and os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX":
+                    exit_only=True
                 if exit_only or (next_c and next_c["symbol"] != pos_contract.get("symbol")):
                     old_raw = None
                     if self.smart_api and pos_contract.get("token"):
@@ -504,6 +509,10 @@ class Hybrid:
                         except Exception:
                             pass
 
+                    if old_raw is not None and new_raw is None and not exit_only and os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX":
+                        # Never hold an expiring position for lack of a replacement quote.
+                        exit_only=True
+                        print("[F1] No fresh next contract quote, exit only")
                     if old_raw is None or (not exit_only and new_raw is None):
                         print("[WARN] F1 rollover pending quotes for both contracts")
                         return
@@ -634,6 +643,20 @@ class Futures:
         self.delay_since = None
         self.tape = None
 
+    def late_exit(self, pos):
+        from src.paper_execution import sweep
+        now=ist_now()
+        depth=self.tape.depth.depth
+        quote=depth.snapshot(str(pos["contract"]["token"]),now-timedelta(seconds=2),fallback=False)
+        if not quote:
+            raise ConnectionError("F1 delayed exit requires a fresh book")
+        quote.validate(now)
+        levels=quote.bids if pos["direction"]=="LONG" else quote.asks
+        price,_=sweep(levels,int(pos["lot_size"])*int(pos["lots"]))
+        if not price:
+            raise ConnectionError("F1 insufficient depth")
+        return price,now
+
     @purpose("F1",0)
     def cycle(self,day):
         api = self.trader.smart_api
@@ -644,6 +667,12 @@ class Futures:
                 raise ConnectionError("missing F1 candles")
             now = ist_now()
             cutoff = now.replace(hour=15,minute=25,second=59)
+            if os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX" and self.tape:
+                self.trader.late_exit = self.late_exit
+                cutoff = now
+                if now.time()>=dtime(15,30):
+                    raise ConnectionError("F1 closed session")
+                self.tape.f1_token=str(contract["token"])
             self.trader.entries_blocked = bool(self.store.failed or getattr(self.store,"history_block",False))
             self.trader.process_live_futures_f1(fut,day,min(now,cutoff),contract=contract,df_spot_1m=spot)
             current = snapshot(self.trader)

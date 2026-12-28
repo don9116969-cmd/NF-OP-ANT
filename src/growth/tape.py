@@ -186,6 +186,15 @@ class Tape:
         if key in self.boundary_cache:
             return self.boundary_cache[key]
         live = self.stream.current_bar(token,end) if end==current else None
+        owner = getattr(self.depth,"depth",None)
+        reader = getattr(owner,"upstox",None)
+        if isinstance(getattr(reader,"opens",None),dict) and end==current:
+            # Volume rejection invalidates completed OHLCV, not an observed
+            # first trade. Leave the forming fields empty until overlap repair.
+            observed = reader.opens.get(token)
+            if not observed or observed[0]!=end or not owner.connected.is_set():
+                raise ConnectionError("F1 awaiting verified opening print")
+            live = (observed[1],None,None,None,None)
         # Keep a holiday/weekend out of the live opening request. A missing
         # opening print may need retries, but the sealed close does not.
         from src.utils.market_calendar import get_next_trading_day
@@ -209,7 +218,7 @@ class Tape:
         # for a forming candle when a valid current snapshot is available.
         if live and left<=end and left.date()==end.date():
             rows = self.read(token,left,end-MIN,exchange,deadline=deadline) if left<end else {}
-            rows = {**rows,end:(*live[:4],float(live[4])/self.lots.get(token,1))}
+            rows = {**rows,end:live if live[4] is None else (*live[:4],float(live[4])/self.lots.get(token,1))}
         else:
             rows = self.read(token,left,end,exchange,deadline=deadline,partial=end>=current)
         rows = {**prior,**rows}

@@ -1545,7 +1545,8 @@ class LivePaperTrader:
         run_f1 = config.F1_ENABLED and self.target_strategy in ["all", "futures", "f1"]
         if isinstance(self.feed,LiveFeed):
             if get_ist_now().time() >= dtime(15,30):
-                for attempt in range(3):
+                for wait in (0,3,7,12,20,30):
+                    time.sleep(wait)
                     try:
                         report = self.feed.audit(self.smart_api,get_ist_now())
                         report["options"] = self.feed.option_audit(self.smart_api,get_ist_now())
@@ -1555,9 +1556,8 @@ class LivePaperTrader:
                         break
                     except Exception as exc:
                         print("[WS AUDIT]", type(exc).__name__)
-                        if attempt == 2 and self.health_monitor:
+                        if wait == 30 and self.health_monitor:
                             self.health_monitor.warn("Spot history audit incomplete. Check next-session readiness.")
-                        time.sleep(3)
         elif self.smart_api:
             try:
                 print("[EOD] Syncing final candles from Angel One before audit...")
@@ -1971,6 +1971,18 @@ class LivePaperTrader:
         if pos.get("closed_record"):
             self._finish_portfolio_exit(slot, pos, pos["closed_record"])
             return True
+        if not pos.get("pending_exit") and pd.Timestamp(pos["entry_time"]).date()<now.date():
+            token=str(pos["contract"]["token"])
+            first=now.replace(hour=9,minute=15,second=0,microsecond=0)
+            held=getattr(self,"held_bars",None)
+            bar=getattr(held,"opening",{}).get((token,first))
+            if not bar:
+                bar=getattr(getattr(self.broker.depth,"upstox",None),"opening_bar",{}).get(token)
+            if (isinstance(bar,tuple) and len(bar)==4 and bar[0]==first
+                    and 0<bar[2]<=pos["sl_p"] and self.note_bid(pos,now,bar[2])):
+                # Record the low as evidence only. Execution still needs a new full book.
+                pos["pending_exit"].update(reference=None,candle=first.isoformat(),opening_low=bar[2])
+                self.save_active_positions()
         if pos.get("protect_p3") and not pos.get("pending_exit"):
             minute = now.isoformat(timespec="minutes")
             if minute != pos.get("protect_minute"):
