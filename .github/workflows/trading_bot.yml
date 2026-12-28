@@ -164,13 +164,19 @@ jobs:
               from datetime import timedelta
               reader = trader.smart_api
               assert isinstance(reader,UpstoxReader) and nine.primary is reader and nine.backup is None
-              held = {str(row["token"]) for row in saved_contracts()}
+              from src.data.upstox_primary import held_contracts
+              held = {str(row["token"]) for row in held_contracts()}
+              import time
+              until=time.monotonic()+12
+              while not held.issubset(reader.subscribed) and time.monotonic()<until:
+                  time.sleep(.2)
               assert held.issubset(reader.subscribed)
               print("Saved exit subscriptions verified")
               # Query real completed candles through the same adapter used in production.
               day = ist_now().date()
               from src.utils.market_calendar import is_trading_day
-              day -= timedelta(days=1)
+              if ist_now().strftime("%H:%M")<"15:35":
+                  day -= timedelta(days=1)
               while not is_trading_day(day):
                   day -= timedelta(days=1)
               for token in ["99926000","99926009",*sorted(held)]:
@@ -180,8 +186,8 @@ jobs:
                   print("Upstox minute records",token,day,len(candles))
                   if token not in held:
                       assert len(candles)>=370
-                  elif candles:
-                      assert len(reader.getOIData(params)["data"])==len(candles)
+                  else:
+                      assert candles and len(reader.getOIData(params)["data"])==len(candles)
               for token,days in [("99926000",25),("99926009",8)]:
                   prefix=reader.getCandleData(dict(exchange="NSE",symboltoken=token,interval="ONE_MINUTE",
                       fromdate=f"{day-timedelta(days=days)} 09:15",todate=f"{day} 15:29"))["data"]

@@ -35,6 +35,32 @@ def history_reader():
     return api
 
 
+def held_contracts():
+    """Bootstrap open growth options independently of directory availability."""
+    from pathlib import Path
+    held={str(r["token"]):r for r in saved_contracts()}
+    path=Path("data/growth.json")
+    if path.exists():
+        state=json.loads(path.read_text(encoding="utf-8-sig"))
+        for pos in state["growth"]["positions"].values():
+            if not pos:
+                continue
+            token=str(pos["token"])
+            symbol=pos["symbol"]
+            name="BANKNIFTY" if symbol.startswith("BANKNIFTY") else "NIFTY"
+            expiry=datetime.fromisoformat(pos["expiry"]).strftime("%d%b%Y").upper()
+            strike=int(pos["strike"])
+            if (pos["side"] not in ("CE","PE") or strike!=float(pos["strike"]) or
+                    symbol!=name+expiry[:-4]+expiry[-2:]+str(strike)+pos["side"]):
+                raise ValueError("Invalid growth contract")
+            row=dict(token=token,symbol=symbol,name=name,expiry=expiry,lotsize=int(pos["lot"]),
+                     strike=strike*100,exch_seg="NFO",instrumenttype="OPTIDX")
+            if token in held and (held[token]["symbol"]!=symbol or int(held[token]["lotsize"])!=row["lotsize"]):
+                raise ValueError("Conflicting held contract")
+            held[token]=row
+    return list(held.values())
+
+
 class UpstoxReader:
     """No order methods. Translate the existing reader interface at the data boundary."""
 
@@ -58,7 +84,7 @@ class UpstoxReader:
         self.subscribed = set()
         self.books = 0
         self.reconnects = 0
-        self.register(saved_contracts())
+        self.register(held_contracts())
 
     def register(self, rows):
         symbols, mapping = {}, {}
