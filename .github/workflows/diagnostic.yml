@@ -1,0 +1,33 @@
+name: Broker network audit
+on:
+  push:
+    branches: [diagnostic/angel-20261228]
+permissions: {}
+jobs:
+  reachability:
+    strategy:
+      matrix:
+        host: [ubuntu-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 3
+    env:
+      TRADING_MODE: PAPER
+      ALLOW_REAL_ORDERS: '0'
+    steps:
+      - name: Verify reachability without credentials
+        shell: python
+        run: |
+          import socket,time,http.client
+          for host,path in [('apiconnect.angelone.in','/rest/auth/angelbroking/user/v1/loginByPassword'),('margincalculator.angelone.in','/OpenAPI_File/files/OpenAPIScripMaster.json'),('api.upstox.com','/'),('apiconnect.angelone.in','/rest/secure/angelbroking/user/v1/getProfile')]:
+              t=time.monotonic()
+              c=http.client.HTTPSConnection(host,timeout=8)
+              try:
+                  print("CHECK",host,"DNS",len(socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)))
+                  c.connect()
+                  print("CHECK",host,"connected",round(time.monotonic()-t,2))
+                  c.request("HEAD",path)
+                  print("CHECK",host,"HTTP",c.getresponse().status)
+              except Exception as e:
+                  print("CHECK",host,type(e).__name__,round(time.monotonic()-t,2))
+              finally: c.close()
+
