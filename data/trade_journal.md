@@ -1,13 +1,14 @@
 # 📈 Live Options + Futures Trading Journal & Paper Execution Log
 
-*Last Updated: 2026-12-28 12:19:06 IST*
+*Last Updated: 2026-12-28 15:00:10 IST*
 
 ---
 
 ## 🟢 Live Active Open Positions (In-Flight)
 
-> No open positions recorded.
-> See the session audit for scanner coverage.
+| Strategy | Side | Strike / Contract | Entry Time | Entry Price | Target / Exit Rule | Stop Loss | Capital / Margin | Status |
+|:---|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Portfolio P3: Nifty Daily IBS Swing** | `CE` | 25650 | 2026-12-28 15:00:09.388975 | ₹78.15 | ₹136.76 | ₹59.39 | ₹5,079.75 | `🟢 ACTIVE / IN-PROGRESS` |
 
 ---
 
@@ -24,10 +25,10 @@
 ## ⚡ Futures F1: Nifty 15M SMA 10/30 Trend (Dedicated ₹3,50,000 Pool · Overnight ON)
 
 - **Starting Futures Pool**: INR 350,000.00 (1 Lot Margin ~INR 165,000)
-- **Total Closed Futures Trades**: 7
-- **Win Rate**: 42.9% (3 Wins / 4 Losses)
-- **Net Realized Futures PnL**: **INR -1,742.45**
-- **Current Futures Balance**: **INR +348,257.55** (-0.5% Return)
+- **Total Closed Futures Trades**: 8
+- **Win Rate**: 37.5% (3 Wins / 5 Losses)
+- **Net Realized Futures PnL**: **INR -4,602.07**
+- **Current Futures Balance**: **INR +345,397.93** (-1.3% Return)
 
 | Entry | Exit | Dir | Contract | Entry P | Exit P | ATR SL | Charges | Net PnL | Exit Reason |
 |:---|:---|:---:|:---|---:|---:|---:|---:|---:|:---|
@@ -38,6 +39,7 @@
 | 2026-12-17 14:15:00 | 2026-12-18 09:20:00 | LONG | NIFTY29DEC26FUT | ₹25,735.00 | ₹25,648.10 | ₹25,567.79 | ₹993.04 | **-₹6,641.54** | ATR spot SL |
 | 2026-12-21 10:30:00 | 2026-12-23 12:45:00 | SHORT | NIFTY29DEC26FUT | ₹25,627.60 | ₹25,487.10 | ₹25,532.80 | ₹991.64 | **+₹8,140.86** | Reversal Signal |
 | 2026-12-23 12:45:00 | 2026-12-24 10:20:00 | LONG | NIFTY29DEC26FUT | ₹25,487.10 | ₹25,369.00 | ₹25,347.97 | ₹982.84 | **-₹8,659.34** | ATR spot SL |
+| 2026-12-24 11:00:00 | 2026-12-28 12:00:00 | SHORT | NIFTY29DEC26FUT | ₹25,329.10 | ₹25,358.00 | ₹25,379.70 | ₹981.12 | **-₹2,859.62** | Reversal Signal |
 
 ---
 
