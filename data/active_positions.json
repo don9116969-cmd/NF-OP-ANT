@@ -31,7 +31,7 @@
     "hold_days_elapsed": 0,
     "entry_time": "2026-12-28 12:15:18.771406",
     "signal_time": "12:14:00",
-    "last_checked_ts": "2026-12-28 12:15:18.771406",
+    "last_checked_ts": "2026-12-28 12:16:00",
     "entry_bar_evaluated": true,
     "feed": "PAPER Upstox NFO depth WS",
     "book": "E",
@@ -113,6 +113,7 @@
     "model_time": "2026-12-28 12:15:00",
     "reserve": 6381.05,
     "deadline": "2026-12-28T15:15:00",
-    "entry_alert_accepted": true
+    "entry_alert_accepted": true,
+    "last_session_day": "2026-12-28"
   }
 }
