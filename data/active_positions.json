@@ -28,10 +28,10 @@
     "peak_p": 87.55,
     "max_hold_mins": null,
     "max_hold_days": 3,
-    "hold_days_elapsed": 0,
-    "entry_time": "2026-12-24 15:00:33.693455",
+    "hold_days_elapsed": 1,
+    "entry_time": "2026-12-24T15:00:33.693455",
     "signal_time": "14:59:00",
-    "last_checked_ts": "2026-12-24 15:28:00",
+    "last_checked_ts": "2026-12-28 09:15:00",
     "entry_bar_evaluated": true,
     "feed": "PAPER NFO depth WS",
     "protect_p3": false,
@@ -115,6 +115,6 @@
     "reserve": 5740.51,
     "deadline": "2026-12-30T15:15:00",
     "entry_alert_accepted": true,
-    "last_session_day": "2026-12-24"
+    "last_session_day": "2026-12-28"
   }
 }

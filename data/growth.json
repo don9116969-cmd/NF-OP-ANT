@@ -88,23 +88,9 @@
     "coverage2026-12-22",
     "feedscanNIFTY2026-12-23"
   ],
-  "audit": {
-    "2026-12-24 09:29": "no qualified setup",
-    "2026-12-24 09:59": "no qualified setup",
-    "2026-12-24 10:29": "no qualified setup",
-    "2026-12-24 10:59": "no qualified setup",
-    "2026-12-24 11:29": "no qualified setup",
-    "2026-12-24 11:59": "no qualified setup",
-    "2026-12-24 12:29": "no qualified setup",
-    "2026-12-24 12:59": "no qualified setup",
-    "2026-12-24 13:29": "no qualified setup",
-    "2026-12-24 13:59": "no qualified setup",
-    "2026-12-24 14:54": "no qualified setup",
-    "2026-12-24 15:09": "no qualified setup",
-    "2026-12-24 15:14": "no qualified setup"
-  },
+  "audit": {},
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-24 15:30 IST \u00b7 WS connected \u00b7 WS reads Nifty 31 / Bank 4 / derivatives 1 \u00b7 repairs 186 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-28 09:16 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 2 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -125,31 +111,21 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 25491,
-    "spot": 292,
-    "option": 22274,
-    "ohl_drift": 25,
-    "verified": 25,
-    "mismatch": 27,
-    "calibrated": 7,
+    "calibrated": 83,
     "spot_ready": true,
     "bank_ready": true,
-    "last": {
-      "spot": "15:28",
-      "option": "15:28"
-    },
+    "last": {},
     "reconnects": 0,
-    "repairs": 186,
-    "ws_99926000": 31,
-    "ws_99926009": 4,
-    "ws_nfo": 1,
+    "repairs": 2,
+    "repair_index": 1,
+    "repair_derivative": 1,
     "full": 0,
     "errors": 0
   },
   "f1": {
     "balance": 348257.55,
     "base": 350000.0,
-    "cursor": "2026-12-24T15:25:00",
+    "cursor": "2026-12-28T09:15:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -210,14 +186,19 @@
       "lot_size": 65,
       "cost": 165000.0,
       "stop_stage": "ATR",
-      "peak_pts": 35.75,
-      "mark": 25317.7,
-      "asof": "2026-12-24 15:25"
+      "peak_pts": 36.2,
+      "mark": 25355.0,
+      "asof": "2026-12-28 09:15"
     }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 175,
-    "throttles": 106
+    "reads": 3,
+    "throttles": 0,
+    "by_task": {
+      "final_e_exit": 1,
+      "F1": 2
+    },
+    "throttled_by_task": {}
   }
 }
