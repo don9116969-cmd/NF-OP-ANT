@@ -1,13 +1,14 @@
 # 📈 Live Options + Futures Trading Journal & Paper Execution Log
 
-*Last Updated: 2026-12-28 10:20:02 IST*
+*Last Updated: 2026-12-28 12:15:19 IST*
 
 ---
 
 ## 🟢 Live Active Open Positions (In-Flight)
 
-> No open positions recorded.
-> See the session audit for scanner coverage.
+| Strategy | Side | Strike / Contract | Entry Time | Entry Price | Target / Exit Rule | Stop Loss | Capital / Margin | Status |
+|:---|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Portfolio P1: Nifty 15M Afternoon SuperTrend+VWAP** | `PE` | 25300 | 2026-12-28 12:15:18.771406 | ₹97.40 | ₹160.71 | ₹74.02 | ₹6,331.00 | `🟢 ACTIVE / IN-PROGRESS` |
 
 ---
 

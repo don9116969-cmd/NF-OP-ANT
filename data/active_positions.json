@@ -1,1 +1,118 @@
-{}
+{
+  "p1": {
+    "slot_key": "p1",
+    "strategy_name": "Portfolio P1: Nifty 15M Afternoon SuperTrend+VWAP",
+    "instrument_type": "OPT_INTRADAY",
+    "symbol": "NIFTY29DEC2625300PE",
+    "strike": 25300,
+    "opt_type": "PE",
+    "expiry_rank": 1,
+    "expiry_date": "2026-12-29",
+    "contract": {
+      "token": "63922",
+      "symbol": "NIFTY29DEC2625300PE",
+      "expiry": "29DEC2026",
+      "expiry_date": "2026-12-29",
+      "exch_seg": "NFO",
+      "lotsize": "65"
+    },
+    "lot_size": 65,
+    "entry_p": 97.4,
+    "cost": 6331.0,
+    "sl_p": 74.02,
+    "tp_p": 160.71,
+    "trail_trigger_pct": null,
+    "trail_floor_pct": null,
+    "trail_giveback_pct": null,
+    "trail_armed": false,
+    "peak_p": 97.4,
+    "max_hold_mins": 180,
+    "max_hold_days": 0,
+    "hold_days_elapsed": 0,
+    "entry_time": "2026-12-28 12:15:18.771406",
+    "signal_time": "12:14:00",
+    "last_checked_ts": "2026-12-28 12:15:18.771406",
+    "entry_bar_evaluated": true,
+    "feed": "PAPER Upstox NFO depth WS",
+    "book": "E",
+    "sizing_equity": 99512.79,
+    "lots": 1,
+    "entry_order": {
+      "book": "E",
+      "order_id": "57ac7b8bd2984abd920b86c62cc56585",
+      "slot": "p1",
+      "side": "BUY",
+      "symbol": "NIFTY29DEC2625300PE",
+      "token": "63922",
+      "submitted": "2026-12-28T12:15:17.972677",
+      "status": "FILLED",
+      "reference": 92.25,
+      "filled_qty": 65,
+      "paper": true,
+      "lots": 1,
+      "lot_size": 65,
+      "quantity": 65,
+      "signal_to_submit_ms": 17973,
+      "exchange_time": "2026-12-28T12:15:18.658000",
+      "source": "WS",
+      "quote_age_ms": 113,
+      "bid": 97.1,
+      "ask": 97.4,
+      "signal_to_fill_ms": 18771,
+      "price": 97.4,
+      "levels": [
+        [
+          97.4,
+          65
+        ]
+      ],
+      "filled_at": "2026-12-28T12:15:18.771406",
+      "latency_ms": 799,
+      "adverse_bps": 558.27
+    },
+    "entry_depth": {
+      "observed_at": "2026-12-28T12:15:18.771406",
+      "side": "ask",
+      "quotes": {
+        "63922": 97.4
+      },
+      "execution": {
+        "book": "E",
+        "order_id": "57ac7b8bd2984abd920b86c62cc56585",
+        "slot": "p1",
+        "side": "BUY",
+        "symbol": "NIFTY29DEC2625300PE",
+        "token": "63922",
+        "submitted": "2026-12-28T12:15:17.972677",
+        "status": "FILLED",
+        "reference": 92.25,
+        "filled_qty": 65,
+        "paper": true,
+        "lots": 1,
+        "lot_size": 65,
+        "quantity": 65,
+        "signal_to_submit_ms": 17973,
+        "exchange_time": "2026-12-28T12:15:18.658000",
+        "source": "WS",
+        "quote_age_ms": 113,
+        "bid": 97.1,
+        "ask": 97.4,
+        "signal_to_fill_ms": 18771,
+        "price": 97.4,
+        "levels": [
+          [
+            97.4,
+            65
+          ]
+        ],
+        "filled_at": "2026-12-28T12:15:18.771406",
+        "latency_ms": 799,
+        "adverse_bps": 558.27
+      }
+    },
+    "model_time": "2026-12-28 12:15:00",
+    "reserve": 6381.05,
+    "deadline": "2026-12-28T15:15:00",
+    "entry_alert_accepted": true
+  }
+}
