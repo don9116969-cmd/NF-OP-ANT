@@ -1,24 +1,23 @@
 # 📈 Live Options + Futures Trading Journal & Paper Execution Log
 
-*Last Updated: 2026-12-24 15:00:34 IST*
+*Last Updated: 2026-12-28 10:20:02 IST*
 
 ---
 
 ## 🟢 Live Active Open Positions (In-Flight)
 
-| Strategy | Side | Strike / Contract | Entry Time | Entry Price | Target / Exit Rule | Stop Loss | Capital / Margin | Status |
-|:---|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Portfolio P3: Nifty Daily IBS Swing** | `PE` | 25000 | 2026-12-24 15:00:33.693455 | ₹87.55 | ₹153.21 | ₹66.54 | ₹5,690.75 | `🟢 ACTIVE / IN-PROGRESS` |
+> No open positions recorded.
+> See the session audit for scanner coverage.
 
 ---
 
 ## 📊 Options Portfolio Summary (P1–P4 · ₹1,00,000 Pool)
 
 - **Starting Options Pool**: INR 100,000.00
-- **Total Executed Option Trades**: 1
-- **Win Rate**: 100.0% (1 Wins / 0 Losses)
-- **Net Realized Options PnL**: **INR +971.54**
-- **Current Options Balance**: **INR +100,971.54** (+1.0% Return)
+- **Total Executed Option Trades**: 2
+- **Win Rate**: 50.0% (1 Wins / 1 Losses)
+- **Net Realized Options PnL**: **INR -487.21**
+- **Current Options Balance**: **INR +99,512.79** (-0.5% Return)
 
 ---
 
@@ -46,11 +45,12 @@
 
 | Strategy | Closed trades | Net paper P&L | Trades with paired quotes | Net at sampled quotes |
 |---|---:|---:|---:|---:|
-| Portfolio P3: Nifty Daily IBS Swing | 1 | INR +971.54 | 1 | INR +971.54 |
+| Portfolio P3: Nifty Daily IBS Swing | 2 | INR -487.21 | 2 | INR -487.21 |
 
 ## 📜 Complete Historical Option Trade Ledger
 
 | Date | Strategy | Leg | Strike | Entry | Exit | Entry P | Exit P | Capital | Net PnL | Exit Reason | Data Feed |
 |:---|:---|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---|:---|
 | 2026-12-22 | Portfolio P3: Nifty Daily IBS Swing | PE | 25350 | 15:00:30 | 10:26:28 | ₹82.90 | ₹98.80 | ₹5388.50 | **+₹971.54** | Trail Stop Hit | PAPER NFO depth FULL |
+| 2026-12-28 | Portfolio P3: Nifty Daily IBS Swing | PE | 25000 | 15:00:33 | 10:20:01 | ₹87.55 | ₹66.00 | ₹5690.75 | **-₹1458.75** | SL Hit | PAPER NFO depth WS |
 
