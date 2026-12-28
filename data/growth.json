@@ -101,7 +101,7 @@
     "2026-12-28 11:29": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-28 11:39 IST \u00b7 WS connected \u00b7 WS reads Nifty 130 / Bank 0 / derivatives 0 \u00b7 repairs 724 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-28 11:40 IST \u00b7 WS connected \u00b7 WS reads Nifty 131 / Bank 0 / derivatives 0 \u00b7 repairs 729 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -122,27 +122,27 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 19944,
-    "spot": 286,
-    "option": 21272,
+    "discarded": 20086,
+    "spot": 288,
+    "option": 21431,
     "snap_units": 41,
     "ohl_drift": 273,
-    "mismatch": 708,
+    "mismatch": 713,
     "verified": 5,
     "calibrated": 123,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "spot": "11:37",
-      "option": "11:37"
+      "spot": "11:38",
+      "option": "11:38"
     },
     "reconnects": 0,
-    "repairs": 724,
+    "repairs": 729,
     "repair_index": 65,
-    "repair_derivative": 659,
+    "repair_derivative": 664,
     "history_hits": 1,
     "gap_reads": 1,
-    "ws_99926000": 130,
+    "ws_99926000": 131,
     "full": 0,
     "errors": 0
   },
@@ -217,11 +217,11 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 775,
+    "reads": 780,
     "throttles": 0,
     "by_task": {
       "final_e_exit": 52,
-      "F1": 722,
+      "F1": 727,
       "warmup": 1
     },
     "throttled_by_task": {}
