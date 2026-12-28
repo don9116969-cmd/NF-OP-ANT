@@ -3,7 +3,44 @@
   "growth": {
     "shadow": false,
     "balance": 75000,
-    "positions": {},
+    "positions": {
+      "BN1": {
+        "strategy": "BN1",
+        "entry": "2026-12-28 15:10",
+        "side": "CE",
+        "strike": 63100,
+        "expiry": "2026-12-29",
+        "lot": 30,
+        "lots": 1,
+        "ep": 369.75,
+        "premium": 11092.5,
+        "reserved": 11212.5,
+        "stop": 277.3125,
+        "target": 813.45,
+        "state": "stop",
+        "peak": 0.014063556457065474,
+        "mae": -0.0036511156186612714,
+        "bars": 1,
+        "pending": "",
+        "last": "2026-12-28 15:10",
+        "dip": 0,
+        "recovered": false,
+        "token": "59937",
+        "symbol": "BANKNIFTY29DEC2663100CE",
+        "fill": "2026-12-28T15:10:31.681000",
+        "source": "WS",
+        "reference": 357.8,
+        "mark": 372.45,
+        "asof": "2026-12-28 15:11:01.581000",
+        "first_high": 374.95,
+        "first_low": 368.4,
+        "first_close": 372.8,
+        "entry_slip": 0.03339854667411957,
+        "delay": 31.842043,
+        "entry_open": 357.55,
+        "open_slip": 0.03412110194378415
+      }
+    },
     "history": [],
     "losses": 0,
     "until": "",
@@ -80,7 +117,8 @@
     "2026-12-28 12:59",
     "2026-12-28 13:29",
     "2026-12-28 13:59",
-    "2026-12-28 14:54"
+    "2026-12-28 14:54",
+    "2026-12-28 15:09"
   ],
   "alerts": [
     "2026-12-21pm",
@@ -97,7 +135,8 @@
     "feedscanBuffer2026-12-22",
     "expired2026-12-22 15:14",
     "coverage2026-12-22",
-    "feedscanNIFTY2026-12-23"
+    "feedscanNIFTY2026-12-23",
+    "feedscanBN12026-12-28"
   ],
   "audit": {
     "2026-12-28 09:29": "no qualified setup",
@@ -111,10 +150,10 @@
     "2026-12-28 13:29": "no qualified setup",
     "2026-12-28 13:59": "no qualified setup",
     "2026-12-28 14:54": "no qualified setup",
-    "2026-12-28 15:09": "data error"
+    "2026-12-28 15:09": "filled WS"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-28 15:10 IST \u00b7 WS connected \u00b7 WS reads Nifty 94 / Bank 5 / derivatives 0 \u00b7 repairs 707 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-28 15:11 IST \u00b7 WS connected \u00b7 WS reads Nifty 95 / Bank 6 / derivatives 0 \u00b7 repairs 726 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -137,27 +176,27 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 19666,
-    "option": 20825,
-    "spot": 262,
+    "discarded": 19821,
+    "option": 20985,
+    "spot": 264,
     "snap_units": 111,
-    "mismatch": 696,
-    "verified": 6,
-    "ohl_drift": 205,
+    "mismatch": 701,
+    "verified": 19,
+    "ohl_drift": 221,
     "calibrated": 108,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "15:08",
-      "spot": "15:08"
+      "option": "15:09",
+      "spot": "15:09"
     },
     "reconnects": 0,
-    "repairs": 707,
+    "repairs": 726,
     "repair_index": 125,
     "gap_reads": 3,
-    "repair_derivative": 582,
-    "ws_99926000": 94,
-    "ws_99926009": 5,
+    "repair_derivative": 601,
+    "ws_99926000": 95,
+    "ws_99926009": 6,
     "full": 0,
     "errors": 0
   },
@@ -239,12 +278,12 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 713,
+    "reads": 732,
     "throttles": 0,
     "by_task": {
-      "F1": 689,
+      "F1": 694,
       "warmup": 13,
-      "growth_scan": 4,
+      "growth_scan": 18,
       "strike_grid": 5,
       "final_e_exit": 2
     },
