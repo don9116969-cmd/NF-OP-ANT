@@ -252,6 +252,17 @@ class UpstoxReader:
                 token in (INDEX.keys() | depth.priority) and
                 self.opens.get(token,(None,))[0]!=minute):
             self.opens[token]=(minute,price)
+        # A reconnect after the first five seconds may still deliver the
+        # exchange's exact current-minute open. Never substitute a late LTP,
+        # a daily open or a previous I1 candle for this boundary.
+        if (token in (INDEX.keys() | depth.priority) and
+                self.opens.get(token,(None,))[0]!=minute and trade>=minute):
+            for bar in source.bars.ohlc:
+                if (bar.interval=="I1" and bar.ts==int(minute.replace(tzinfo=IST).timestamp()*1000)
+                        and (index or bar.vol>0) and 0<bar.low<=bar.open<=bar.high
+                        and math.isfinite(bar.high)):
+                    self.opens[token]=(minute,bar.open)
+                    break
         if not index and token in depth.transfer and minute.time()==clock(9,15):
             for bar in source.bars.ohlc:
                 if (bar.interval in ("1d","I1") and bar.vol>0 and

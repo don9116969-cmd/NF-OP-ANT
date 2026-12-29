@@ -3,6 +3,7 @@ import csv
 import json
 import math
 import os
+from time import monotonic
 from pathlib import Path
 from queue import Queue
 from threading import Event, RLock, Thread
@@ -70,8 +71,20 @@ class Store:
     def __init__(self,path=PATH):
         self.path=path
         self.failed=False
+        self.sync_blocked=False
+        self.retry_at=0.
+        self.backoff=5.
         self.lock=PUBLISH
         self.dirty=Event()
+
+    @property
+    def failed(self):
+        return self._failed or self.sync_blocked
+
+    @failed.setter
+    def failed(self,value):
+        # Successful publication must not clear a ledger or monitoring failure.
+        self._failed=value
 
     def save(self,state,publish=True):
         tmp=self.path.with_suffix(".tmp")
@@ -136,12 +149,20 @@ class Nine:
         self.publisher=None
         self.state=load()
         self.state["mode"]="unified"
+        self.state["f1_observed"]={k:v for k,v in self.state.get("f1_observed",{}).items()
+                                   if k.startswith(str(ist_now().date()))}
         self.state["audit"]={k:v for k,v in self.state.get("audit",{}).items() if k.startswith(str(ist_now().date()))}
         self.messages=Queue()
         from types import SimpleNamespace
         # No order methods are available to either imported engine.
         reader=SimpleNamespace(getCandleData=trader.smart_api.getCandleData,ltpData=trader.smart_api.ltpData)
         self.engine=Engine(self.state,self.store,self.messages.put,reader,GrowthDepth(trader.broker.depth))
+        reader_warm=getattr(trader,"standby",None)
+        if reader_warm and trader.receipt.get("previous"):
+            # Preserve the new engine's held-token registrations. Only copy
+            # sealed index prefixes from the current stream generation.
+            if reader_warm.generation==trader.broker.depth.growth_minutes.generation:
+                self.engine.feed.prefix.update(reader_warm.feed.prefix)
         self.engine.pool=self
         from src.data.upstox_backup import configured
         self.primary=getattr(trader.broker.depth,"upstox",None)
@@ -328,13 +349,16 @@ class Nine:
         cursor=str(self.state["f1"].get("cursor") or "")[:16]
         if check>=2:
             limit=now.replace(hour=15,minute=25,second=0,microsecond=0)
-            if self.futures.lagging or not cursor or not 0<=(min(limit,now)-datetime.fromisoformat(cursor)).total_seconds()<=420:
+            f1_due=min(limit,now-timedelta(seconds=60))
+            f1_due=f1_due.replace(minute=f1_due.minute//5*5,second=0,microsecond=0)
+            if self.futures.lagging or not cursor or not f1_due<=datetime.fromisoformat(cursor)<=now:
                 flags.append("F1 stale")
         return f"~Growth_{done}/{len(due)}_F1_{cursor[11:] or '-'}",flags
 
     def publish(self):
         if self.publisher and self.publisher.is_alive():return
-        if self.store.dirty.is_set() and self.trader.shift and not self.stop.is_set():
+        if (self.store.dirty.is_set() and self.trader.shift and not self.stop.is_set()
+                and monotonic()>=self.store.retry_at):
             self.publisher=Thread(target=self._publish,daemon=True)
             self.publisher.start()
 
@@ -344,8 +368,16 @@ class Nine:
             self.store.dirty.clear()
             if not git_sync_push("Nine paper checkpoint"):
                 self.store.dirty.set()
-                if not self.store.failed:self.messages.put("⚠️ Paper checkpoint failed · options entries suspended")
-                self.store.failed=True
+                if not self.store.sync_blocked:
+                    self.messages.put("⚠️ Checkpoint delayed · entries paused · retrying")
+                self.store.sync_blocked=True
+                self.store.retry_at=monotonic()+self.store.backoff
+                self.store.backoff=min(120.,self.store.backoff*2)
+            elif self.store.sync_blocked:
+                self.store.sync_blocked=False
+                self.store.backoff=5.
+                self.store.retry_at=0.
+                self.messages.put("✅ Paper checkpoint restored")
 
     def close(self,closing=False):
         if self.closed:return

@@ -262,6 +262,8 @@ class FeedMonitor:
         if os.getenv("NFOP_NINE")=="1" and getattr(trader,"nine",None):
             extra,flags=trader.nine.coverage(now)
             issues.extend(flags)
+            if trader.receipt.get("previous") and not getattr(trader,"handoff_verified",False):
+                issues.append("handover unverified")
         issue = ", ".join(issues)
         if issue != self.last_issue:
             if issue or self.last_issue is not None or trader.receipt:
@@ -296,6 +298,10 @@ class FeedMonitor:
         live = getattr(self.depth,"live",False) is True
         tracked=list(SLOTS)
         if os.getenv("NFOP_NINE")=="1":
+            futures=DATA/"hybrid_position.json"
+            if futures.exists():
+                positions["f1"]=json.loads(futures.read_bytes()).get("f1")
+                tracked.append("f1")
             state=json.loads((DATA/"growth.json").read_bytes())
             for key in ("growth","shadow"):
                 for slot,p in state[key]["positions"].items():
@@ -316,6 +322,10 @@ class FeedMonitor:
                 q.validate(now)
                 if q.token != token or q.source != "WS" or not self.depth.connected.is_set():
                     raise ValueError("No current WebSocket book")
+                if slot=="f1":
+                    levels=q.asks if pos["direction"]=="SHORT" else q.bids
+                    if sum(size for _,size in levels)<int(pos["lots"])*int(pos["lot_size"]):
+                        raise ValueError("Insufficient F1 exit depth")
                 counts["fresh"] += 1
                 self.stats.setdefault("first_books_seen",{}).setdefault(key,now.isoformat())
             except (KeyError,ValueError):
@@ -732,6 +742,19 @@ def unified_coverage(state, day):
         lines.append("⚠️ F1 closing cursor unconfirmed · "+(cursor or "missing"))
     else:
         lines.append("⚡ F1 processed through 15:25 IST")
+    if "f1_observed" in state:
+        observed=state["f1_observed"]
+        start=datetime.fromisoformat(f"{day}T09:15:00")
+        delays=[]
+        for i in range(75):
+            boundary=start+timedelta(minutes=5*i)
+            value=observed.get(boundary.isoformat())
+            if value:
+                lag=(datetime.fromisoformat(value)-boundary).total_seconds()
+                if lag>=0:delays.append(lag)
+        late=sum(t>=60 for t in delays)
+        badge="⚠️" if late or len(delays)!=75 else "✅"
+        lines.append(f"{badge} F1 updates {len(delays)}/75 · ≥60s {late} · unverified {75-len(delays)}")
     if state.get("entry_pause"):
         lines.append("⚠️ Last Growth checkpoint had entries paused")
     return lines
@@ -742,7 +765,7 @@ def closing_message(report):
             or "Paper guard coverage incomplete" in report or "No scan archive" in report):
         return report
     print(report)
-    keep=("⚠","🚨","❓","📋 Decision","🔍 Cond60","⚡ F1 processed","Real orders","Missing evaluation","No order")
+    keep=("⚠","🚨","❓","📋 Decision","🔍 Cond60","✅ F1 updates","⚡ F1 processed","Real orders","Missing evaluation","No order")
     important=list(dict.fromkeys(s for s in report.splitlines() if s.startswith(keep)))
     if not important:
         return report

@@ -240,7 +240,10 @@ class LivePaperTrader:
         if self.book!="E" or os.getenv("NFOP_NINE")!="1":
             raise RuntimeError("Upstox requires unified paper mode")
         session = bool(os.getenv("NFOP_SESSION"))
-        notify = send_telegram_alert if session else lambda text: None
+        def notify(text):
+            if session and not getattr(self,"standby_only",False):
+                return send_telegram_alert(text)
+            print("[DATA] Standby status recorded locally")
         reader = UpstoxReader(notify)
         depth = MarketDepth(reader,live=True)
         self.smart_api = reader
@@ -1525,6 +1528,17 @@ class LivePaperTrader:
             # A slow scan or checkpoint can cross into a new decision minute.
             # Poll immediately if already late. Never backfill an expired entry.
             sleep_secs = (next_poll-wake_now).total_seconds()
+            # Readiness is intentionally minted after the last minute seals.
+            # A poll at :05 alone races every :06+ validation and can miss
+            # every handover window. Service exits during the second check.
+            if self.nine and self.shift and self.shift.slot=="morning":
+                from src.standby import window
+                check_at=wake_now.replace(second=24,microsecond=0)
+                if (wake_now.hour>=13 and window(check_at) and wake_now<check_at<next_poll):
+                    self._paper_wait((check_at-wake_now).total_seconds())
+                    if self.shift.release(self,get_ist_now()):
+                        return
+                    sleep_secs=(next_poll-get_ist_now()).total_seconds()
             self._paper_wait(max(.1,min(65.,sleep_secs)))
 
         # Keep trying overdue exits if the depth feed was down at square-off.

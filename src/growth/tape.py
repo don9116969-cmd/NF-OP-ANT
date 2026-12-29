@@ -188,7 +188,9 @@ class Tape:
         live = self.stream.current_bar(token,end) if end==current else None
         owner = getattr(self.depth,"depth",None)
         reader = getattr(owner,"upstox",None)
-        if isinstance(getattr(reader,"opens",None),dict) and end==current:
+        # After failover only the reserve stream can prove a current open.
+        if (isinstance(getattr(reader,"opens",None),dict) and end==current
+                and not getattr(getattr(reader,"reserve",None),"active",False)):
             # Volume rejection invalidates completed OHLCV, not an observed
             # first trade. Leave the forming fields empty until overlap repair.
             observed = reader.opens.get(token)

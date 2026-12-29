@@ -91,6 +91,15 @@ jobs:
           echo "Production data unchanged after isolated tests"
           python -c "from src.paper_execution import paper_only; paper_only(); print('PAPER guard passed. Real orders disabled.')"
 
+      - name: Replay disputed 29 December transfer on sealed candles
+        if: inputs.verify_only
+        run: |
+          archive=$(mktemp -d "$RUNNER_TEMP/standby.XXXXXXXX")
+          git archive cf915513555e1daf8fcbf9a6042f17297c9a3987 data/final_e_minutes.json.gz data/nifty_1min_real.csv data/banknifty_1min_real.csv data/nifty_fut_1min_real.csv data/futures_state.json | tar -x -C "$archive"
+          git archive HEAD src config.py | tar -x -C "$archive"
+          (cd "$archive" && python -m src.verify_standby)
+          git diff --quiet HEAD -- data
+
       - name: Check handover coordination permissions
         if: inputs.verify_only
         env:
@@ -284,6 +293,13 @@ jobs:
           git pull --ff-only origin main
           python -u -m src.paper_session
 
+      - name: Confirm afternoon scanner without reclaiming ownership
+        if: success() && steps.bot.outputs.released == 'true' && inputs.verify_only != true
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -c "from src.paper_handoff import confirm_transfer; confirm_transfer()"
+
       - name: Archive paper execution events
         if: always() && steps.bot.outcome != 'skipped' && inputs.verify_only != true
         uses: actions/upload-artifact@v4
@@ -298,6 +314,7 @@ jobs:
             data/final_e.json
             data/paper_scans.jsonl
             data/paper_health.json
+            data/paper_shift.json
           if-no-files-found: ignore
           retention-days: 60
 

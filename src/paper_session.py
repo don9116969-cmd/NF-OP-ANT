@@ -42,6 +42,8 @@ def main():
             if mode == "skip":
                 print("Paper session already covered")
                 return
+            if mode == "recovery":
+                trader.receipt = {"recovery": True}
             if mode == "standby":
                 trader.receipt = shift.standby(trader)
             if session(ist_now()) is None:

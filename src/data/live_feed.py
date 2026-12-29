@@ -230,6 +230,7 @@ class LiveFeed(CandleFeed):
                 # last closed minute. Re-check the digest above on every retry.
                 if (len(verified)!=(now-opening)//MIN or
                         any(now-i*MIN not in verified for i in range(1,len(verified)+1))):
+                    self.pending_history = (day, digest, path, None)
                     raise ValueError("Handover minute changed during repair")
                 incoming[SPOT]=verified
             elif not overlap or stream.closed[SPOT][max(overlap)][3]!=incoming[SPOT][max(overlap)][3]:

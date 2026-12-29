@@ -74,6 +74,9 @@ def inspect(phase, active, marker):
     if slot == "afternoon":
         if marker.get("previous"):
             count_a = len(marker.get("orders",[]))
+            if "other_positions" in marker:
+                count=marker["other_positions"]
+                return f"🔄 Transfer · P1–4 {count_a} · Growth {count['growth']} · F1 {count['f1']}.",False
             if "shadow_orders" not in marker:
                 return f"🔄 Final E Transfer recorded · {count_a} open positions.",False
             count_b = len(marker["shadow_orders"]) if "shadow_orders" in marker else "unverified"

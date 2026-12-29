@@ -11,6 +11,7 @@ import numpy as np
 from config import config,futures_charges
 from src.data.paper_depth import ist_now
 from src.paper_execution import paused
+from .book_audit import attach, capture
 from src.data.real_option_feed import get_active_futures_contract
 from src.data.history_gate import history, purpose
 from src.notifications.notifier import send_futures_entry_alert,send_futures_exit_alert
@@ -211,7 +212,9 @@ def sync_and_update_candles(
             df_combined.drop_duplicates(subset=["timestamp"], keep="last" if refresh_overlap else "first", inplace=True)
             df_combined.sort_values("timestamp", inplace=True)
             df_combined.reset_index(drop=True, inplace=True)
-            df_combined.to_csv(local_file, index=False)
+            temp = str(local_file)+".tmp"
+            df_combined.to_csv(temp, index=False)
+            os.replace(temp,local_file)
             print(f"[AUTO-SYNC] Successfully updated {local_file}! Total dataset: {len(df_combined)} candles (Latest: {df_combined['timestamp'].max()}).")
             return df_combined
         else:
@@ -350,6 +353,7 @@ class Hybrid:
         cur_pos = self.active_positions.get("f1")
 
         if cur_pos and contract and cur_pos.get("symbol") and contract.get("symbol") != cur_pos["symbol"]:
+            self.entries_blocked = True
             self._roll_f1(cur_pos, contract, today_date, ist_now)
             print("[WARN] F1 waiting for candles from the held contract")
             return
@@ -389,6 +393,11 @@ class Hybrid:
                 new_pos["data_feed"] = "Upstox V3 NIFTY spot / futures (165)"
 
         def record_entry(entry):
+            if getattr(self,"paper_depth",None) is not None:
+                attach(self.paper_depth,entry,True,_get_ist_now())
+                if new_pos and new_pos.get("signal_time")==entry.get("signal_time"):
+                    new_pos["entry_depth"]=entry["entry_depth"]
+            self.on_futures_entry(entry)
             e_dt = entry["entry_time"]
             try:
                 entry["entry_alert_accepted"] = send_futures_entry_alert(
@@ -408,13 +417,15 @@ class Hybrid:
                 )
             except Exception as e:
                 print(f"[WARN] Failed to send F1 entry alert: {e}")
-            self.on_futures_entry(entry)
         pending_entries = iter(opened_events)
         entry = next(pending_entries, None)
         for tr_close in closed_events:
             if entry and entry["signal_time"] == tr_close.get("signal_time"):
                 record_entry(entry)
                 entry = next(pending_entries, None)
+            if getattr(self,"paper_depth",None) is not None:
+                attach(self.paper_depth,tr_close,False,_get_ist_now())
+            self.on_futures_exit(tr_close)
             try:
                 tr_close["exit_alert_accepted"] = send_futures_exit_alert(
                     strategy=config.F1_STRATEGY_NAME,
@@ -433,7 +444,6 @@ class Hybrid:
                 )
             except Exception as e:
                 print(f"[WARN] Failed to send F1 exit alert: {e}")
-            self.on_futures_exit(tr_close)
 
         if entry is not None and new_pos is not None:
             record_entry(new_pos)
@@ -468,7 +478,10 @@ class Hybrid:
                 from src.data.paper_depth import ist_now as observed_now
                 self.first_boundary=(new_1m_ts.isoformat(),observed_now().isoformat())
 
-        # Check the held contract's last bar before rolling.
+        # Never open a replacement against a stale decision, even when
+        # the afternoon transfer succeeded and the old book remains fresh.
+        if new_1m_ts is None or pd.Timestamp(new_1m_ts)!=f1_boundary(ist_now):
+            self.entries_blocked=True
         self._roll_f1(self.active_positions.get("f1"), contract, today_date, ist_now)
 
     def _roll_f1(self, cur_pos, contract, today_date, ist_now):
@@ -525,6 +538,11 @@ class Hybrid:
                         except Exception:
                             pass
 
+                    depth = vars(self).get("paper_depth")
+                    if depth is not None:
+                        # Do not wait for new-contract liquidity to reduce risk.
+                        book = capture(depth,cur_pos,False,_get_ist_now())
+                        old_raw = book.get("price")
                     if old_raw is not None and new_raw is None and not exit_only and os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX":
                         # Never hold an expiring position for lack of a replacement quote.
                         exit_only=True
@@ -540,6 +558,9 @@ class Hybrid:
                     closed = _build_closed_trade_record(
                         cur_pos, old_raw, ist_now, "Monthly Expiry Rollover (Exit)", lot_sz, n_lots, slip
                     )
+                    if depth is not None:
+                        attach(depth,closed,False,_get_ist_now(),book=book)
+                    self.on_futures_exit(closed)
                     try:
                         closed["exit_alert_accepted"] = send_futures_exit_alert(
                             strategy=config.F1_STRATEGY_NAME,
@@ -558,7 +579,6 @@ class Hybrid:
                         )
                     except Exception as e:
                         print(f"[WARN] Failed to send F1 rollover exit alert: {e}")
-                    self.on_futures_exit(closed)
 
                     if exit_only or paused() or (live_roll and _get_ist_now()>=cutoff):
                         self.roll_note="⚠️ F1 expiry · closed only · "+(cause if exit_only else "paused or delayed")
@@ -621,6 +641,16 @@ class Hybrid:
                             new_pos[field] = cur_pos[field]
                         new_pos["pool_equity"] = roll_equity
                         new_sl = new_pos["sl_p"]
+                    if depth is not None:
+                        observed = _get_ist_now()
+                        attach(depth,new_pos,True,observed)
+                        if (new_pos["entry_depth"]["status"]!="observed" or observed>=cutoff or paused()):
+                            self.roll_note="⚠️ F1 closed · replacement depth missing or late"
+                            return
+                        px=new_pos["entry_depth"]["price"]
+                        new_entry=round(px + (slip if direction=="LONG" else -slip),2)
+                        new_pos.update(entry_p=new_entry,high_p=new_entry,low_p=new_entry,entry_time=observed)
+                    self.on_futures_entry(new_pos)
                     try:
                         new_pos["entry_alert_accepted"] = send_futures_entry_alert(
                             strategy=config.F1_STRATEGY_NAME,
@@ -639,7 +669,6 @@ class Hybrid:
                         )
                     except Exception as e:
                         print(f"[WARN] Failed to send F1 rollover entry alert: {e}")
-                    self.on_futures_entry(new_pos)
 
                     self.roll_note="✅ F1 rolled to "+next_c["symbol"]
                     sync_futures_candles(self.smart_api, today_date, exclude_expiry_today=True)
@@ -692,35 +721,54 @@ class Futures:
     def cycle(self,day):
         api = self.trader.smart_api
         with self.store.lock:
-            spot = sync_and_update_candles(api,CANDLE_FILE,"99926000",refresh_overlap=True,tape=self.tape)
-            fut, contract = sync_futures_candles(api,day,tape=self.tape)
-            if not contract or fut.empty or spot.empty:
-                raise ConnectionError("missing F1 candles")
-            now = ist_now()
-            cutoff = now.replace(hour=15,minute=25,second=59)
-            if os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX" and self.tape:
-                self.trader.late_exit = self.late_exit
-                cutoff = now
-                if now.time()>=dtime(15,30):
-                    raise ConnectionError("F1 closed session")
-                self.tape.f1_token=str(contract["token"])
-            self.trader.entries_blocked = bool(self.store.failed or getattr(self.store,"history_block",False))
-            self.trader.process_live_futures_f1(fut,day,min(now,cutoff),contract=contract,df_spot_1m=spot)
-            current = snapshot(self.trader)
-            held = self.trader.active_positions.get("f1")
-            if held and now.time() >= dtime.fromisoformat(config.F1_ROLLOVER_TIME):
-                expiry = (held.get("contract") or {}).get("expiry_date")
-                if expiry and str(expiry)[:10] <= str(day):
-                    # A fresh cursor alone cannot prove that both roll quotes arrived.
-                    raise ConnectionError("F1 rollover still pending")
-            pos = current["position"]
-            if pos and pos["symbol"]==contract["symbol"] and current["cursor"]:
-                # Mark only with the open the paper runner has already processed.
-                bars = fut.set_index("timestamp") if "timestamp" in fut.columns else fut
-                ts = pd.Timestamp(current["cursor"])
-                if ts in bars.index and ts>=pd.Timestamp(self.trader.active_positions["f1"]["entry_time"]):
-                    pos.update(mark=float(bars.loc[ts,"open"]),asof=str(ts)[:16])
-            return current
+            # Expiry exits must remain possible during a total history outage.
+            # Use a fresh held book only. Never add exposure on this path.
+            try:
+                return self._cycle(day,api)
+            except (ConnectionError, TimeoutError, ValueError, OSError, RuntimeError):
+                pos=self.trader.active_positions.get("f1")
+                now=ist_now()
+                if (pos and self.tape and os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX"
+                        and now.date()==day and dtime.fromisoformat(config.F1_ROLLOVER_TIME)<=now.time()<dtime(15,30)
+                        and str(pos["contract"].get("expiry_date",""))[:10]==str(day)):
+                    self.trader.entries_blocked=True
+                    self.trader.paper_depth=self.tape.depth.depth
+                    self.trader._roll_f1(pos,pos["contract"],day,now)
+                    if not self.trader.active_positions.get("f1"):
+                        return snapshot(self.trader)
+                raise
+
+    def _cycle(self,day,api):
+        spot = sync_and_update_candles(api,CANDLE_FILE,"99926000",refresh_overlap=True,tape=self.tape)
+        fut, contract = sync_futures_candles(api,day,tape=self.tape)
+        if not contract or fut.empty or spot.empty:
+            raise ConnectionError("missing F1 candles")
+        now = ist_now()
+        cutoff = now.replace(hour=15,minute=25,second=59)
+        if os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX" and self.tape:
+            self.trader.late_exit = self.late_exit
+            self.trader.paper_depth = self.tape.depth.depth
+            cutoff = now
+            if now.time()>=dtime(15,30):
+                raise ConnectionError("F1 closed session")
+            self.tape.f1_token=str(contract["token"])
+        self.trader.entries_blocked = bool(self.store.failed or getattr(self.store,"history_block",False))
+        self.trader.process_live_futures_f1(fut,day,min(now,cutoff),contract=contract,df_spot_1m=spot)
+        current = snapshot(self.trader)
+        held = self.trader.active_positions.get("f1")
+        if held and now.time() >= dtime.fromisoformat(config.F1_ROLLOVER_TIME):
+            expiry = (held.get("contract") or {}).get("expiry_date")
+            if expiry and str(expiry)[:10] <= str(day):
+                # A fresh cursor alone cannot prove that both roll quotes arrived.
+                raise ConnectionError("F1 rollover still pending")
+        pos = current["position"]
+        if pos and pos["symbol"]==contract["symbol"] and current["cursor"]:
+            # Mark only with the open the paper runner has already processed.
+            bars = fut.set_index("timestamp") if "timestamp" in fut.columns else fut
+            ts = pd.Timestamp(current["cursor"])
+            if ts in bars.index and ts>=pd.Timestamp(self.trader.active_positions["f1"]["entry_time"]):
+                pos.update(mark=float(bars.loc[ts,"open"]),asof=str(ts)[:16])
+        return current
 
     def collect(self,state):
         job,self.job = self.job,None
@@ -731,6 +779,9 @@ class Futures:
         try:
             current = job.result()
             state["f1"] = current
+            if current["cursor"] and pd.Timestamp(current["cursor"])>=self.boundary and pd.Timestamp(current["cursor"]).date()==self.boundary.date():
+                log = state.setdefault("f1_observed",{})
+                log.setdefault(current["cursor"],ist_now().isoformat())
             if not current["cursor"] or pd.Timestamp(current["cursor"])<self.boundary:
                 raise ConnectionError("stale cursor")
             if self.lagging:
@@ -767,7 +818,7 @@ class Futures:
                 self.tape and self.tape.f1_ready(boundary.to_pydatetime())):
             return
         cursor = state["f1"].get("cursor")
-        if cursor and pd.Timestamp(cursor)>=boundary and not self.lagging:
+        if cursor and pd.Timestamp(cursor)>=boundary and not self.lagging and self.delay_since is None:
             return
         self.boundary = boundary
         self.job = self.pool.submit(self.cycle,now.date())

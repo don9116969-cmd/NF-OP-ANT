@@ -136,6 +136,8 @@ class Shift:
             if latest != state:
                 return self.admit()
         publish(self.record(self.identity,self.slot))
+        if state.get("day")==self.day and ist_now().time()>=time(9,15):
+            return "recovery"
         return "primary"
 
     def alive(self, state):
@@ -149,9 +151,10 @@ class Shift:
 
     def standby(self, trader):
         """Prepare before 13:02. No orders, Telegram polling or journal writes here."""
+        trader.standby_only = True
         last_ready = last_check = 0.
         failures = 0
-        depth = None
+        depth = standby = None
         while ist_now().time() < time(15,16) and str(ist_now().date()) == self.day:
             try:
                 state = refresh()
@@ -171,6 +174,7 @@ class Shift:
             if state["owner"] == self.identity:
                 if state.get("slot") != "afternoon" or not state.get("previous"):
                     raise RuntimeError("Invalid transfer receipt")
+                trader.standby_only = False
                 print("[HANDOFF] Afternoon received the checkpoint")
                 return state
             if clock.monotonic()-last_check > 25 or not last_check:
@@ -179,10 +183,11 @@ class Shift:
                     if state != refresh():
                         continue
                     publish(self.record(self.identity,self.slot))
+                    trader.standby_only = False
                     return {"recovery": True}
             if state["slot"] != "morning":
                 raise RuntimeError("Another afternoon owner")
-            if now.time() < time(12,57):
+            if now.time() < time(12,30):
                 clock.sleep(25)
                 continue
             if depth is None:
@@ -190,6 +195,9 @@ class Shift:
                     raise RuntimeError("Standby login failed")
                 depth = trader.broker.depth
                 trader._warm_depth(now.date())
+                if os.getenv("NFOP_NINE")=="1" and isinstance(trader.feed,LiveFeed):
+                    from src.standby import Standby
+                    standby = trader.standby = Standby(trader)
             positions = json.loads(Path("data/active_positions.json").read_text(encoding="utf8"))
             tokens = instruments(positions)
             if getattr(trader,"shadow",None):
@@ -206,8 +214,25 @@ class Shift:
                     from src.data.real_option_feed import DiscoveryPending
                     try:
                         trader.feed.warm(now.date(),price,now,depth)
-                    except DiscoveryPending:
+                    except (DiscoveryPending, ValueError, ConnectionError, TimeoutError):
                         pass
+            if standby:
+                try:
+                    ready = standby.prepare(now)
+                except (OSError, ValueError, KeyError) as exc:
+                    print("[STANDBY] Waiting for contract state",type(exc).__name__)
+                    ready = False
+                current = ist_now()
+                if not ready or current.replace(second=0,microsecond=0)!=now.replace(second=0,microsecond=0):
+                    clock.sleep(2 if current.time()>=WINDOW else 6)
+                    continue
+                now = current
+                from src.standby import executable
+                if not executable(depth,positions,
+                        json.loads(Path("data/growth.json").read_bytes())["growth"]["positions"],
+                        json.loads(Path("data/hybrid_position.json").read_bytes()).get("f1"),now):
+                    clock.sleep(2)
+                    continue
             if (now.time() >= time(13,1,45) and clock.monotonic()-last_ready >= 8
                     and fresh(depth,tokens,now)
                     and (not isinstance(getattr(trader,"feed",None),LiveFeed)
@@ -233,10 +258,11 @@ class Shift:
             return latest
 
     def release(self, trader, now):
-        if getattr(trader,"nine",None) and trader.nine.transferring():
+        from src.standby import guarded
+        if now.time()<WINDOW or not guarded(trader,now):
             return False
         # Stay outside P1 decision minutes and leave at least four minutes to the next.
-        if now.time() < WINDOW or not 2 <= now.minute % 15 <= 10:
+        if not 2 <= now.minute % 15 <= 10:
             return False
         try:
             head = git("rev-parse","HEAD")
@@ -247,18 +273,25 @@ class Shift:
                     trader._paper_wait(.1)
                 status = check.result()
             if status:
+                # The owner still services exits during a slow remote fetch.
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pending = pool.submit(refresh)
+                    while not pending.done():
+                        trader._paper_wait(.1)
+                    state = pending.result()
                 since = ist_now()
-                state = refresh()
                 if state.get("owner") != self.identity:
                     raise RuntimeError("Lost paper ownership")
                 target = matched(status,self.identity,account_tokens(trader),ist_now())
-                if target and head == git("rev-parse","HEAD") and 2 <= ist_now().minute % 15 <= 10:
+                if (target and head == git("rev-parse","HEAD") and 2 <= ist_now().minute % 15 <= 10
+                        and guarded(trader,ist_now())
+                        and (not trader.nine or status["description"].split()[1][:16]==ist_now().isoformat()[:16])):
                     return self.transfer(trader,target,since)
         except (requests.RequestException, subprocess.SubprocessError) as exc:
             if self.transferred:
                 raise
             print("[HANDOFF] Readiness check unavailable", type(exc).__name__)
-        if not self.warned and trader.health_monitor:
+        if not self.warned and trader.health_monitor and (not trader.nine or ist_now().time()>=time(13,3)):
             trader.health_monitor.warn("Afternoon reader unconfirmed. Morning remains responsible and will retry.")
             self.warned = True
         return False
@@ -267,6 +300,8 @@ class Shift:
         # From this point an ambiguous push must fail closed, never resume two writers.
         if getattr(trader,"nine",None):
             trader.nine.close()
+            counts = dict(growth=sum(1 for _ in trader.nine.engine.open()),
+                          f1=int(bool(trader.nine.futures.trader.active_positions.get("f1"))))
         self.transferred = True
         if hasattr(trader,"tg_stop"):
             trader.tg_stop.set()
@@ -290,6 +325,7 @@ class Shift:
             state["minutes_sha256"] = trader.feed.export(since.date())
         if getattr(trader,"nine",None):
             from src.nine import FILES
+            state["other_positions"]=counts
             state["nine_hashes"]={f:hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in FILES}
         publish(state, checkpoint=True)
         print("[HANDOFF] Published positions and journal to",target)
@@ -306,7 +342,9 @@ def resume(trader, state):
         if getattr(trader,"book",None) == "E":
             if isinstance(getattr(trader,"feed",None),LiveFeed):
                 try:
-                    trader.feed.restore(ist_now().date(),state["minutes_sha256"])
+                    reader = getattr(trader,"standby",None)
+                    verified = reader.verified(ist_now()) if reader else None
+                    trader.feed.restore(ist_now().date(),state["minutes_sha256"],verified=verified)
                 except (ValueError,KeyError,OSError,TypeError,EOFError) as exc:
                     # Keep managing positions. Incomplete history must block entries.
                     trader.feed.history_error = type(exc).__name__
@@ -366,4 +404,46 @@ def _resume(trader, state):
     detail = "quote gaps in "+",".join(sorted(gaps)) if gaps else "no detected quote gaps"
     if history_problem:
         detail += " · market history unverified, P1–P4 entries blocked"
+    if "other_positions" in state:
+        counts=state["other_positions"]
+        return (f"Transfer · P1–4 {len(held)} · Growth {counts['growth']} · F1 {counts['f1']} "
+                f"· {ist_now():%H:%M:%S} IST · P1–4 {detail}")
     return f"Afternoon took over {len(held)} open positions at {ist_now():%H:%M:%S} IST · {detail}."
+
+
+def scanner_ack(statuses, state, now):
+    """A receipt is insufficient. Require the successor's post-transfer poll."""
+    context = "paper/scanner/"+state["owner"]
+    latest = next((s for s in statuses if s.get("context")==context),None)
+    if not latest or latest.get("state")!="success":
+        return False
+    try:
+        stamp,counts,health = latest["description"].split(" ",2)
+        poll=datetime.fromisoformat(stamp)
+        since=datetime.fromisoformat(state["since"]).replace(second=0,microsecond=0)
+        return (health=="ok" and "~Growth_" in counts and "_F1_" in counts
+                and since<=poll<=now and (now-poll).total_seconds()<120)
+    except (ValueError,KeyError,TypeError):
+        return False
+
+
+def confirm_transfer():
+    """Read only. Never reclaim the journal after a slow or ambiguous transfer."""
+    shift=Shift("morning")
+    state=json.loads(MARKER.read_bytes())
+    if state.get("previous")!=shift.identity or state.get("slot")!="afternoon":
+        raise RuntimeError("Unrecognized transfer")
+    run,attempt=state["owner"].split("-")
+    for i in range(18):
+        try:
+            target=shift.api(f"actions/runs/{run}/attempts/{attempt}")
+            if target["status"]=="completed":
+                break
+            rows=shift.api("commits/"+target["head_sha"]+"/statuses?per_page=100")
+            if scanner_ack(rows,state,ist_now()):
+                print("[HANDOFF] Confirmed successor scanner, F1, growth and Telegram heartbeat")
+                return
+        except requests.RequestException as exc:
+            print("[HANDOFF] Heartbeat read deferred",type(exc).__name__)
+        clock.sleep(7)
+    raise RuntimeError("Successor health unconfirmed. Inspect the afternoon session.")
