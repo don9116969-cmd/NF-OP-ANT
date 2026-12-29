@@ -19,10 +19,10 @@
         "target": 0,
         "state": "stop",
         "peak": 0.004201680672268893,
-        "mae": -0.2321428571428572,
-        "bars": 26,
+        "mae": -0.23319327731092443,
+        "bars": 30,
         "pending": "",
-        "last": "2026-12-29 10:25",
+        "last": "2026-12-29 10:29",
         "dip": 0,
         "recovered": false,
         "token": "44109",
@@ -30,8 +30,8 @@
         "fill": "2026-12-29T10:00:10.082000",
         "source": "WS",
         "reference": 94.65,
-        "mark": 73.75,
-        "asof": "2026-12-29 10:26:00.384000",
+        "mark": 74.7,
+        "asof": "2026-12-29 10:30:00.783000",
         "first_high": 95.6,
         "first_low": 94.2,
         "first_close": 95.1,
@@ -169,7 +169,8 @@
     "2026-12-28 15:09",
     "2026-12-28 15:14",
     "2026-12-29 09:29",
-    "2026-12-29 09:59"
+    "2026-12-29 09:59",
+    "2026-12-29 10:29"
   ],
   "alerts": [
     "2026-12-21pm",
@@ -191,10 +192,11 @@
   ],
   "audit": {
     "2026-12-29 09:29": "no qualified setup",
-    "2026-12-29 09:59": "filled WS"
+    "2026-12-29 09:59": "filled WS",
+    "2026-12-29 10:29": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-29 10:26 IST \u00b7 WS connected \u00b7 WS reads Nifty 14 / Bank 0 / derivatives 7 \u00b7 repairs 54 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-29 10:30 IST \u00b7 WS connected \u00b7 WS reads Nifty 14 / Bank 0 / derivatives 9 \u00b7 repairs 57 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -218,26 +220,26 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 7538,
-    "option": 8028,
-    "spot": 140,
+    "discarded": 8070,
+    "option": 8489,
+    "spot": 149,
     "snap_units": 15,
-    "ohl_drift": 22,
+    "ohl_drift": 25,
     "mismatch": 14,
-    "verified": 17,
+    "verified": 20,
     "calibrated": 59,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "10:24",
-      "spot": "10:24"
+      "option": "10:29",
+      "spot": "10:29"
     },
     "reconnects": 0,
-    "repairs": 54,
+    "repairs": 57,
     "repair_index": 7,
-    "repair_derivative": 47,
+    "repair_derivative": 50,
     "gap_reads": 9,
-    "ws_nfo": 7,
+    "ws_nfo": 9,
     "ws_99926000": 14,
     "history_hits": 3,
     "full": 0,
@@ -321,14 +323,14 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 54,
+    "reads": 57,
     "throttles": 0,
     "by_task": {
       "final_e_exit": 3,
       "warmup": 1,
       "F1": 23,
       "growth_scan": 5,
-      "growth_exit": 22
+      "growth_exit": 25
     },
     "throttled_by_task": {}
   }
