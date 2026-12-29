@@ -260,16 +260,16 @@ class LivePaperTrader:
             start_discovery(depth.stop,notify,warm)
         else:
             warm()
-        if not depth.connected.wait(25):
+        if not depth.connected.wait(40 if reader.reserve else 25):
             depth.close()
             self.broker = None
-            raise RuntimeError("Upstox WebSocket not connected")
+            raise RuntimeError("Paper market data WebSocket not connected")
         if session:
             try:
                 self.feed.preflight(reader,get_ist_now())
             except Exception as exc:
                 print("[Upstox] Prior history unavailable",type(exc).__name__)
-        print("[PAPER] Upstox primary market data connected")
+        print("[PAPER] Market data connected:", "Angel One" if reader.reserve and reader.reserve.active else "Upstox")
         return True
 
     def connect_angel_one(self) -> bool:

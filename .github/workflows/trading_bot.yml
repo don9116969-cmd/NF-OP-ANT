@@ -208,7 +208,11 @@ jobs:
                   print("Upstox indicator history",token,len(prefix))
                   assert len(prefix)>=(3000 if token=="99926000" else 750)
               from src.data.real_option_feed import ensure_scrip_master
-              bank_spot = prefix[-1][4]
+              if "99926009" in missing:
+                  from src.data.session_archive import prior_index
+                  bank_spot = prior_index("99926009",day,ist_now().date())[-1][4]
+              else:
+                  bank_spot = prefix[-1][4]
               chain = ensure_scrip_master(name="BANKNIFTY")
               from datetime import datetime
               contract = min((c for c in chain if c["symbol"].endswith("CE")

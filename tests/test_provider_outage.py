@@ -50,3 +50,27 @@ class ProviderOutage(unittest.TestCase):
                 real_option_feed._read_or_download(16)
             primary.assert_called_once()
             self.assertEqual(alternate.call_count,4)
+
+    def test_confirmed_stream_stall_switches_without_second_timeout(self):
+        import threading
+        r=self.reader
+        r.depth=Mock(stop=Mock(),condition=threading.Condition(),transfer={},priority=set(),tokens=set())
+        r.depth.stop.is_set.return_value=False
+        r.depth.stop.wait.return_value=False
+        r.feed=Mock(invalid=False,mapping={})
+        r.feed.socket.return_value.recv.return_value=None
+        r.stalled=Mock(return_value=True)
+        r.stamps,r.opens,r.prices,r.subscribed={},{},{},set()
+        r.reconnects=0
+        r._run()
+        r.feed.socket.assert_called_once()
+        r.depth.disconnect.assert_called_once_with(0)
+        r.reserve.take_over.assert_called_once()
+
+    def test_start_without_primary_credentials_requires_explicit_backup(self):
+        with patch.dict(os.environ,UPSTOX_ANALYTICS_TOKEN="",NFOP_ANGEL_BACKUP="1"), \
+                patch("src.data.upstox_primary.held_contracts",return_value=[]):
+            self.assertTrue(UpstoxReader(Mock()).feed.invalid)
+            os.environ["NFOP_ANGEL_BACKUP"]="0"
+            with self.assertRaises(RuntimeError):
+                UpstoxReader(Mock())

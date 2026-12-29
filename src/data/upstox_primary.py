@@ -470,6 +470,7 @@ class UpstoxReader:
                 ws.settimeout(.5)
                 keys = {}
                 last = last_book = time.monotonic()
+                connected_at = last
                 index_seen = dict.fromkeys(INDEX,last)
                 while not depth.stop.is_set():
                     with depth.condition:
@@ -506,14 +507,21 @@ class UpstoxReader:
                         if self.books!=count:
                             last_book=time.monotonic()
                         if before!=self.feed.last_packet:
-                            failures=0
                             last = time.monotonic()
+                            # One live instrument cannot clear repeated partial-feed failures.
+                            if (last-connected_at>=60 and min(index_seen.values())>connected_at
+                                    and (len(keys)<=len(INDEX)+10 or last_book>connected_at)):
+                                failures=0
                             delay = 1
                     if not clock(9,15)<=self.now().time()<clock(15,30):
                         last = last_book = time.monotonic()
                         index_seen = dict.fromkeys(INDEX,last)
                     tick=time.monotonic()
                     if self.stalled(tick,last,index_seen,last_book,len(keys)):
+                        # A confirmed in-session stall has already consumed up to
+                        # 45 seconds. Do not wait for a second stall to switch.
+                        if self.reserve and self.reserve.ready.is_set():
+                            failures=max(failures,1)
                         raise TimeoutError("Upstox live stream stalled")
             except Exception as exc:
                 print("[Upstox] connection retry",type(exc).__name__)
