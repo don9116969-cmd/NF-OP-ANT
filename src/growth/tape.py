@@ -192,9 +192,17 @@ class Tape:
             # Volume rejection invalidates completed OHLCV, not an observed
             # first trade. Leave the forming fields empty until overlap repair.
             observed = reader.opens.get(token)
-            if not observed or observed[0]!=end or not owner.connected.is_set():
+            if not owner.connected.is_set():
+                raise ConnectionError("F1 stream disconnected")
+            if observed and observed[0]==end:
+                live = (observed[1],None,None,None,None)
+            elif end.minute%5 and start<end:
+                # When retrying a previous decision, use its now-sealed
+                # opening minute. The unrelated forming minute is unnecessary.
+                sealed=dict(params,todate=(end-MIN).strftime("%Y-%m-%d %H:%M"))
+                return self.f1(sealed)
+            else:
                 raise ConnectionError("F1 awaiting verified opening print")
-            live = (observed[1],None,None,None,None)
         # Keep a holiday/weekend out of the live opening request. A missing
         # opening print may need retries, but the sealed close does not.
         from src.utils.market_calendar import get_next_trading_day

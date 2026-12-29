@@ -95,6 +95,26 @@ class LiveTests(unittest.TestCase):
         self.depth.connected.clear()
         self.assertFalse(self.feed.frame(t+MIN).attrs["confirmed"])
 
+    def test_disputed_close_requires_verified_full_session(self):
+        t=self.now.replace(hour=9,minute=15,second=0)
+        self.now=t+2*MIN
+        self.minute(SPOT,25194.55,t+MIN,65)
+        check=self.path/"overlap.gz"
+        digest=self.feed.export(t.date(),check)
+        self.m.closed[SPOT][t+MIN]=(25194.90,25195.,25194.,25194.90,0,None)
+        with self.assertRaisesRegex(ValueError,"overlap"):
+            self.feed.restore(t.date(),digest,check)
+        self.feed.history_error="ValueError"
+        rows={t:(25194,25200,25190,25195,0)}
+        download=Mock(return_value=rows)
+        self.assertFalse(self.feed.repair_spot(download,self.now))
+        self.assertTrue(self.feed.history_error)
+        rows[t+MIN]=(25195,25200,25190,25194.75,0)
+        self.assertTrue(self.feed.repair_spot(download,self.now))
+        self.assertEqual(self.m.signal(SPOT,t+MIN)[3],25194.75)
+        self.assertIsNone(self.feed.history_error)
+        self.assertIsNone(self.feed.pending_history)
+
     def test_handover(self):
         self.end = self.end.replace(hour=9,minute=15)
         self.now = self.end+MIN+timedelta(seconds=5)

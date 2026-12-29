@@ -177,6 +177,7 @@ class Engine:
                     p.update(first_high=max(bid,p["first_high"]),first_low=min(bid,p["first_low"]),first_close=bid)
                 reason = gm.barrier(p,bid,bid)
                 if reason:
+                    p.update(trigger_bid=bid,trigger_quote=ts.isoformat())
                     self.order_exit(key,p,reason,p["target"] if reason=="target" else p["stop"],ist_now())
                     break
         if p["pending"]:
@@ -206,6 +207,7 @@ class Engine:
             self.shared_used[token,"SELL"]=q.timestamp
         self.consumed[key,token] = q.timestamp
         xp = proceeds/qty
+        p.update(exit_bids=[list(level) for level in q.bids],exit_qty=qty)
         p.update(exit_quote=str(q.timestamp),exit_source=q.source,exit_slip=1-xp/p["exit_ref"],
                  peak=max(p["peak"],xp/p["ep"]-1),mae=min(p["mae"],xp/p["ep"]-1))
         b = self.state[key]

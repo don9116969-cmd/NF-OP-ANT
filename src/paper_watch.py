@@ -102,7 +102,7 @@ def check(phase):
             print("Closing audit workflow already succeeded")
             return
         # Use the current checkout and both archives, even if the normal clock failed.
-        health.telegram(health.final_report(health.day_runs()))
+        health.telegram(health.closing_message(health.final_report(health.day_runs())))
         print("Backup closing audit accepted by Telegram")
         return
     # The workflow checkout may predate the transfer by several minutes.

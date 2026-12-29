@@ -236,6 +236,7 @@ def sync_futures_candles(
     from src.utils.journal_manager import load_futures_state, save_futures_state
     f_state = load_futures_state()
     contract = None
+    held = None
     if tape and not exclude_expiry_today:
         # A master refresh must not delay monitoring an already-held contract.
         held = json.loads(POSITION.read_bytes()).get("f1") or {}
@@ -247,8 +248,16 @@ def sync_futures_candles(
                 and str(saved.get("expiry_date") or "")>=str(ref_date)
                 and int(saved.get("lotsize",0))==int(held.get("lot_size",0))>0):
             contract = dict(saved,expiry_date=date.fromisoformat(saved["expiry_date"]))
+        # A successful roll can precede the next contract's cache refresh.
+        # Never resume the expired symbol just because that download failed.
+        elif (held.get("hybrid_165") and saved.get("symbol")==held.get("symbol")
+              and str(saved.get("expiry_date",""))>str(ref_date)
+              and str(f_state.get("expiry_date",""))<=str(ref_date)):
+            exclude_expiry_today=True
     if not contract:
         contract = get_active_futures_contract(ref_date, "NIFTY", exclude_expiry_today=exclude_expiry_today)
+        if tape and exclude_expiry_today and held and (not contract or contract["symbol"]!=held["symbol"]):
+            raise ConnectionError("Held rollover contract unavailable")
 
     if contract and str(contract["expiry_date"])[:10] == str(ref_date) and str(f_state.get("expiry_date", ""))[:10] > str(ref_date):
         contract = get_active_futures_contract(ref_date, "NIFTY", exclude_expiry_today=True)
@@ -483,12 +492,19 @@ class Hybrid:
 
             roll_h, roll_m = map(int, config.F1_ROLLOVER_TIME.split(":"))
             if exp_dt is not None and (today_date > exp_dt or (today_date == exp_dt and ist_now.time() >= dtime(roll_h, roll_m))):
-                exit_only = paused() or getattr(self, "entries_blocked", False) is True
+                live_roll = os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX"
+                cutoff = datetime.combine(exp_dt,dtime(roll_h,roll_m))+timedelta(seconds=60)
+                exit_only = paused() or getattr(self, "entries_blocked", False) is True or (live_roll and ist_now>=cutoff)
+                cause = "late rollover" if ist_now>=cutoff else "entries paused"
                 from src.data.real_option_feed import DiscoveryPending
                 try:
                     next_c = None if exit_only else get_active_futures_contract(today_date, "NIFTY", exclude_expiry_today=True)
-                except DiscoveryPending:
-                    next_c, exit_only = None, True
+                except (DiscoveryPending,ConnectionError,TimeoutError,ValueError,RuntimeError):
+                    next_c, exit_only, cause = None, True, "contract discovery unavailable"
+                if live_roll and not exit_only and (not next_c or next_c.get("symbol")==pos_contract.get("symbol")
+                        or str(next_c.get("token"))==str(pos_contract.get("token"))
+                        or str(next_c.get("expiry_date",""))[:10]<=str(today_date)):
+                    next_c, exit_only, cause = None, True, "no verified replacement"
                 if not next_c and os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX":
                     exit_only=True
                 if exit_only or (next_c and next_c["symbol"] != pos_contract.get("symbol")):
@@ -512,6 +528,7 @@ class Hybrid:
                     if old_raw is not None and new_raw is None and not exit_only and os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX":
                         # Never hold an expiring position for lack of a replacement quote.
                         exit_only=True
+                        cause="no fresh replacement quote"
                         print("[F1] No fresh next contract quote, exit only")
                     if old_raw is None or (not exit_only and new_raw is None):
                         print("[WARN] F1 rollover pending quotes for both contracts")
@@ -543,12 +560,25 @@ class Hybrid:
                         print(f"[WARN] Failed to send F1 rollover exit alert: {e}")
                     self.on_futures_exit(closed)
 
-                    if exit_only or paused():
-                        print("[F1] Exit only: rollover entry suspended")
+                    if exit_only or paused() or (live_roll and _get_ist_now()>=cutoff):
+                        self.roll_note="⚠️ F1 expiry · closed only · "+(cause if exit_only else "paused or delayed")
+                        print(self.roll_note)
                         return
+                    if live_roll:
+                        # Notification and journal writes can outlive a quote.
+                        try:
+                            fresh=self.smart_api.ltpData("NFO",next_c["symbol"],str(next_c["token"]))
+                            new_raw=float(fresh["data"]["ltp"]) if fresh["status"] else 0
+                        except Exception:
+                            new_raw=0
+                        ist_now=_get_ist_now()
+                        if not np.isfinite(new_raw) or new_raw<=0 or ist_now>=cutoff:
+                            self.roll_note="⚠️ F1 closed · replacement price missing or late"
+                            return
                     roll_equity = futures_paper_equity()
                     if not roll_equity >= config.FUTURES_MARGIN_PER_LOT * n_lots:
-                        print("[F1] Exit only: insufficient futures rollover margin")
+                        self.roll_note="⚠️ F1 expiry · closed only · insufficient margin"
+                        print(self.roll_note)
                         return
                     hybrid = cur_pos.get("hybrid_165", False)
                     basis_diff = 0 if hybrid else new_raw - old_raw
@@ -611,6 +641,7 @@ class Hybrid:
                         print(f"[WARN] Failed to send F1 rollover entry alert: {e}")
                     self.on_futures_entry(new_pos)
 
+                    self.roll_note="✅ F1 rolled to "+next_c["symbol"]
                     sync_futures_candles(self.smart_api, today_date, exclude_expiry_today=True)
                     return
 
@@ -693,6 +724,10 @@ class Futures:
 
     def collect(self,state):
         job,self.job = self.job,None
+        note=getattr(self.trader,"roll_note",None)
+        if isinstance(note,str):
+            self.trader.roll_note=None
+            self.send(note+" · PAPER")
         try:
             current = job.result()
             state["f1"] = current
@@ -706,7 +741,9 @@ class Futures:
         except Exception as exc:
             tick=time.monotonic()
             if self.delay_since is None:self.delay_since=tick
-            self.next_try=tick+(5 if tick-self.delay_since<15 else 12)
+            # Retry failed legs within the entry window. The history gate
+            # still enforces pacing and the other leg stays cached.
+            self.next_try=tick+(2 if tick-self.delay_since<45 else 10)
             reason=str(exc) if str(exc) in ("stale cursor","missing F1 candles","F1 rollover still pending") else type(exc).__name__
             overdue=(ist_now()-self.boundary).total_seconds()>=25
             if not self.lagging and (overdue or tick-self.delay_since>=15 or not isinstance(exc,ConnectionError)):

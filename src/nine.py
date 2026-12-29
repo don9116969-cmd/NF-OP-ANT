@@ -162,7 +162,9 @@ class Nine:
         self.recovering_history = bool(trader.receipt.get("previous") and not trader.receipt.get("recovery")
             and getattr(trader,"handoff_quotes_verified",False) and getattr(trader.feed,"pending_history",None)
             and trader.feed.history_error and not self.store.failed)
-        self.store.history_block = self.recovering_history
+        # Only P1-P4 consume this checkpoint. Growth and F1 use separate
+        # histories, with their own completeness and account safety checks.
+        self.store.history_block = False
         if not self.recovering_history and (trader.receipt.get("recovery") or getattr(trader.feed,"history_error",None)
                 or (trader.receipt.get("previous") and not getattr(trader,"handoff_verified",False))):
             self.store.failed=True
@@ -203,7 +205,7 @@ class Nine:
         return bool(self.publisher and self.publisher.is_alive())
 
     def free(self,slot="NIFTY"):
-        if self.store.failed or self.recovering_history or self.stop.is_set() or paused() or (self.thread.ident is not None and not self.thread.is_alive()):
+        if self.store.failed or self.stop.is_set() or paused() or (self.thread.ident is not None and not self.thread.is_alive()):
             return 0.
         return available(self.trader,self.state,slot)
 
@@ -276,8 +278,11 @@ class Nine:
                     self.recovering_history=self.store.history_block=False
                     monitor=getattr(self.trader,"health_monitor",None)
                     if monitor:monitor.stats["handoff_verified"]=True
-                    self.messages.put("✅ Handover history verified · future scans resumed")
-                checked=minute
+                    print("[WS] Handover history verified · future scans resumed")
+                if self.recovering_history:
+                    self.stop.wait(5)
+                else:
+                    checked=minute
             except Exception as exc:
                 print("[WS] Spot repair deferred",type(exc).__name__)
                 self.stop.wait(10)
@@ -371,10 +376,8 @@ class Nine:
                         break
         self.store.save(self.state)
         if closing:
-            self.messages.put(summary(self.state,ist_now().date(),"/scans"))
-            for key in CAPITAL:
-                self.messages.put(summary(self.state,ist_now().date(),"/"+key.lower(),self.trader.broker.depth))
-            self.messages.put(summary(self.state,ist_now().date()))
+            self.messages.put(summary(self.state,ist_now().date(),"/today")+
+                              "\n📋 /trades · /scans · /health")
         self.messages.put(None)
         self.sender.join(timeout=25)
         if self.sender.is_alive():raise RuntimeError("Telegram delivery queue stalled")

@@ -310,7 +310,7 @@ def resume(trader, state):
                 except (ValueError,KeyError,OSError,TypeError,EOFError) as exc:
                     # Keep managing positions. Incomplete history must block entries.
                     trader.feed.history_error = type(exc).__name__
-                    print("[HANDOFF] Invalid market history",type(exc).__name__)
+                    print("[HANDOFF] Invalid market history", type(exc).__name__, "rebuild scheduled" if getattr(trader.feed,"pending_history",None) else "checkpoint rejected")
             digest = hashlib.sha256(Path("data/final_e.json").read_bytes()).hexdigest()
             if digest != state.get("risk_sha256"):
                 raise RuntimeError("Final E handoff risk checkpoint mismatch")
@@ -365,5 +365,5 @@ def _resume(trader, state):
     trader.handoff_verified = not gaps and not history_problem
     detail = "quote gaps in "+",".join(sorted(gaps)) if gaps else "no detected quote gaps"
     if history_problem:
-        detail += " · market history unverified, entries blocked"
+        detail += " · market history unverified, P1–P4 entries blocked"
     return f"Afternoon took over {len(held)} open positions at {ist_now():%H:%M:%S} IST · {detail}."

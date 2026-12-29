@@ -410,6 +410,8 @@ class FeedMonitor:
         milestones = ("09:20","12:20") if s["session"] == "morning" else ("15:15",)
         if DAY >= DETAIL_DAY:
             milestones = ("09:20","12:20","13:01") if s["session"] == "morning" else ("15:05","15:15")
+        if os.getenv("NFOP_NINE")=="1":
+            milestones = ("09:20","12:20") if s["session"]=="morning" else ("15:05",)
         due = [m for m in milestones if m <= minute and m not in self.sent]
         if not due:
             return
@@ -469,6 +471,11 @@ class FeedMonitor:
                             lines.append(nine.backup.status())
                         lines.append("📡 "+detail[1:].replace("_"," "))
                         if flags:lines.append("⚠️ "+", ".join(flags))
+                if os.getenv("NFOP_NINE")=="1":
+                    print("[monitor]", "\n".join(lines))
+                    lines=[line for line in lines if line.startswith(("📊","🟢 Live","⚠","🚨","📡 Growth","📡 P3","⚡ F1","🛰","Angel One","Latest rejection"))]
+                    if not lines or not lines[0].startswith("📊"):
+                        lines.insert(0,f"📡 PAPER · {minute} IST")
                 telegram("\n".join(lines))
                 self.delivered.update((account,m) for m in due)
             except Exception as exc:
@@ -730,6 +737,18 @@ def unified_coverage(state, day):
     return lines
 
 
+def closing_message(report):
+    if (not isinstance(report,str) or "P1/P2/P3/P4" not in report
+            or "Paper guard coverage incomplete" in report or "No scan archive" in report):
+        return report
+    print(report)
+    keep=("⚠","🚨","❓","📋 Decision","🔍 Cond60","⚡ F1 processed","Real orders","Missing evaluation","No order")
+    important=list(dict.fromkeys(s for s in report.splitlines() if s.startswith(keep)))
+    if not important:
+        return report
+    return "🩺 PAPER · "+DAY+" · closing checks\n"+"\n".join(important)[:1900]
+
+
 def final_report(runs, *, strict=False):
     cache = {}
     reports = []
@@ -967,7 +986,7 @@ def watch():
             if os.getenv("GITHUB_RUN_ID") and report_delivered():
                 print("Closing audit already delivered")
                 return
-            message = final_report(runs)
+            message = closing_message(final_report(runs))
         elif not "09:15" <= now_ist().strftime("%H:%M") < "15:30":
             return
         elif not any(r["status"] == "in_progress" for r in runs):

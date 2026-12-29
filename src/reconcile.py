@@ -142,7 +142,17 @@ def f1(feed, ref, lines, save):
     before = read("growth.json",ref)["f1"]
     start = pd.Timestamp(old["last_1m_bar"])
     if old["expiry_date"]<=day or old["active_symbol"]!=state["active_symbol"]:
-        lines.append("❓ F1 expiry or contract change · verify rollover and both contracts manually")
+        rows=[r for r in journal("futures_journal.csv") if r["exit_date"]==day and r["symbol"]==old["active_symbol"]]
+        rolls=[r for r in rows if "Rollover" in r["exit_reason"]]
+        if nowpos and nowpos["symbol"]==old["active_symbol"] and old["expiry_date"]<=day:
+            lines.append("🚨 F1 expired contract still held")
+        elif rolls and not nowpos:
+            lines.append("⚠️ F1 expiry exit "+rolls[-1]["exit_time"]+" · flat, verify replacement")
+        elif rolls and nowpos and state["active_symbol"]==nowpos["symbol"] and state["expiry_date"]>day:
+            lines.append("F1 rollover recorded · "+nowpos["symbol"]+" · prices unverified")
+        else:
+            lines.append("❓ F1 contract transition · verify both legs")
+        lines.append("F1 expiry replay incomplete · contract records only")
         return
     if (not time(9,15)<=start.time()<=time(15,25) or str(get_next_trading_day(start.date()))!=day
             or old["active_token"]!=state["active_token"]
@@ -444,6 +454,51 @@ def reconcile(api,day,scans,ref,save=False):
     return "\n".join(lines)
 
 
+def close_archives(feed, lines):
+    """Archive only verified complete sessions, separately from trade state."""
+    state=read("futures_state.json")
+    sources=[("nifty_1min_real.csv","99926000","NSE"),
+             ("banknifty_1min_real.csv","99926009","NSE"),
+             ("hybrid_spot.csv","99926000","NSE")]
+    if state.get("expiry_date","")>=feed.day and state.get("active_token"):
+        sources.append(("nifty_fut_1min_real.csv",state["active_token"],"NFO"))
+    written=[]
+    for name,token,exchange in sources:
+        path=DATA/name
+        try:
+            frame=checked(feed.complete_session(str(token),exchange),feed.day,True)
+            if exchange=="NFO" and (frame.volume<=0).any():
+                raise ValueError("Illiquid futures session")
+            with path.open(encoding="utf8") as source:
+                prefix=[line for line in source if line.startswith("timestamp,") or line[:10]<feed.day]
+            if not prefix or not prefix[0].startswith("timestamp,") or not prefix[-1].endswith("\n"):
+                raise ValueError("Unexpected CSV header")
+            temp=path.with_suffix(".session.tmp")
+            temp.write_text("".join(prefix)+frame.to_csv(header=False),encoding="utf8")
+            temp.replace(path)
+            written.append(str(path))
+            lines.append("✅ "+name+" · 375 sealed minutes")
+        except Exception as exc:
+            lines.append("⚠️ "+name+" incomplete · "+type(exc).__name__)
+    return written
+
+
+def concise_report(report):
+    rows=report.splitlines()
+    flags=[r for r in rows if any(c in r for c in ("⚠","❓","🚨"))]
+    issues=[r for r in flags if "Possible missed" in r or "❓" in r or "🚨" in r
+            or "⚠" in r.split(" | live ")[0]]
+    output=[rows[0],f"📋 {len(flags)} checks flagged · {len(issues)} need review"]
+    output.extend(r[:190] for r in issues[:10])
+    if len(issues)>10:
+        output.append(f"… {len(issues)-10} more in report")
+    run=os.getenv("GITHUB_RUN_ID")
+    if run:
+        output.append("📎 Full replay · https://github.com/don9116969-cmd/NF-OP-ANT/actions/runs/"+run)
+    output.append("Paper only · no fills changed")
+    return "\n".join(output)
+
+
 def main():
     paper_only()
     now=ist_now()
@@ -463,13 +518,17 @@ def main():
     from src.data.upstox_primary import history_reader
     api=history_reader()
     report=reconcile(api,day,scans,ref,True)
-    names=["data/"+n for n in SYNC]
-    if "✅ F1 matched" in report and git("diff","--name-only","--",*names):
+    checks=[]
+    names=close_archives(History(api,day),checks)
+    report+="\n"+"\n".join(checks)
+    if "✅ F1 matched" in report:
+        names=sorted(set(names+["data/"+n for n in SYNC]))
+    if names and git("diff","--name-only","--",*names):
         git("add","--",*names)
         git("commit","-m","Reconcile F1 "+day+" [skip ci]","--",*names)
         git("push","origin","HEAD:refs/heads/main")
     Path("reconciliation.txt").write_text(report,encoding="utf8")
-    health.telegram(report)
+    health.telegram(concise_report(report))
     print("Telegram accepted nine-strategy reconciliation",day)
 
 

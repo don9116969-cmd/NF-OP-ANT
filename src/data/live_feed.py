@@ -205,7 +205,7 @@ class LiveFeed(CandleFeed):
         path.write_bytes(raw)
         return hashlib.sha256(raw).hexdigest()
 
-    def restore(self, day, digest, path=CHECKPOINT):
+    def restore(self, day, digest, path=CHECKPOINT, *, verified=None):
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest()!=digest:
             raise ValueError("Minute checkpoint checksum mismatch")
@@ -224,9 +224,17 @@ class LiveFeed(CandleFeed):
                 incoming[token][ts] = values
         with stream.lock:
             overlap = set(stream.closed[SPOT]).intersection(incoming.get(SPOT,{}))
-            if not overlap or stream.closed[SPOT][max(overlap)][3]!=incoming[SPOT][max(overlap)][3]:
-                raise ValueError("No matching spot overlap")
             opening = datetime.combine(day,time(9,15))
+            if verified is not None:
+                # Trust only a complete independent broker series through the
+                # last closed minute. Re-check the digest above on every retry.
+                if (len(verified)!=(now-opening)//MIN or
+                        any(now-i*MIN not in verified for i in range(1,len(verified)+1))):
+                    raise ValueError("Handover minute changed during repair")
+                incoming[SPOT]=verified
+            elif not overlap or stream.closed[SPOT][max(overlap)][3]!=incoming[SPOT][max(overlap)][3]:
+                self.pending_history = (day, digest, path, None)
+                raise ValueError("No matching spot overlap")
             coverage = set(stream.closed[SPOT]).union(incoming.get(SPOT,{}))
             if any(now-MIN*i not in coverage for i in range(2,(now-opening)//MIN+1)):
                 # Only a verified checkpoint with matching live overlap can retry.
@@ -239,10 +247,11 @@ class LiveFeed(CandleFeed):
                 stream.scale[token] = 1
         self.audit_tokens.update(tokens)
         self.depth.subscribe(set(incoming)-{SPOT})
+        self.pending_history=None
         self.center = None
 
     def repair_spot(self, download, now):
-        """Only sealed index gaps. Never replace WS data, option books or past decisions."""
+        """Patch gaps or rebuild a disputed sealed prefix. Never replay past orders."""
         from time import monotonic
         from math import isfinite
         pending = self.pending_history
@@ -258,6 +267,24 @@ class LiveFeed(CandleFeed):
         if pending:
             if pending[0] != now.date():
                 return False
+            if pending[3] is None:
+                rows = download(SPOT,first,stop-MIN,"NSE",monotonic()+6.)
+                verified = {}
+                for i in range((stop-first)//MIN):
+                    ts=first+i*MIN
+                    if ts not in rows:
+                        return False
+                    o,h,l,c,v=rows[ts]
+                    if not (all(map(isfinite,(o,h,l,c,v))) and 0<l<=min(o,c)<=max(o,c)<=h and v>=0):
+                        raise ValueError("Invalid handover history")
+                    verified[ts]=(o,h,l,c,v,None,0)
+                if not self.depth.connected.is_set():
+                    return False
+                self.restore(*pending[:3],verified=verified)
+                self.repaired+=len(verified)
+                self.pending_history=self.history_error=None
+                print("[WS] Rebuilt sealed NIFTY history",len(verified))
+                return True
             present.update(pending[3])
         holes = [first+i*MIN for i in range((stop-first)//MIN) if first+i*MIN not in present]
         if holes:

@@ -1288,8 +1288,8 @@ class LivePaperTrader:
                 self.nine.start()
             self.health_monitor = start_monitor(self.broker.depth,self)
             if self.health_monitor and isinstance(self.feed,LiveFeed):
-                if getattr(self.feed,"history_error",None):
-                    self.health_monitor.warn("Handover history unverified. Entries blocked. Exit monitoring active.")
+                if getattr(self.feed,"history_error",None) and not message:
+                    self.health_monitor.warn("P1–P4 history unverified · entries blocked · exits monitored")
                 if not self.broker.depth.tokens:
                     self.health_monitor.warn("WS options subscription list empty. Verify NFO master.")
             if self.risk:
@@ -1381,7 +1381,7 @@ class LivePaperTrader:
                     df_all = self.feed.frame(ist_now)
                     issue = self.feed.coverage_issue
                     if self.health_monitor and issue != getattr(self,"_coverage_issue",""):
-                        self.health_monitor.warn((issue+" · entries blocked, exit monitoring active.")
+                        self.health_monitor.warn((issue+" · P1–P4 paused, exits monitored.")
                                                  if issue else "✅ Spot history restored.")
                     self._coverage_issue = issue
                 elif (self.target_strategy == "portfolio" and self.feed and not df_all.empty
@@ -1615,6 +1615,8 @@ class LivePaperTrader:
             pass
 
         if self.parallel:
+            if self.nine:
+                return  # Unified closing dashboard includes all three accounts.
             for engine in self.books():
                 try:
                     send_telegram_alert(card(engine.book,today),alert_key=f"{engine.book}:SUMMARY:{today}")
@@ -1858,7 +1860,11 @@ class LivePaperTrader:
             event["elapsed_ms"] = round((time.monotonic()-started)*1000)
             event["warning"] = warn
             audit_scan(event)
-            if warn and self.health_monitor:
+            # One alert for a persistent history outage. Keep all decisions
+            # in the audit and always notify the once-daily swing windows.
+            repeated = (slot in ("p1","p4") and "handover history unverified" in event["reason"]
+                        and getattr(self,"_coverage_issue","")=="Handover history unavailable")
+            if warn and self.health_monitor and not repeated:
                 self.health_monitor.warn(f"⚠️ {LABEL[self.book]} {slot.upper()} {boundary:%H:%M} IST · {event['reason']} "
                                          f"({event['elapsed_ms']} ms). Check the scan archive.")
 

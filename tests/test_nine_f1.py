@@ -151,6 +151,29 @@ class Hybrid165Tests(unittest.TestCase):
         self.assertEqual(closed[0]["exit_p"], 24699.)
         self.assertEqual(closed[0]["exit_time"], "09:15:00")
 
+    def test_primary_roll_requires_fresh_second_leg_inside_window(self):
+        start=self.t.replace(hour=15)
+        new=dict(symbol="NEW", token="2", lotsize=65, expiry_date="2027-01-25")
+        for seconds,quotes,expect in [(9,[25100,25200,25201],True),
+                                      (60,[25100],False),(9,[25100,25200,0],False)]:
+            with self.subTest(seconds=seconds,quotes=quotes):
+                trader=Mock(entries_blocked=False)
+                trader.smart_api.ltpData.side_effect=[dict(status=True,data=dict(ltp=p)) for p in quotes]
+                dt=start+pd.Timedelta(seconds=seconds)
+                with patch.dict(live.os.environ,NFOP_DATA_PROVIDER="UPSTOX"), patch.object(
+                    live,"get_active_futures_contract",return_value=new), patch.object(
+                    live,"_get_ist_now",return_value=dt), patch.object(live,"sync_futures_candles"), patch.object(
+                    live,"send_futures_exit_alert"), patch.object(live,"send_futures_entry_alert"), patch.object(
+                    live,"futures_paper_equity",return_value=350000):
+                    live.Hybrid._roll_f1(trader,dict(self.pos),self.contract,dt.date(),dt)
+                trader.on_futures_exit.assert_called_once()
+                self.assertEqual(trader.on_futures_entry.called,expect)
+                if expect:
+                    rolled=trader.on_futures_entry.call_args.args[0]
+                    self.assertEqual(rolled["symbol"],"NEW")
+                    self.assertEqual(rolled["entry_p"],25201+live.config.FUTURES_SLIPPAGE_PTS)
+                    self.assertEqual(rolled["sl_p"],self.pos["sl_p"])
+
     def test_roll_keeps_spot_state_and_lots(self):
         trader = Mock()
         trader.smart_api.ltpData.side_effect = [dict(status=True, data=dict(ltp=p)) for p in (25100, 25200)]
