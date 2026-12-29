@@ -210,7 +210,7 @@
     "2026-12-29 11:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-29 12:11 IST \u00b7 WS connected \u00b7 WS reads Nifty 47 / Bank 0 / derivatives 23 \u00b7 repairs 112 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-29 12:16 IST \u00b7 WS connected \u00b7 WS reads Nifty 48 / Bank 0 / derivatives 23 \u00b7 repairs 113 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -234,35 +234,35 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 21110,
-    "option": 20183,
-    "spot": 350,
+    "discarded": 21746,
+    "option": 20777,
+    "spot": 360,
     "snap_units": 16,
-    "ohl_drift": 39,
-    "mismatch": 49,
+    "ohl_drift": 40,
+    "mismatch": 50,
     "verified": 31,
     "calibrated": 59,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "12:09",
-      "spot": "12:09"
+      "option": "12:14",
+      "spot": "12:14"
     },
     "reconnects": 0,
-    "repairs": 112,
+    "repairs": 113,
     "repair_index": 7,
-    "repair_derivative": 105,
+    "repair_derivative": 106,
     "gap_reads": 13,
     "ws_nfo": 23,
-    "ws_99926000": 47,
+    "ws_99926000": 48,
     "history_hits": 3,
     "full": 0,
     "errors": 0
   },
   "f1": {
-    "balance": 345397.93,
+    "balance": 336938.25,
     "base": 350000.0,
-    "cursor": "2026-12-29T12:10:00",
+    "cursor": "2026-12-29T12:15:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -319,30 +319,37 @@
         "net": -2859.62,
         "symbol": "NIFTY29DEC26FUT",
         "direction": "SHORT"
+      },
+      {
+        "exit": "2026-12-29",
+        "exit_time": "12:15:00",
+        "net": -8459.68,
+        "symbol": "NIFTY29DEC26FUT",
+        "direction": "LONG"
       }
     ],
     "position": {
       "symbol": "NIFTY29DEC26FUT",
-      "direction": "LONG",
-      "entry_p": 25358.0,
-      "sl_p": 25229.811013953822,
+      "direction": "SHORT",
+      "entry_p": 25242.9,
+      "sl_p": 25313.192749902624,
       "lots": 1,
       "lot_size": 65,
       "cost": 165000.0,
       "stop_stage": "ATR",
-      "peak_pts": 108.9,
-      "mark": 25251.0,
-      "asof": "2026-12-29 12:10"
+      "peak_pts": 0.0,
+      "mark": 25243.9,
+      "asof": "2026-12-29 12:15"
     }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 112,
+    "reads": 113,
     "throttles": 0,
     "by_task": {
       "final_e_exit": 3,
       "warmup": 1,
-      "F1": 62,
+      "F1": 63,
       "growth_scan": 5,
       "growth_exit": 41
     },
