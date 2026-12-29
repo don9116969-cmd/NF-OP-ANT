@@ -20,9 +20,9 @@
         "state": "stop",
         "peak": 0.004201680672268893,
         "mae": -0.27415966386554635,
-        "bars": 50,
+        "bars": 51,
         "pending": "",
-        "last": "2026-12-29 10:49",
+        "last": "2026-12-29 10:50",
         "dip": 0,
         "recovered": false,
         "token": "44109",
@@ -30,8 +30,8 @@
         "fill": "2026-12-29T10:00:10.082000",
         "source": "WS",
         "reference": 94.65,
-        "mark": 71.95,
-        "asof": "2026-12-29 10:50:00.181000",
+        "mark": 73.9,
+        "asof": "2026-12-29 10:51:00.189000",
         "first_high": 95.6,
         "first_low": 94.2,
         "first_close": 95.1,
@@ -196,7 +196,7 @@
     "2026-12-29 10:29": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-29 10:50 IST \u00b7 WS connected \u00b7 WS reads Nifty 20 / Bank 0 / derivatives 17 \u00b7 repairs 77 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-29 10:51 IST \u00b7 WS connected \u00b7 WS reads Nifty 21 / Bank 0 / derivatives 18 \u00b7 repairs 79 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -220,27 +220,27 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 10449,
-    "option": 10983,
-    "spot": 188,
+    "discarded": 10568,
+    "option": 11109,
+    "spot": 190,
     "snap_units": 15,
     "ohl_drift": 36,
-    "mismatch": 14,
+    "mismatch": 16,
     "verified": 31,
-    "calibrated": 59,
+    "calibrated": 58,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "10:48",
-      "spot": "10:48"
+      "option": "10:49",
+      "spot": "10:49"
     },
     "reconnects": 0,
-    "repairs": 77,
+    "repairs": 79,
     "repair_index": 7,
-    "repair_derivative": 70,
+    "repair_derivative": 72,
     "gap_reads": 13,
-    "ws_nfo": 17,
-    "ws_99926000": 20,
+    "ws_nfo": 18,
+    "ws_99926000": 21,
     "history_hits": 3,
     "full": 0,
     "errors": 0
@@ -248,7 +248,7 @@
   "f1": {
     "balance": 345397.93,
     "base": 350000.0,
-    "cursor": "2026-12-29T10:45:00",
+    "cursor": "2026-12-29T10:50:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -317,18 +317,18 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 108.9,
-      "mark": 25342.0,
-      "asof": "2026-12-29 10:45"
+      "mark": 25344.2,
+      "asof": "2026-12-29 10:50"
     }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 77,
+    "reads": 79,
     "throttles": 0,
     "by_task": {
       "final_e_exit": 3,
       "warmup": 1,
-      "F1": 27,
+      "F1": 29,
       "growth_scan": 5,
       "growth_exit": 41
     },
