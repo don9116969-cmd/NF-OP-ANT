@@ -245,3 +245,20 @@ class HotStandbyTests(unittest.TestCase):
         with patch.object(watch.health,"github",return_value=[row]):
             msg,_=watch.progress("bank",marker,runs,self.now.replace(hour=15,minute=19))
             self.assertIn("missing",msg)
+
+    def test_preopen_separates_empty_primary_and_backup(self):
+        now=datetime(2026,12,30,8,54)
+        with patch("src.data.upstox_primary.held_contracts",return_value=[]):
+            reader=UpstoxReader(Mock(),lambda:now)
+        reader.depth=self.depth
+        reader.reserve=Mock()
+        reader.reserve.candles.return_value={"data":[None]*375}
+        reader._rows=Mock(side_effect=[[],TimeoutError()])
+        reader.check_previous_session()
+        self.assertIn("2026-12-29",reader.preopen)
+        self.assertIn("Upstox 0/TimeoutError",reader.preopen)
+        self.assertIn("Angel One 375/375",reader.preopen)
+        self.assertEqual(reader.reserve.candles.call_count,2)
+        now=now.replace(hour=9,minute=15)
+        reader.check_previous_session()
+        self.assertEqual(reader._rows.call_count,2)

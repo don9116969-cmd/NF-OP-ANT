@@ -84,6 +84,7 @@ class UpstoxReader:
         self.subscribed = set()
         self.books = 0
         self.reconnects = 0
+        self.preopen = ""
         self.register(held_contracts())
 
     def register(self, rows):
@@ -360,6 +361,37 @@ class UpstoxReader:
             depth.condition.notify_all()
         return True
 
+    def check_previous_session(self):
+        """Read-only check on the running session's actual credentials.
+        Keep provider counts separate, including when one returns zero rows.
+        """
+        from src.utils.market_calendar import is_trading_day
+        day=self.now().date()-timedelta(days=1)
+        while not is_trading_day(day):
+            day-=timedelta(days=1)
+        results=[]
+        for name in ("Upstox","Angel One"):
+            counts=[]
+            for token in ("99926000","99926009"):
+                if self.depth.stop.is_set() or self.now().time()>=clock(9,12):
+                    return
+                params=dict(exchange="NSE",symboltoken=token,interval="ONE_MINUTE",
+                            fromdate=f"{day} 09:15",todate=f"{day} 15:29")
+                try:
+                    if name=="Upstox":
+                        rows=self._rows(params)
+                    elif self.reserve and self.reserve.ready.wait(5):
+                        rows=self.reserve.candles(params)["data"]
+                    else:
+                        counts.append("offline")
+                        continue
+                    counts.append(str(len(rows)))
+                except Exception as exc:
+                    counts.append(type(exc).__name__)
+            results.append(name+" "+"/".join(counts))
+        self.preopen=f"Prior {day} · NIFTY/BANK · "+" · ".join(results)
+        print("[Preflight]",self.preopen)
+
     def start(self, depth):
         self.depth = self.feed.depth = depth
         if os.getenv("NFOP_ANGEL_BACKUP")=="1":
@@ -373,6 +405,8 @@ class UpstoxReader:
                     if token not in INDEX:
                         depth.growth_minutes.lots[token] = lot
         threading.Thread(target=self._run,daemon=True,name="upstox-paper").start()
+        if os.getenv("NFOP_SESSION")=="morning" and self.now().time()<clock(9,10):
+            threading.Thread(target=self.check_previous_session,daemon=True,name="prior-data-audit").start()
 
     @staticmethod
     def stalled(tick, last, index_seen, last_book, count):

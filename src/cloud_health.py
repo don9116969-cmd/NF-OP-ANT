@@ -473,6 +473,8 @@ class FeedMonitor:
                             lines.extend(opening_evidence(s,nine.futures.trader.first_boundary))
                         if getattr(nine,"primary",None):
                             lines.append(f"🛰 Upstox primary · {nine.primary.books} books · {nine.primary.reconnects} reconnects")
+                            if "09:20" in due and getattr(nine.primary,"preopen",""):
+                                lines.append("🛰 "+nine.primary.preopen)
                             standby=getattr(nine.primary,"reserve",None)
                             if standby:
                                 mode="active" if standby.active else "authenticated" if standby.ready.is_set() else "unconfirmed"
@@ -527,7 +529,8 @@ class FeedMonitor:
             self.stats["f1_entries"]=list(nine.futures.trader.entry_observations)
             if getattr(nine,"primary",None):
                 self.stats["upstox"]=dict(nine.primary.feed.evidence(),primary=True,
-                                            books=nine.primary.books,reconnects=nine.primary.reconnects)
+                                            books=nine.primary.books,reconnects=nine.primary.reconnects,
+                                            preopen=getattr(nine.primary,"preopen",""))
                 reserve=getattr(nine.primary,"reserve",None)
                 if reserve:
                     self.stats["upstox"]["angel"]=dict(auth=reserve.ready.is_set(),
@@ -600,6 +603,8 @@ def backup_report(shifts,day):
                 lines.append(f"⚠️ {session} · Upstox ticks unverified")
             else:
                 lines.append(f"📡 {session} · {len(s['minutes'])} live minutes · {s['books']} books · {s['reconnects']} reconnects")
+            if s and s.get("preopen"):
+                lines.append("🛰 "+s["preopen"])
             if s and s.get("angel"):
                 a=s["angel"]
                 status="switched" if a["active"] else "authenticated" if a["auth"] else "unavailable"
