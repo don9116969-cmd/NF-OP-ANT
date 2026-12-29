@@ -211,7 +211,7 @@
     "2026-12-29 12:29": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-29 12:31 IST \u00b7 WS connected \u00b7 WS reads Nifty 52 / Bank 0 / derivatives 23 \u00b7 repairs 118 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-29 12:36 IST \u00b7 WS connected \u00b7 WS reads Nifty 53 / Bank 0 / derivatives 23 \u00b7 repairs 119 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -235,27 +235,27 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 23865,
-    "option": 22348,
-    "spot": 390,
+    "discarded": 24468,
+    "option": 22975,
+    "spot": 400,
     "snap_units": 18,
     "ohl_drift": 40,
-    "mismatch": 53,
+    "mismatch": 54,
     "verified": 32,
     "calibrated": 61,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "12:29",
-      "spot": "12:29"
+      "option": "12:34",
+      "spot": "12:34"
     },
     "reconnects": 0,
-    "repairs": 118,
+    "repairs": 119,
     "repair_index": 7,
-    "repair_derivative": 111,
+    "repair_derivative": 112,
     "gap_reads": 13,
     "ws_nfo": 23,
-    "ws_99926000": 52,
+    "ws_99926000": 53,
     "history_hits": 3,
     "full": 0,
     "errors": 0
@@ -263,7 +263,7 @@
   "f1": {
     "balance": 336938.25,
     "base": 350000.0,
-    "cursor": "2026-12-29T12:30:00",
+    "cursor": "2026-12-29T12:35:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -338,19 +338,19 @@
       "lot_size": 65,
       "cost": 165000.0,
       "stop_stage": "ATR",
-      "peak_pts": 36.25,
-      "mark": 25211.0,
-      "asof": "2026-12-29 12:30"
+      "peak_pts": 44.1,
+      "mark": 25220.0,
+      "asof": "2026-12-29 12:35"
     }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 118,
+    "reads": 119,
     "throttles": 0,
     "by_task": {
       "final_e_exit": 3,
       "warmup": 1,
-      "F1": 68,
+      "F1": 69,
       "growth_scan": 5,
       "growth_exit": 41
     },
