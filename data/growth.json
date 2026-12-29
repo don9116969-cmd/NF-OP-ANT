@@ -2,9 +2,10 @@
   "version": "Portfolio B Growth V1.0",
   "growth": {
     "shadow": false,
-    "balance": 75000,
-    "positions": {
-      "BN1": {
+    "balance": 73432.38,
+    "positions": {},
+    "history": [
+      {
         "strategy": "BN1",
         "entry": "2026-12-28 15:10",
         "side": "CE",
@@ -19,9 +20,9 @@
         "target": 813.45,
         "state": "stop",
         "peak": 0.04097363083164285,
-        "mae": -0.08235294117647052,
+        "mae": -0.13495605138607158,
         "bars": 20,
-        "pending": "",
+        "pending": "stop",
         "last": "2026-12-28 15:29",
         "dip": 0,
         "recovered": false,
@@ -30,19 +31,29 @@
         "fill": "2026-12-28T15:10:31.681000",
         "source": "WS",
         "reference": 357.8,
-        "mark": 348.25,
-        "asof": "2026-12-28 15:29:59.678000",
+        "mark": 250.6,
+        "asof": "2026-12-29 09:15:01.282000",
         "first_high": 374.95,
         "first_low": 368.4,
         "first_close": 372.8,
         "entry_slip": 0.03339854667411957,
         "delay": 31.842043,
         "entry_open": 357.55,
-        "open_slip": 0.03412110194378415
+        "open_slip": 0.03412110194378415,
+        "trigger": "2026-12-29T09:15:01.418074",
+        "exit_ref": 277.3125,
+        "exit_quote": "2026-12-29 09:15:01.848000",
+        "exit_source": "WS",
+        "exit_slip": -0.1533919314852379,
+        "exit": "2026-12-29 09:15",
+        "xp": 319.85,
+        "reason": "stop",
+        "fees": 70.62,
+        "net": -1567.62,
+        "balance": 73432.38
       }
-    },
-    "history": [],
-    "losses": 0,
+    ],
+    "losses": 1,
     "until": "",
     "used": "",
     "month": "2026-12",
@@ -139,23 +150,9 @@
     "feedscanNIFTY2026-12-23",
     "feedscanBN12026-12-28"
   ],
-  "audit": {
-    "2026-12-28 09:29": "no qualified setup",
-    "2026-12-28 09:59": "no qualified setup",
-    "2026-12-28 10:29": "no qualified setup",
-    "2026-12-28 10:59": "no qualified setup",
-    "2026-12-28 11:29": "no qualified setup",
-    "2026-12-28 11:59": "no qualified setup",
-    "2026-12-28 12:29": "no qualified setup",
-    "2026-12-28 12:59": "no qualified setup",
-    "2026-12-28 13:29": "no qualified setup",
-    "2026-12-28 13:59": "no qualified setup",
-    "2026-12-28 14:54": "no qualified setup",
-    "2026-12-28 15:09": "filled WS",
-    "2026-12-28 15:14": "no qualified setup"
-  },
+  "audit": {},
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-28 15:30 IST \u00b7 WS connected \u00b7 WS reads Nifty 114 / Bank 7 / derivatives 7 \u00b7 repairs 832 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-29 09:16 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 0 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -178,35 +175,18 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 22605,
-    "option": 24205,
-    "spot": 302,
-    "snap_units": 111,
-    "mismatch": 793,
-    "verified": 30,
-    "ohl_drift": 231,
-    "calibrated": 109,
+    "calibrated": 44,
     "spot_ready": true,
     "bank_ready": true,
-    "last": {
-      "option": "15:28",
-      "spot": "15:28"
-    },
+    "last": {},
     "reconnects": 0,
-    "repairs": 832,
-    "repair_index": 125,
-    "gap_reads": 3,
-    "repair_derivative": 707,
-    "ws_99926000": 114,
-    "ws_99926009": 7,
-    "ws_nfo": 7,
     "full": 0,
     "errors": 0
   },
   "f1": {
     "balance": 345397.93,
     "base": 350000.0,
-    "cursor": "2026-12-28T15:25:00",
+    "cursor": "2026-12-29T09:15:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -275,22 +255,15 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 41.1,
-      "mark": 25366.9,
-      "asof": "2026-12-28 15:25"
+      "mark": 25380.0,
+      "asof": "2026-12-29 09:15"
     }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 843,
+    "reads": 0,
     "throttles": 0,
-    "by_task": {
-      "F1": 785,
-      "warmup": 15,
-      "growth_scan": 18,
-      "strike_grid": 5,
-      "final_e_exit": 8,
-      "growth_exit": 12
-    },
+    "by_task": {},
     "throttled_by_task": {}
   }
 }
