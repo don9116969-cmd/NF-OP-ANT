@@ -270,6 +270,10 @@ def sync_futures_candles(
         changed = prev_sym != contract["symbol"]
         kwargs = dict(symbol_token=contract["token"], exchange=contract.get("exch_seg", "NFO"),
                       instrument_name=contract["symbol"], lookback_days=25, refresh_overlap=True)
+        if tape:
+            tape.watch(contract["token"],contract["lotsize"])
+            owner=getattr(tape.depth,"depth",None)
+            if owner is not None:owner.watch_priority(contract["token"])
         if changed:
             directory = os.path.dirname(os.path.abspath(local_file))
             os.makedirs(directory, exist_ok=True)
@@ -282,11 +286,10 @@ def sync_futures_candles(
             f_state.update(active_symbol=contract["symbol"], active_token=str(contract["token"]),
                            expiry_date=str(contract["expiry_date"]))
             save_futures_state(f_state)
-        else:
-            if tape:
-                tape.watch(contract["token"],contract["lotsize"])
-                owner = getattr(tape.depth,"depth",None)
-                if owner is not None:owner.watch_priority(contract["token"])
+            # On the first session after expiry the cold history endpoint
+            # omits the forming 09:15 candle. Consume its verified stream
+            # open immediately instead of waiting for another five minutes.
+        if tape or not changed:
             df_fut = sync_and_update_candles(api, local_file=local_file, tape=tape, **kwargs)
         return df_fut, contract
 

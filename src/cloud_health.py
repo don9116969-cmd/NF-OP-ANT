@@ -528,6 +528,10 @@ class FeedMonitor:
             if getattr(nine,"primary",None):
                 self.stats["upstox"]=dict(nine.primary.feed.evidence(),primary=True,
                                             books=nine.primary.books,reconnects=nine.primary.reconnects)
+                reserve=getattr(nine.primary,"reserve",None)
+                if reserve:
+                    self.stats["upstox"]["angel"]=dict(auth=reserve.ready.is_set(),
+                        active=reserve.active,reads=reserve.reads)
             else:
                 self.stats["upstox"]=nine.backup.evidence() if nine.backup else None
         from src.data.stream_minutes import StreamMinutes
@@ -596,6 +600,10 @@ def backup_report(shifts,day):
                 lines.append(f"⚠️ {session} · Upstox ticks unverified")
             else:
                 lines.append(f"📡 {session} · {len(s['minutes'])} live minutes · {s['books']} books · {s['reconnects']} reconnects")
+            if s and s.get("angel"):
+                a=s["angel"]
+                status="switched" if a["active"] else "authenticated" if a["auth"] else "unavailable"
+                lines.append(f"🛟 {session} · Angel One {status} · {a['reads']} history reads")
         if len(shifts)<2:
             lines.append("⚠️ Incomplete session evidence")
         return lines
@@ -737,6 +745,12 @@ def unified_coverage(state, day):
             missing.append(f"{at} {name} · {reason}")
     lines = [f"🔍 Cond60 + BANKNIFTY · {len(expected)-len(missing)}/{len(expected)} decisions"]
     lines.extend("⚠️ "+detail for detail in missing)
+    for minute,name in expected.items():
+        h,m=divmod(555+minute,60)
+        key=f"{day} {h:02}:{m:02}"
+        result=audit.get(key,"")
+        if result=="no qualified setup" or result.startswith(("filled ","blocked · ")):
+            lines.append(f"{key[-5:]} {name} · {result}")
     cursor = str(state.get("f1",{}).get("cursor") or "")[:16].replace("T"," ")
     if cursor != f"{day} 15:25":
         lines.append("⚠️ F1 closing cursor unconfirmed · "+(cursor or "missing"))
@@ -753,6 +767,16 @@ def unified_coverage(state, day):
                 lag=(datetime.fromisoformat(value)-boundary).total_seconds()
                 if lag>=0:delays.append(lag)
         late=sum(t>=60 for t in delays)
+        missing_times=[]
+        late_times=[]
+        for i in range(75):
+            boundary=start+timedelta(minutes=5*i)
+            value=observed.get(boundary.isoformat())
+            seconds=(datetime.fromisoformat(value)-boundary).total_seconds() if value else -1
+            if seconds<0:missing_times.append(boundary.strftime("%H:%M"))
+            if seconds>=60:late_times.append(f"{boundary:%H:%M} (+{int(seconds)}s)")
+        if late_times:lines.append("F1 late · "+", ".join(late_times))
+        if missing_times:lines.append("F1 unverified · "+", ".join(missing_times))
         badge="⚠️" if late or len(delays)!=75 else "✅"
         lines.append(f"{badge} F1 updates {len(delays)}/75 · ≥60s {late} · unverified {75-len(delays)}")
     if state.get("entry_pause"):

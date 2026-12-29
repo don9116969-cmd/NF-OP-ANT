@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: ${{ fromJSON(inputs.arm && '["start","morning","standby","handover","afternoon","swings","report"]' || '["verify"]') }}
+        phase: ${{ fromJSON(inputs.arm && inputs.dated_timers && '["start","opening","morning","standby","handover","afternoon","swings","bank","report"]' || inputs.arm && '["start","morning","standby","handover","afternoon","swings","report"]' || '["verify"]') }}
     environment: ${{ inputs.arm && inputs.dated_timers && format('paper-watch-{0}-{1}', inputs.day, matrix.phase) || format('paper-watch-{0}', matrix.phase) }}
     timeout-minutes: 18
     steps:
@@ -85,6 +85,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TARGET_DAY: ${{ inputs.day }}
+          FULL_WATCH: ${{ inputs.dated_timers }}
           PHASE: ${{ matrix.phase }}
           TRADING_MODE: PAPER
           ALLOW_REAL_ORDERS: '0'

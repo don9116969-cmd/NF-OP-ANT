@@ -204,3 +204,44 @@ class HotStandbyTests(unittest.TestCase):
         reader._rows.return_value=[(rows[0][0],(10,11,9,11,0,0)),tail]
         with self.assertRaisesRegex(ValueError,"conflicting"):
             reader.getCandleData(params)
+
+    def test_first_session_after_expiry_refreshes_open_in_same_cycle(self):
+        import tempfile
+        from pathlib import Path
+        api=Mock()
+        tape=Mock()
+        state={"active_symbol":"OLD","expiry_date":"2026-12-29"}
+        contract=dict(token="8",symbol="JAN",lotsize=65,expiry_date="2027-01-25")
+        first=datetime(2026,12,30,9,15)
+        def download(api,local_file,**kw):
+            t=first if kw.get("tape") is tape else self.now
+            frame=pd.DataFrame({"timestamp":[t]})
+            frame.to_csv(local_file,index=False)
+            return frame
+        with tempfile.TemporaryDirectory() as directory,patch.object(hybrid,"sync_and_update_candles",side_effect=download), \
+                patch("src.utils.journal_manager.load_futures_state",return_value=state), \
+                patch("src.utils.journal_manager.save_futures_state"), \
+                patch.object(hybrid,"get_active_futures_contract",return_value=contract), \
+                patch.object(hybrid,"POSITION",Mock(read_bytes=lambda:b'{"f1":null}')):
+            df,_=hybrid.sync_futures_candles(api,first.date(),str(Path(directory)/"candles.csv"),tape=tape)
+            self.assertEqual(df.iloc[-1].timestamp,first)
+            tape.watch.assert_called_once_with("8",65)
+
+    def test_dated_watch_sends_full_report_despite_prior_digest(self):
+        from src import paper_watch as watch
+        with patch.dict(os.environ,FULL_WATCH="true"),patch.object(watch.health,"telegram") as send, \
+                patch.object(watch.health,"report_delivered",return_value=True), \
+                patch.object(watch.health,"day_runs",return_value=[]), \
+                patch.object(watch.health,"final_report",return_value="full evidence"):
+            watch.check("report")
+            send.assert_called_once_with("full evidence")
+
+    def test_late_bank_check_detects_missing_final_signal(self):
+        from src import paper_watch as watch
+        marker=dict(owner="10-1")
+        runs=[dict(id=10,run_attempt=1,head_sha="abc")]
+        row=dict(context="paper/scanner/10-1",state="success",
+                 description="2026-12-29T15:18:00 6/1/1/0~Growth_12/13_F1_15:15 ok")
+        with patch.object(watch.health,"github",return_value=[row]):
+            msg,_=watch.progress("bank",marker,runs,self.now.replace(hour=15,minute=19))
+            self.assertIn("missing",msg)

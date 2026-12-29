@@ -9,7 +9,7 @@ from src import cloud_health as health
 from src.paper_clock import dispatch
 from src.utils.market_calendar import is_trading_day
 
-TIMES = {"start":"09:03","morning":"10:20","standby":"12:48","handover":"13:07",
+TIMES = {"opening":"09:19","bank":"15:19","start":"09:03","morning":"10:20","standby":"12:48","handover":"13:07",
          "afternoon":"13:20","swings":"15:06","report":"16:30"}
 
 
@@ -35,6 +35,9 @@ def progress(phase, marker, runs, now):
         if ((phase=="morning" and p4 < 2) or (phase=="afternoon" and p1 < 1)
                 or (phase=="swings" and (p1 < 6 or not p2 or not p3))):
             deficient.append(label)
+    if phase in ("opening","bank"):
+        if "_F1_" not in additional or (phase=="bank" and not additional.startswith("Growth_13/13_")):
+            deficient.append("F1 / Growth")
     if row["state"] != "success" or result != "ok":
         return text+"\n⚠️ Review "+result, "scanner stale" in result
     if deficient:
@@ -63,7 +66,7 @@ def inspect(phase, active, marker):
     today = marker.get("day") == health.DAY
     owner = marker.get("owner") if today else None
     slot = marker.get("slot") if owner in active else None
-    if phase in ("start","morning"):
+    if phase in ("start","opening","morning"):
         if slot == "morning":
             return "Morning paper process running. Check the opening feed report for live quotes.",False
         return "Morning startup unconfirmed.",True
@@ -101,6 +104,11 @@ def notify(message):
 
 def check(phase):
     if phase == "report":
+        if os.getenv("FULL_WATCH")=="true":
+            # Independent of the short scheduled digest, include every decision.
+            health.telegram(health.final_report(health.day_runs(),strict=True))
+            print("Full session report accepted by Telegram")
+            return
         if health.report_delivered():
             print("Closing audit workflow already succeeded")
             return
@@ -119,7 +127,7 @@ def check(phase):
     if phase not in ("start","standby") and not recover:
         detail,recover = progress(phase,marker,runs,health.now_ist())
         message = (message+" " if phase=="handover" else "")+detail
-    if phase=="standby" or recover:
+    if recover:
         # A spare waits behind the current job in its serialized lane. It cannot
         # claim a still-running owner's positions. A clean checkout retries on failure.
         dispatch("trading_bot.yml",verify_only="false")
@@ -148,7 +156,7 @@ def main():
         time.sleep(delay)
     current = health.now_ist()
     if current.date() != day or (phase != "report" and current.strftime("%H:%M") >=
-                                {"start":"10:20","morning":"12:23","standby":"13:07","handover":"13:20",
+                                {"start":"09:19","opening":"10:20","bank":"15:30","morning":"12:23","standby":"13:07","handover":"13:20",
                                  "afternoon":"15:00","swings":"15:15"}[phase]):
         raise RuntimeError("Stale paper check")
     try:
