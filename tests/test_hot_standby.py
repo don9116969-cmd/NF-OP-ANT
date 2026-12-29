@@ -169,3 +169,19 @@ class HotStandbyTests(unittest.TestCase):
         self.assertFalse(scanner_ack([row],state,self.now+timedelta(minutes=3)))
         self.assertFalse(scanner_ack([dict(row,state="failure"),row],state,self.now))
         self.assertFalse(scanner_ack([dict(row,context="paper/scanner/42-2")],state,self.now))
+
+    def test_midnight_empty_archive_requires_exact_prior_day(self):
+        now=datetime(2026,12,30,0,30)
+        p=dict(exchange="NSE",symboltoken=hot.SPOT,interval="ONE_MINUTE",
+               fromdate="2026-12-29 09:15",todate="2026-12-29 15:29")
+        row=["2026-12-29T15:29:00+05:30",10,11,9,10,0,0]
+        old=["2026-12-28T15:29:00+05:30",18,19,17,18,0,0]
+        with patch("src.data.upstox_primary.held_contracts",return_value=[]):
+            reader=UpstoxReader(Mock(),lambda:now)
+            reader.feed.get=Mock(side_effect=[dict(candles=[]),dict(candles=[old]),dict(candles=[row,old])])
+            self.assertEqual(reader.getCandleData(p)["data"],[row[:6]])
+            self.assertEqual(reader.feed.get.call_count,3)
+            now=datetime(2026,12,30,10,30)
+            reader.feed.get=Mock(return_value=dict(candles=[]))
+            self.assertEqual(reader.getCandleData(p)["data"],[])
+            reader.feed.get.assert_called_once()

@@ -160,6 +160,40 @@ class UpstoxReader:
                         if len(self.cache)>128:
                             self.cache.popitem(last=False)
             result.update({t:r for t,r in rows.items() if start<=t<=end})
+        # After midnight the previous session can still be on the intraday
+        # endpoint. Repair only that exact trading date before today's open.
+        # Never substitute another day's price or overwrite a conflicting bar.
+        if now.time()<clock(9,15) and end.date()<today:
+            from src.utils.market_calendar import get_next_trading_day, is_trading_day
+            day=end.date()
+            if (is_trading_day(day) and get_next_trading_day(day)==today
+                    and (not any(t.date()==day for t in result) or (index and end not in result))):
+                for alt in (f"historical-candle/intraday/{key}/minutes/1",
+                            f"historical-candle/{key}/minutes/1/{day}/{day-timedelta(days=1)}"):
+                    cache_key=(alt,boundary,day)
+                    with self.lock:
+                        recovery=self.cache.get(cache_key)
+                    if recovery is None:
+                        group=[]
+                        for row in self.feed.get(alt,5)["candles"]:
+                            stamp=datetime.fromisoformat(row[0])
+                            if stamp.tzinfo is None:
+                                raise ValueError("Missing exchange timezone")
+                            stamp=stamp.astimezone(IST)
+                            if stamp.date()==day and clock(9,15)<=stamp.time()<clock(15,30):
+                                group.append(row)
+                        recovery=parse(group,day,lot,index,boundary)
+                        if recovery:
+                            with self.lock:
+                                self.cache[cache_key]=recovery
+                                if len(self.cache)>128:
+                                    self.cache.popitem(last=False)
+                    if recovery and (not index or end in recovery):
+                        if any(t in result and result[t]!=bar for t,bar in recovery.items()):
+                            raise ValueError("Conflicting prior-session history")
+                        result.update((t,r) for t,r in recovery.items() if start<=t<=end)
+                        print("[Upstox] Prior session recovered",token,day,len(recovery))
+                        break
         return [(t.replace(tzinfo=IST).isoformat(),r) for t,r in sorted(result.items())]
 
     def getCandleData(self, params):
