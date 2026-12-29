@@ -213,7 +213,7 @@
     "2026-12-29 13:29": "paused or timed out"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-29 13:51 IST \u00b7 WS connected \u00b7 WS reads Nifty 13 / Bank 0 / derivatives 2 \u00b7 repairs 29 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-29 13:56 IST \u00b7 WS connected \u00b7 WS reads Nifty 14 / Bank 0 / derivatives 2 \u00b7 repairs 29 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -238,9 +238,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 6439,
-    "option": 6541,
-    "spot": 104,
+    "discarded": 7040,
+    "option": 7165,
+    "spot": 114,
     "snap_units": 52,
     "ohl_drift": 14,
     "mismatch": 21,
@@ -249,8 +249,8 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "13:49",
-      "spot": "13:49"
+      "option": "13:54",
+      "spot": "13:54"
     },
     "reconnects": 0,
     "repairs": 29,
@@ -258,7 +258,7 @@
     "repair_derivative": 20,
     "gap_reads": 3,
     "ws_nfo": 2,
-    "ws_99926000": 13,
+    "ws_99926000": 14,
     "full": 0,
     "errors": 0
   },
