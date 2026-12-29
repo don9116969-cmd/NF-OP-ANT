@@ -658,5 +658,30 @@
   "FUTEXIT:2026-12-29:F1:SHORT:12:15:15:00": {
     "sent_at": "2026-12-29T15:00:10.457527+05:30",
     "message_id": 914
+  },
+  "E:SUMMARY:2026-12-29": {
+    "sent_at": "2026-12-29T15:30:11.199932+05:30",
+    "message_id": 919
+  },
+  "NINE:a5ce94fadf2b95840627f66a": {
+    "sent_at": "2026-12-29T15:30:11.712342+05:30",
+    "message_id": 920
+  },
+  "NINE:5fcd7726d3058c71aa65f465": {
+    "sent_at": "2026-12-29T15:30:12.245354+05:30",
+    "message_id": 921
+  },
+  "NINE:b23b2e0af61f1fd963fa9065": {
+    "sent_at": "2026-12-29T15:30:12.765579+05:30",
+    "message_id": 922
+  },
+  "NINE:370997faa9e1c36241054dba": {
+    "sent_at": "2026-12-29T15:30:13.313420+05:30",
+    "message_id": 923
+  },
+  "NINE:db4413103c6e3a4603766335": {
+    "pending": true,
+    "message": "\ud83d\udcca PAPER \u00b7 2026-12-29 \u00b7 15:30 IST\n\n\ud83d\udfe2 NIFTY Options \u00b7 0 open\nToday \u20b9-3,209.17 \u00b7 2 closed\nBooked \u20b994,690.89 \u00b7 net \u20b9-5,309.11\nHeld \u20b90.00 \u00b7 free \u20b994,690.89\n\ud83c\udd71\ufe0f P2 + P3 \u00b7 independent entries \u00b7 full size each\n\n\ud83d\udd35 BANKNIFTY Options \u00b7 0 open\nToday \u20b9-1,567.62 \u00b7 1 closed\nBooked \u20b973,432.38 \u00b7 net \u20b9-1,567.62\nHeld \u20b90.00 \u00b7 free \u20b973,432.38\n\n\u26a1 Futures F1 \u00b7 0 open\nToday \u20b9-4,113.80 \u00b7 2 closed\nBooked \u20b9341,284.13 \u00b7 net \u20b9-8,715.87\nHeld \u20b90.00 \u00b7 free \u20b9341,284.13\n\n\ud83d\udcbc Booked \u20b9509,407.40 \u00b7 today \u20b9-8,890.59\n\ud83d\udd12 Real orders disabled \u00b7 marks excluded from totals",
+    "markup": null
   }
 }
