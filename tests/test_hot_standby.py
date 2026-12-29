@@ -185,3 +185,22 @@ class HotStandbyTests(unittest.TestCase):
             reader.feed.get=Mock(return_value=dict(candles=[]))
             self.assertEqual(reader.getCandleData(p)["data"],[])
             reader.feed.get.assert_called_once()
+
+    def test_missing_prior_session_with_live_tail(self):
+        now=datetime(2026,12,30,13,2)
+        params=dict(exchange="NSE",symboltoken=hot.SPOT,interval="ONE_MINUTE",
+                    fromdate="2026-12-21 09:15",todate="2026-12-30 13:01")
+        with patch("src.data.upstox_primary.held_contracts",return_value=[]):
+            reader=UpstoxReader(Mock(),lambda:now)
+        reader.reserve=Mock()
+        prior=self.now.replace(hour=9,minute=15,second=0)
+        rows=[[(prior+i*hot.MIN).isoformat()+"+05:30",10,11,9,10,0] for i in range(375)]
+        reader.reserve.candles.return_value={"data":rows}
+        tail=("2026-12-30T13:01:00+05:30",(12,13,11,12,0,0))
+        reader._rows=Mock(return_value=[tail])
+        data=reader.getCandleData(params)["data"]
+        self.assertEqual(data[:-1],rows)
+        self.assertEqual(data[-1],[tail[0],*tail[1][:5]])
+        reader._rows.return_value=[(rows[0][0],(10,11,9,11,0,0)),tail]
+        with self.assertRaisesRegex(ValueError,"conflicting"):
+            reader.getCandleData(params)

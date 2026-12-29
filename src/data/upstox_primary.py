@@ -169,7 +169,8 @@ class UpstoxReader:
             if (is_trading_day(day) and get_next_trading_day(day)==today
                     and (not any(t.date()==day for t in result) or (index and end not in result))):
                 for alt in (f"historical-candle/intraday/{key}/minutes/1",
-                            f"historical-candle/{key}/minutes/1/{day}/{day-timedelta(days=1)}"):
+                            f"historical-candle/{key}/minutes/1/{day}/{day-timedelta(days=1)}",
+                            f"historical-candle/{key}/minutes/1/{today}/{day}"):
                     cache_key=(alt,boundary,day)
                     with self.lock:
                         recovery=self.cache.get(cache_key)
@@ -205,6 +206,24 @@ class UpstoxReader:
             return self.reserve.candles(params)
         if self.reserve and self.reserve.ready.is_set():
             end=datetime.fromisoformat(params["todate"])
+            start=datetime.fromisoformat(params["fromdate"])
+            # A valid current tail can mask a missing previous session in
+            # multi-day indicator requests. Repair that day only, once.
+            if params["exchange"]=="NSE" and start.date()<end.date():
+                from src.utils.market_calendar import is_trading_day
+                prior=end.date()-timedelta(days=1) if end.date()==self.now().date() else end.date()
+                while prior>=start.date() and not is_trading_day(prior):
+                    prior-=timedelta(days=1)
+                if start<=datetime.combine(prior,clock(9,15)) and datetime.combine(prior,clock(15,29))<=end:
+                    saved={r[0][:16]:r for r in rows if r[0][:10]==str(prior)}
+                    if len(saved)<375:
+                        repair=self.reserve.candles(dict(params,fromdate=f"{prior} 09:15",todate=f"{prior} 15:29"))["data"]
+                        if (len(repair)!=375 or any(r[0][:16] in saved and
+                                list(saved[r[0][:16]][1:5])!=list(r[1:5]) for r in repair)):
+                            raise ValueError("Incomplete or conflicting prior index")
+                        print("[Reserve] Verified prior index session",params["symboltoken"],prior)
+                        combined=[r for r in rows if r[0][:10]!=str(prior)]
+                        rows=sorted(combined+[(r[0],r[1:]) for r in repair],key=lambda r:r[0])
             if (end<self.now().replace(second=0,microsecond=0) and clock(9,15)<=end.time()<clock(15,30)
                     and (not rows or rows[-1][0][:16]!=end.isoformat()[:16] or
                          (params["exchange"]=="NSE" and params["fromdate"][:10]==params["todate"][:10]

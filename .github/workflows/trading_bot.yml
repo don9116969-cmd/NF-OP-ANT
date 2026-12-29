@@ -258,8 +258,20 @@ jobs:
               r.login()
               params=dict(exchange="NSE",symboltoken="99926000",interval="ONE_MINUTE",
                           fromdate=f"{day} 09:15",todate=f"{day} 15:29")
-              assert len(r.candles(params)["data"])==375
-              print("Angel standby history verified",day)
+              for token in ("99926000","99926009"):
+                  assert len(r.candles(dict(params,symboltoken=token))["data"])==375
+                  print("Angel standby history verified",token,day)
+              # Fault-inject an absent previous session without replacing
+              # any primary acceptance check. Only real reserve bars count.
+              from src.data.upstox_primary import UpstoxReader
+              combined=UpstoxReader.__new__(UpstoxReader)
+              combined.reserve=r
+              combined.now=ist_now
+              combined._rows=lambda request: []
+              for token in ("99926000","99926009"):
+                  saved=combined.getCandleData(dict(params,symboltoken=token))["data"]
+                  assert len(saved)==375 and saved[0][0][:10]==str(day)
+                  print("Automatic backup restored",token,len(saved),"real candles")
               with closing(websocket.create_connection("wss://smartapisocket.angelone.in/smart-stream",
                                                        header=r.headers,timeout=8)):
                   print("Angel standby socket opened")
