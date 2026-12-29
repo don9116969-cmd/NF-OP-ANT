@@ -67,10 +67,11 @@ class UpstoxReader:
     def __init__(self, notify, now=ist_now):
         paper_only()
         token = os.getenv("UPSTOX_ANALYTICS_TOKEN","").strip()
-        if not token:
+        if not token and os.getenv("NFOP_ANGEL_BACKUP")!="1":
             raise RuntimeError("Missing Upstox Analytics token")
         self.now = now
         self.feed = Backup(token,None,notify,now)
+        self.feed.invalid = not token
         self.feed.mapping = {t:(key,1) for t,key in INDEX.items()}
         self.cache = OrderedDict()
         self.lock = threading.Lock()
@@ -198,7 +199,26 @@ class UpstoxReader:
                         break
         return [(t.replace(tzinfo=IST).isoformat(),r) for t,r in sorted(result.items())]
 
+    def _reserve_only(self):
+        return self.reserve and (self.reserve.active is True or
+                                 getattr(getattr(self,"feed",None),"invalid",False) is True)
+
+    def _prior(self, params):
+        from .session_archive import prior_index
+        try:
+            bars=self.reserve.candles(params)["data"]
+        except Exception:
+            bars=[]
+        if not bars:
+            bars=prior_index(params["symboltoken"],datetime.fromisoformat(params["fromdate"]).date(),
+                             self.now().date())
+            if bars:
+                print("[Archive] Verified prior session",params["symboltoken"],params["fromdate"])
+        return bars
+
     def getCandleData(self, params):
+        if self._reserve_only():
+            return self.reserve.candles(params)
         try:
             rows=self._rows(params)
         except Exception:
@@ -218,7 +238,7 @@ class UpstoxReader:
                 if start<=datetime.combine(prior,clock(9,15)) and datetime.combine(prior,clock(15,29))<=end:
                     saved={r[0][:16]:r for r in rows if r[0][:10]==str(prior)}
                     if len(saved)<375:
-                        repair=self.reserve.candles(dict(params,fromdate=f"{prior} 09:15",todate=f"{prior} 15:29"))["data"]
+                        repair=self._prior(dict(params,fromdate=f"{prior} 09:15",todate=f"{prior} 15:29"))
                         if (len(repair)!=375 or any(r[0][:16] in saved and
                                 list(saved[r[0][:16]][1:5])!=list(r[1:5]) for r in repair)):
                             raise ValueError("Incomplete or conflicting prior index")
@@ -234,17 +254,33 @@ class UpstoxReader:
                 except Exception:
                     alt={"data":[]}
                 if (alt["data"] and len(alt["data"])>=len(rows)
-                        and alt["data"][-1][0][:16]==end.isoformat()[:16]):
+                        and (alt["data"][-1][0][:16]==end.isoformat()[:16] or
+                             (not rows and params["exchange"]=="NFO"))):
                     return alt
+        if (not rows and self.reserve and params["exchange"]=="NSE" and
+                params["interval"]=="ONE_MINUTE" and params["fromdate"][:10]==params["todate"][:10]):
+            from .session_archive import prior_index
+            day=datetime.fromisoformat(params["fromdate"]).date()
+            archived=prior_index(params["symboltoken"],day,self.now().date())
+            if archived:
+                print("[Archive] Verified prior session",params["symboltoken"],day)
+                return dict(status=True,data=[r for r in archived if
+                    datetime.fromisoformat(params["fromdate"])<=datetime.fromisoformat(r[0]).replace(tzinfo=None)
+                    <=datetime.fromisoformat(params["todate"])])
         return dict(status=True,data=[[t,*r[:5]] for t,r in rows])
 
     def getOIData(self, params):
+        if self._reserve_only():
+            return self.reserve.candles(params,oi=True)
         try:
-            return dict(status=True,data=[dict(time=t,oi=r[5]) for t,r in self._rows(params)])
+            rows=self._rows(params)
         except Exception:
             if self.reserve and self.reserve.ready.is_set():
                 return self.reserve.candles(params,oi=True)
             raise
+        if not rows and self.reserve and self.reserve.ready.is_set():
+            return self.reserve.candles(params,oi=True)
+        return dict(status=True,data=[dict(time=t,oi=r[5]) for t,r in rows])
 
     def ltpData(self, exchange, symbol, token):
         token = str(token)

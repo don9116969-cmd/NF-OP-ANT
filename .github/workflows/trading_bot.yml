@@ -188,13 +188,18 @@ jobs:
                   day -= timedelta(days=1)
               while not is_trading_day(day):
                   day -= timedelta(days=1)
+              missing=[]
               for token in ["99926000","99926009",*sorted(held)]:
                   params = dict(exchange="NFO" if token in held else "NSE",symboltoken=token,
                                 interval="ONE_MINUTE",fromdate=f"{day} 09:15",todate=f"{day} 15:29")
                   candles = reader.getCandleData(params)["data"]
                   print("Upstox minute records",token,day,len(candles))
                   if token not in held:
-                      assert len(candles)>=370
+                      if not candles:
+                          missing.append(token)
+                          print("::warning::Upstox did not publish the requested session for "+token+" · verify Angel separately")
+                      else:
+                          assert len(candles)==375
                   else:
                       assert candles and len(reader.getOIData(params)["data"])==len(candles)
               for token,days in [("99926000",25),("99926009",8)]:
@@ -213,9 +218,18 @@ jobs:
                                  fromdate=f"{day} 09:15",todate=f"{day} 15:29")
               bars = reader.getCandleData(bank_params)["data"]
               print("Upstox BANKNIFTY contract",contract["symbol"],len(bars))
-              assert bars and len(reader.getOIData(bank_params)["data"])==len(bars)
+              if not bars and missing:
+                  print("::warning::Upstox BANKNIFTY history also unavailable for this session")
+              else:
+                  assert bars and len(reader.getOIData(bank_params)["data"])==len(bars)
               assert trader.broker.depth.connected.is_set()
-              print("Upstox independent history and stream checks passed")
+              if missing:
+                  from src.data.session_archive import prior_index
+                  for token in missing:
+                      assert len(prior_index(token,day,ist_now().date()))==375
+                  print("Upstox degraded · archived index sessions verified · Angel check required")
+              else:
+                  print("Upstox independent history and stream checks passed")
               print("Nine strategy restore and WebSocket handshake passed. No orders or alerts.")
               import os
               if os.getenv("CHECK_SCAN") == "true":
@@ -229,7 +243,6 @@ jobs:
 
       - name: Check Angel One standby
         if: ${{ !cancelled() && inputs.verify_only }}
-        continue-on-error: true
         env:
           TRADING_MODE: PAPER
           ALLOW_REAL_ORDERS: '0'
@@ -275,6 +288,12 @@ jobs:
               with closing(websocket.create_connection("wss://smartapisocket.angelone.in/smart-stream",
                                                        header=r.headers,timeout=8)):
                   print("Angel standby socket opened")
+              from src.verify_angel import verify_angel
+              r.active=True
+              def offline(request):
+                  raise AssertionError("Contacted failed primary")
+              combined._rows=offline
+              verify_angel(combined,day)
           except Exception as exc:
               print("Angel standby unavailable",type(exc).__name__)
               raise SystemExit(1)

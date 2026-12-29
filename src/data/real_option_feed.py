@@ -62,18 +62,18 @@ def validate_master(rows):
     return rows
 
 
-def _read_or_download(max_age_hours):
+def _read_or_download(max_age_hours, *, angel_only=False):
     import time
     try:
         age = time.time() - os.path.getmtime(SCRIP_MASTER_PATH)
         if 0 <= age < min(16, max_age_hours)*3600:
             with open(SCRIP_MASTER_PATH, encoding="utf8") as f:
                 rows = validate_master(json.load(f))
-                if os.getenv("NFOP_DATA_PROVIDER")!="UPSTOX" or rows[0].get("source")=="Upstox NSE":
+                if angel_only or os.getenv("NFOP_DATA_PROVIDER")!="UPSTOX" or rows[0].get("source")=="Upstox NSE":
                     return rows
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
-    endpoints = () if os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX" else _ENDPOINTS
+    endpoints = () if not angel_only and os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX" else _ENDPOINTS
     for attempt, url in enumerate(endpoints * 2):
         if attempt == 2:
             time.sleep(1)
@@ -91,6 +91,8 @@ def _read_or_download(max_age_hours):
             return rows
         except Exception as exc:
             print("[Contracts] download failed", url.split("/")[2], type(exc).__name__, getattr(exc,"code",""))
+    if angel_only:
+        raise RuntimeError("No verified Angel instrument list")
     # No Angel download available. Use actual NSE exchange IDs, never estimate
     # prices or assume that a display symbol is an exchange token.
     from src.data.upstox_backup import download_directory
@@ -105,6 +107,8 @@ def _read_or_download(max_age_hours):
         return rows
     except Exception as exc:
         print("[Contracts] NSE directory failed", type(exc).__name__)
+        if not endpoints and os.getenv("NFOP_ANGEL_BACKUP")=="1":
+            return _read_or_download(max_age_hours, angel_only=True)
         raise RuntimeError("No verified instrument list") from exc
 
 
