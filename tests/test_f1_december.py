@@ -98,3 +98,15 @@ class OpeningRecovery(unittest.TestCase):
             r.candles(dict(interval="ONE_MINUTE",exchange="NSE",symboltoken="99926000",
                            fromdate="2026-12-30 09:15",todate="2026-12-30 15:29"))
         self.assertEqual(r._read.call_count,3)
+
+    def test_live_throttle_blocks_following_requests_without_sleeping(self):
+        from src.data.angel_reserve import AngelReserve
+        r=AngelReserve(SimpleNamespace(now=lambda:self.minute))
+        r.ready.set()
+        r._read=Mock(return_value=dict(status=False,errorcode="AB1021"))
+        with patch("src.data.angel_reserve.timer.sleep") as wait:
+            for token in ("99926000","99926009"):
+                with self.assertRaises(ConnectionError):
+                    r.candles(dict(interval="ONE_MINUTE",exchange="NSE",symboltoken=token))
+            r._read.assert_called_once()
+            wait.assert_called_once()

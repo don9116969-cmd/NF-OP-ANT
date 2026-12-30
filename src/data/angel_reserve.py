@@ -14,6 +14,7 @@ class AngelReserve:
         self.ready = threading.Event()
         self.lock = threading.Lock()
         self.last = 0.
+        self.cooldown = 0.
         self.reads = 0
         self.active = False
 
@@ -53,27 +54,41 @@ class AngelReserve:
             raise ConnectionError("Reserve unavailable")
         from SmartApi.smartExceptions import DataException
         from requests.exceptions import ConnectionError as NetworkError, Timeout
-        # Retry transient SDK transport/decoding failures only outside the
-        # session. Live workers have their own deadlines and retry budgets.
-        for delay in (0, 3, 10):
-            if delay:
-                timer.sleep(delay)
-            try:
-                with self.lock:
-                    timer.sleep(max(0,self.last+1.05-timer.monotonic()))
-                    self.last=timer.monotonic()
+        def live():
+            return time(9,12)<=self.owner.now().time()<time(15,35)
+
+        # A throttled reserve must not queue a backlog behind the scanner.
+        # Preflight can wait, but stop waiting before opening preparations.
+        for attempt in range(3):
+            if attempt:
+                pause=max((12,35)[attempt-1],self.cooldown-timer.monotonic())
+                if live() or (self.owner.now().time()<time(9,12) and
+                              (self.owner.now().replace(hour=9,minute=12,second=0)-self.owner.now()).total_seconds()<=pause):
+                    raise ConnectionError("Angel history cooldown")
+                timer.sleep(pause)
+            with self.lock:
+                if self.cooldown>timer.monotonic():
+                    raise ConnectionError("Angel history cooldown")
+                timer.sleep(max(0,self.last+(1.05 if live() else 4)-timer.monotonic()))
+                self.last=timer.monotonic()
+                reason="unavailable"
+                try:
                     result=(self._oi if oi else self._read)(dict(params))
-                if not result or not result.get("status"):
+                    if result and result.get("status"):
+                        break
                     code=str((result or {}).get("errorcode",""))
-                    public=code if code.startswith(("AB","AG")) and code[2:].isdigit() and len(code)<=8 else "unknown"
-                    print("[Reserve] History rejected",params["symboltoken"],public)
-                    raise ConnectionError("Reserve history unavailable")
-                break
-            except (DataException, NetworkError, Timeout, ConnectionError) as exc:
-                # SDK messages can include raw responses. Never log them.
-                if delay==10 or time(9,12)<=self.owner.now().time()<time(15,35):
-                    raise ConnectionError("Angel history transport failed") from None
-                print("[Reserve] Retrying history",params["symboltoken"],type(exc).__name__)
+                    if code.startswith(("AB","AG")) and code[2:].isdigit() and len(code)<=8:
+                        reason=code
+                except (DataException, NetworkError, Timeout, ConnectionError) as exc:
+                    # The SDK may embed private responses. Retain only the category.
+                    reason=type(exc).__name__
+                    if "exceeding access rate" in str(exc).lower():
+                        reason="AB1021"
+                if reason=="AB1021":
+                    self.cooldown=timer.monotonic()+(15 if live() else 60)
+            print("[Reserve] History unavailable",params["symboltoken"],reason,attempt+1)
+            if live() or attempt==2:
+                raise ConnectionError("Angel history transport failed")
         start,end=[datetime.fromisoformat(params[k]) for k in ("fromdate","todate")]
         boundary=self.owner.now().replace(second=0,microsecond=0)
         rows={}
