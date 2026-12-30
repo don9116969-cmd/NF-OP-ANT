@@ -141,6 +141,16 @@ def f1(feed, ref, lines, save):
     pos = read("hybrid_position.json",ref).get("f1")
     before = read("growth.json",ref)["f1"]
     start = pd.Timestamp(old["last_1m_bar"])
+    # A flat account switches its history file on the first session after
+    # expiry. No live leg crossed contracts, so replay the new series from
+    # the old decision cursor. Never migrate a held or unconfirmed position.
+    switched = (old["expiry_date"] == str(start.date()) < day and
+                start.time() == time(15,25) and not pos and not before["position"] and
+                state["expiry_date"] >= day and old["active_symbol"] != state["active_symbol"]
+                and old["active_token"] != state["active_token"])
+    if switched:
+        old = dict(old, **{k:state[k] for k in ("active_symbol","active_token","expiry_date")})
+        lines.append("F1 flat after expiry · replay "+state["active_symbol"])
     if old["expiry_date"]<=day or old["active_symbol"]!=state["active_symbol"]:
         rows=[r for r in journal("futures_journal.csv") if r["exit_date"]==day and r["symbol"]==old["active_symbol"]]
         rolls=[r for r in rows if "Rollover" in r["exit_reason"]]
@@ -164,6 +174,8 @@ def f1(feed, ref, lines, save):
         contract = get_active_futures_contract(pd.Timestamp(day).date())
     if contract["symbol"]!=old["active_symbol"] or str(contract["token"])!=str(old["active_token"]):
         raise ValueError("contract mismatch")
+    if switched and str(contract.get("expiry_date"))[:10]!=state["expiry_date"]:
+        raise ValueError("replacement expiry mismatch")
     if isinstance(feed,History):
         spot = merged("hybrid_spot.csv",feed.complete_session("99926000","NSE"))
         today = feed.complete_session(contract["token"],"NFO")
@@ -190,12 +202,20 @@ def f1(feed, ref, lines, save):
         projected["exit",e["exit_time"][:5],e["symbol"],e["direction"],int(e["lots"]),e["exit_p"]] += 1
     actual = f1_events(journal("futures_journal.csv"),nowpos,day)
     lines.append(f"⚡ F1 · 75 boundaries · replay {len(buys)} entries / {len(sells)} exits")
-    for label, diff in [("⚠️ Replay only",projected-actual),("⚠️ Paper only",actual-projected)]:
+    # Preserve price differences without reporting a matched exit as missing.
+    def decisions(events):
+        return Counter(k[:-1] for k in events.elements())
+    price_only = projected!=actual and decisions(projected)==decisions(actual)
+    if price_only:
+        for event in (projected-actual).elements():
+            mode,tm,symbol,side,lots,price=event
+            lines.append(f"⚠️ F1 fill price differs · {tm} {mode} {symbol} {side} ×{lots} · replay ₹{price:.2f}")
+    for label, diff in ([] if price_only else [("⚠️ Replay only",projected-actual),("⚠️ Paper only",actual-projected)]):
         for mode,tm,symbol,side,lots,price in diff.elements():
             lines.append(f"{label} · {tm} {mode} {symbol} {side} ×{lots} ₹{price:.2f}")
     for (mode,tm,symbol,side,lots,price),count in actual.items():
         lines.append(f"Paper {tm} {mode} {symbol} {side} ×{lots} ₹{price:.2f}")
-    if projected!=actual or identity(result)!=identity(nowpos):
+    if decisions(projected)!=decisions(actual) or identity(result)!=identity(nowpos):
         lines.append("⚠️ F1 mismatch · checkpoint unchanged")
         return
     if result:
@@ -213,6 +233,9 @@ def f1(feed, ref, lines, save):
             lines.append("⚠️ Final bar calls for exit at next open")
         if drift:
             return
+    if price_only:
+        lines.append("F1 decisions matched · price discrepancy · checkpoint unchanged")
+        return
     if not save:
         lines.append("F1 matched · read-only")
         return

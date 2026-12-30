@@ -1,0 +1,55 @@
+import unittest
+from datetime import datetime, timedelta
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
+from src.data.upstox_primary import UpstoxReader
+from src.growth.tape import Tape
+from src import reconcile
+
+
+class OpeningRecovery(unittest.TestCase):
+    def setUp(self):
+        self.minute = datetime(2026,12,30,13,20)
+        self.reader = r = UpstoxReader.__new__(UpstoxReader)
+        r.now = lambda: self.minute + timedelta(seconds=9)
+        r.depth = Mock(priority={"54749"})
+        r.depth.upstox = r
+        r.reserve = None
+        r.open_retry = {}
+        r.opens = {}
+        r.feed = Mock(invalid=False,next_read=0,mapping={"54749":("NSE_FO|54749",65)})
+        self.row = ["2026-12-30T13:20:00+05:30",100.,120.,95.,115.,65,12345]
+        self.rows = [self.row]
+        r.feed.get.return_value = {"candles": self.rows}
+
+    def test_only_open_published(self):
+        stream = Mock(generation=1,snap_units=True)
+        stream.current_bar.return_value = None
+        tape = Tape(SimpleNamespace(depth=self.reader.depth,minutes=stream),Mock())
+        tape.read = Mock(return_value={self.minute-timedelta(minutes=i):(101,102,99,100,1)
+                                      for i in range(1,6)})
+        with patch("src.growth.tape.ist_now",self.reader.now):
+            bars = tape.f1(dict(exchange="NFO",symboltoken="54749",fromdate="2026-12-30 13:15",
+                                todate="2026-12-30 13:20"))["data"]
+        self.assertEqual(bars[-1][1:],[100.,None,None,None,None])
+        self.assertIsNone(self.reader.recover_f1_open("54749",self.minute))
+        self.reader.feed.get.assert_called_once()
+
+    def test_refuse_stale_duplicate_empty_and_fractional_lots(self):
+        for rows in ([], [self.row,self.row], [self.row[:5]+[0]], [self.row[:5]+[1]],
+                     [["2026-12-30T13:19:00+05:30",*self.row[1:]]]):
+            self.reader.open_retry.clear()
+            self.reader.feed.get.return_value={"candles":rows}
+            self.assertIsNone(self.reader.recover_f1_open("54749",self.minute))
+
+    def test_expired_open_leg_cannot_use_flat_replay(self):
+        old=dict(active_symbol="OLD",active_token="1",expiry_date="2026-12-29",
+                 last_1m_bar="2026-12-29T15:25:00")
+        current=dict(active_symbol="NEW",active_token="2",expiry_date="2027-01-25")
+        lines=[]
+        with patch.object(reconcile,"read",side_effect=[current,{}, {},old,{"f1":{"symbol":"OLD"}},
+                                                        {"f1":{"position":{"symbol":"OLD"}}}]), \
+             patch.object(reconcile,"journal",return_value=[]),patch.object(reconcile,"step_hybrid_f1") as step:
+            reconcile.f1(Mock(day="2026-12-30"),"old",lines,True)
+            step.assert_not_called()
+            self.assertIn("incomplete",lines[-1])

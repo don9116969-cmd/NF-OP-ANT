@@ -122,8 +122,10 @@ class Standby:
             self.issue = None
             return True
         except Exception as exc:
-            if self.issue != type(exc).__name__:
-                self.issue = type(exc).__name__
+            reason = str(exc) if str(exc) in ("prior session","index gap","F1 gap",
+                "incomplete spot interval","incomplete prior history","incomplete prior session") else type(exc).__name__
+            if self.issue != reason:
+                self.issue = reason
                 print("[STANDBY] History check deferred", self.issue)
             return False
         finally:

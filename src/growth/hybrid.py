@@ -189,7 +189,10 @@ def sync_and_update_candles(
                 }
                 res = tape.f1(params) if tape else history.read(api.getCandleData,params,attempts=3)
             except Exception as exc:
-                print(f"[WARN] {label} sync deferred ({type(exc).__name__}). Cached through {last_dt}.")
+                reason = str(exc) if str(exc) in ("F1 awaiting verified opening print",
+                    "F1 stream disconnected","missing F1 boundary","incomplete F1 interval",
+                    "F1 stream changed") else type(exc).__name__
+                print(f"[WARN] {label} sync deferred ({reason}). Cached through {last_dt}.")
                 return df_existing
             if not res or not res.get("status"):
                 print(f"[WARN] {label} rejected by feed. Cached through {last_dt}.")

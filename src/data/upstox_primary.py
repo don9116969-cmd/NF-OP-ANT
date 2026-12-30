@@ -78,6 +78,7 @@ class UpstoxReader:
         self.prices = {}
         self.stamps = {}
         self.opens = {}
+        self.open_retry = {}
         self.opening_bar = {}
         self.reserve = None
         self.symbols = {}
@@ -282,6 +283,33 @@ class UpstoxReader:
             return self.reserve.candles(params,oi=True)
         return dict(status=True,data=[dict(time=t,oi=r[5]) for t,r in rows])
 
+    def recover_f1_open(self, token, minute):
+        """Only the actual current I1 open. Never publish a partial bar to history."""
+        now = self.now()
+        if (minute != now.replace(second=0,microsecond=0) or minute.minute%5
+                or not clock(9,15)<=now.time()<clock(15,30) or now.second<6
+                or token not in self.depth.priority or token in INDEX
+                or not self.depth.connected.is_set() or self._reserve_only()
+                or self.feed.invalid or time.monotonic()<self.feed.next_read
+                or self.open_retry.get(token,0)>time.monotonic()):
+            return None
+        self.open_retry[token]=time.monotonic()+10
+        key,lot=self.feed.mapping[token]
+        path=f"historical-candle/intraday/{quote(key,safe='')}/minutes/1"
+        try:
+            rows=self.feed.get(path,2)["candles"]
+            exact=[row for row in rows if datetime.fromisoformat(row[0])==minute.replace(tzinfo=IST)]
+            if len(exact)!=1 or self.now().replace(second=0,microsecond=0)!=minute:
+                return None
+            value=float(exact[0][1])
+            volume=float(exact[0][5])
+            if math.isfinite(value) and value>0 and volume>0 and volume%lot==0:
+                print("[F1] Recovered exchange minute open",token,minute)
+                return value
+        except (KeyError,TypeError,IndexError,ValueError,OSError,ConnectionError) as exc:
+            print("[F1] Opening data unavailable", type(exc).__name__)
+        return None
+
     def ltpData(self, exchange, symbol, token):
         token = str(token)
         if self.reserve and self.reserve.active and exchange=="NFO" and self.symbols.get(token)==symbol:
@@ -342,11 +370,9 @@ class UpstoxReader:
                 token in (INDEX.keys() | depth.priority) and
                 self.opens.get(token,(None,))[0]!=minute):
             self.opens[token]=(minute,price)
-        # A reconnect after the first five seconds may still deliver the
-        # exchange's exact current-minute open. Never substitute a late LTP,
-        # a daily open or a previous I1 candle for this boundary.
-        if (token in (INDEX.keys() | depth.priority) and
-                self.opens.get(token,(None,))[0]!=minute and trade>=minute):
+        # An exchange I1 open outranks the first packet received locally.
+        # They can differ even on a healthy subscription.
+        if token in (INDEX.keys() | depth.priority) and trade>=minute:
             for bar in source.bars.ohlc:
                 if (bar.interval=="I1" and bar.ts==int(minute.replace(tzinfo=IST).timestamp()*1000)
                         and (index or bar.vol>0) and 0<bar.low<=bar.open<=bar.high

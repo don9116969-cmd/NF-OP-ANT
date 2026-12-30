@@ -204,7 +204,11 @@ class Tape:
                 sealed=dict(params,todate=(end-MIN).strftime("%Y-%m-%d %H:%M"))
                 return self.f1(sealed)
             else:
-                raise ConnectionError("F1 awaiting verified opening print")
+                recover=getattr(reader,"recover_f1_open",None)
+                price=recover(token,end) if recover and params["exchange"]=="NFO" else None
+                if price is None or not owner.connected.is_set():
+                    raise ConnectionError("F1 awaiting verified opening print")
+                live=(price,None,None,None,None)
         # Keep a holiday/weekend out of the live opening request. A missing
         # opening print may need retries, but the sealed close does not.
         from src.utils.market_calendar import get_next_trading_day
