@@ -211,7 +211,7 @@
     "2026-12-30 12:29": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-30 12:51 IST \u00b7 WS connected \u00b7 WS reads Nifty 49 / Bank 0 / derivatives 10 \u00b7 repairs 76 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-30 12:56 IST \u00b7 WS connected \u00b7 WS reads Nifty 50 / Bank 0 / derivatives 10 \u00b7 repairs 77 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -236,9 +236,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 23821,
-    "option": 25119,
-    "spot": 430,
+    "discarded": 24421,
+    "option": 25692,
+    "spot": 440,
     "snap_units": 32,
     "ohl_drift": 40,
     "mismatch": 12,
@@ -247,16 +247,16 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "12:49",
-      "spot": "12:49"
+      "option": "12:54",
+      "spot": "12:54"
     },
     "reconnects": 0,
-    "repairs": 76,
+    "repairs": 77,
     "repair_index": 2,
-    "repair_derivative": 74,
-    "ws_99926000": 49,
+    "repair_derivative": 75,
+    "ws_99926000": 50,
     "history_hits": 2,
-    "gap_reads": 18,
+    "gap_reads": 19,
     "ws_nfo": 10,
     "full": 0,
     "errors": 0
@@ -264,7 +264,7 @@
   "f1": {
     "balance": 331392.0,
     "base": 350000.0,
-    "cursor": "2026-12-30T12:50:00",
+    "cursor": "2026-12-30T12:55:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -348,10 +348,10 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 76,
+    "reads": 77,
     "throttles": 0,
     "by_task": {
-      "F1": 75,
+      "F1": 76,
       "warmup": 1
     },
     "throttled_by_task": {}
@@ -400,6 +400,7 @@
     "2026-12-30T12:35:00": "2026-12-30T12:35:02.560155",
     "2026-12-30T12:40:00": "2026-12-30T12:40:09.410706",
     "2026-12-30T12:45:00": "2026-12-30T12:45:10.160735",
-    "2026-12-30T12:50:00": "2026-12-30T12:50:09.407918"
+    "2026-12-30T12:50:00": "2026-12-30T12:50:09.407918",
+    "2026-12-30T12:55:00": "2026-12-30T12:55:09.402911"
   }
 }
