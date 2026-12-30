@@ -112,7 +112,8 @@
     },
     "model_time": "2026-12-30 15:00:00",
     "reserve": 5217.03,
-    "deadline": "2026-12-31T09:15:00"
+    "deadline": "2026-12-31T09:15:00",
+    "entry_alert_accepted": true
   },
   "p3": {
     "slot_key": "p3",
