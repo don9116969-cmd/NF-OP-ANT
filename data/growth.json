@@ -122,7 +122,6 @@
     "paused": false
   },
   "seen": [
-    "2026-12-22 11:59",
     "2026-12-22 12:29",
     "2026-12-22 12:59",
     "2026-12-22 13:29",
@@ -181,7 +180,8 @@
     "2026-12-29 14:54",
     "2026-12-29 15:09",
     "2026-12-29 15:14",
-    "2026-12-30 09:29"
+    "2026-12-30 09:29",
+    "2026-12-30 09:59"
   ],
   "alerts": [
     "2026-12-21pm",
@@ -202,10 +202,11 @@
     "feedscanBN12026-12-28"
   ],
   "audit": {
-    "2026-12-30 09:29": "no qualified setup"
+    "2026-12-30 09:29": "no qualified setup",
+    "2026-12-30 09:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-30 09:56 IST \u00b7 WS connected \u00b7 WS reads Nifty 8 / Bank 0 / derivatives 0 \u00b7 repairs 23 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-30 10:00 IST \u00b7 WS connected \u00b7 WS reads Nifty 8 / Bank 0 / derivatives 0 \u00b7 repairs 23 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -230,9 +231,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 4238,
-    "option": 4456,
-    "spot": 80,
+    "discarded": 4697,
+    "option": 4897,
+    "spot": 88,
     "snap_units": 27,
     "ohl_drift": 14,
     "mismatch": 10,
@@ -241,8 +242,8 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "09:54",
-      "spot": "09:54"
+      "option": "09:58",
+      "spot": "09:58"
     },
     "reconnects": 0,
     "repairs": 23,
@@ -257,7 +258,7 @@
   "f1": {
     "balance": 341284.13,
     "base": 350000.0,
-    "cursor": "2026-12-30T09:55:00",
+    "cursor": "2026-12-30T10:00:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -351,6 +352,7 @@
     "2026-12-30T09:40:00": "2026-12-30T09:40:09.430083",
     "2026-12-30T09:45:00": "2026-12-30T09:45:13.040627",
     "2026-12-30T09:50:00": "2026-12-30T09:50:15.905881",
-    "2026-12-30T09:55:00": "2026-12-30T09:55:12.642783"
+    "2026-12-30T09:55:00": "2026-12-30T09:55:12.642783",
+    "2026-12-30T10:00:00": "2026-12-30T10:00:03.091701"
   }
 }
