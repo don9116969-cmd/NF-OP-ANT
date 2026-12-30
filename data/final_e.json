@@ -1,15 +1,15 @@
 {
   "version": 1,
   "day": "2026-12-30",
-  "last": -3388.57,
+  "last": -3473.69,
   "month_base": 0.0,
   "week_base": 599.45,
-  "week_low": -3988.02,
+  "week_low": -4073.14,
   "armed": "",
   "trigger": "",
   "restart": "",
   "seen": [],
   "realized": -3388.57,
   "daily": 0.0,
-  "updated": "2026-12-30T14:55:05.036538"
+  "updated": "2026-12-30T15:00:01.404644"
 }

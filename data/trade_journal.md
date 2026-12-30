@@ -1,13 +1,15 @@
 # 📈 Live Options + Futures Trading Journal & Paper Execution Log
 
-*Last Updated: 2026-12-29 09:25:02 IST*
+*Last Updated: 2026-12-30 15:00:02 IST*
 
 ---
 
 ## 🟢 Live Active Open Positions (In-Flight)
 
-> No open positions recorded.
-> See the session audit for scanner coverage.
+| Strategy | Side | Strike / Contract | Entry Time | Entry Price | Target / Exit Rule | Stop Loss | Capital / Margin | Status |
+|:---|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Portfolio P2: Nifty EOD EMA20 Swing** | `PE` | 24700 | 2026-12-30 15:00:02.073154 | ₹79.50 | ₹127.20 | ₹60.42 | ₹5,167.50 | `🟢 ACTIVE / IN-PROGRESS` |
+| **Portfolio P3: Nifty Daily IBS Swing** | `PE` | 24700 | 2026-12-30 15:00:01.263342 | ₹77.70 | ₹135.97 | ₹59.05 | ₹5,050.50 | `🟢 ACTIVE / IN-PROGRESS` |
 
 ---
 
@@ -24,10 +26,10 @@
 ## ⚡ Futures F1: Nifty 15M SMA 10/30 Trend (Dedicated ₹3,50,000 Pool · Overnight ON)
 
 - **Starting Futures Pool**: INR 350,000.00 (1 Lot Margin ~INR 165,000)
-- **Total Closed Futures Trades**: 8
-- **Win Rate**: 37.5% (3 Wins / 5 Losses)
-- **Net Realized Futures PnL**: **INR -4,602.07**
-- **Current Futures Balance**: **INR +345,397.93** (-1.3% Return)
+- **Total Closed Futures Trades**: 11
+- **Win Rate**: 36.4% (4 Wins / 7 Losses)
+- **Net Realized Futures PnL**: **INR -18,608.00**
+- **Current Futures Balance**: **INR +331,392.00** (-5.3% Return)
 
 | Entry | Exit | Dir | Contract | Entry P | Exit P | ATR SL | Charges | Net PnL | Exit Reason |
 |:---|:---|:---:|:---|---:|---:|---:|---:|---:|:---|
@@ -39,6 +41,9 @@
 | 2026-12-21 10:30:00 | 2026-12-23 12:45:00 | SHORT | NIFTY29DEC26FUT | ₹25,627.60 | ₹25,487.10 | ₹25,532.80 | ₹991.64 | **+₹8,140.86** | Reversal Signal |
 | 2026-12-23 12:45:00 | 2026-12-24 10:20:00 | LONG | NIFTY29DEC26FUT | ₹25,487.10 | ₹25,369.00 | ₹25,347.97 | ₹982.84 | **-₹8,659.34** | ATR spot SL |
 | 2026-12-24 11:00:00 | 2026-12-28 12:00:00 | SHORT | NIFTY29DEC26FUT | ₹25,329.10 | ₹25,358.00 | ₹25,379.70 | ₹981.12 | **-₹2,859.62** | Reversal Signal |
+| 2026-12-28 12:00:00 | 2026-12-29 12:15:00 | LONG | NIFTY29DEC26FUT | ₹25,358.00 | ₹25,242.90 | ₹25,229.81 | ₹978.18 | **-₹8,459.68** | Reversal Signal |
+| 2026-12-29 12:15:00 | 2026-12-29 15:00:09 | SHORT | NIFTY29DEC26FUT | ₹25,242.90 | ₹25,161.00 | ₹25,313.19 | ₹977.62 | **+₹4,345.88** | Monthly Expiry Rollover (Exit) |
+| 2026-12-30 10:15:00 | 2026-12-30 11:05:00 | LONG | NIFTY25JAN27FUT | ₹25,621.00 | ₹25,484.00 | ₹25,321.68 | ₹987.13 | **-₹9,892.13** | ATR spot SL |
 
 ---
 
