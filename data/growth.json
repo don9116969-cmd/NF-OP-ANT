@@ -217,7 +217,7 @@
     "2026-12-30 15:14": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-30 15:20 IST \u00b7 WS connected \u00b7 WS reads Nifty 31 / Bank 0 / derivatives 10 \u00b7 repairs 31 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-30 15:21 IST \u00b7 WS connected \u00b7 WS reads Nifty 32 / Bank 0 / derivatives 10 \u00b7 repairs 32 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -242,9 +242,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 18050,
-    "option": 21231,
-    "spot": 334,
+    "discarded": 18166,
+    "option": 21364,
+    "spot": 336,
     "snap_units": 54,
     "verified": 18,
     "mismatch": 1,
@@ -253,14 +253,14 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "15:18",
-      "spot": "15:18"
+      "option": "15:19",
+      "spot": "15:19"
     },
     "reconnects": 0,
-    "ws_99926000": 31,
-    "repairs": 31,
-    "repair_derivative": 31,
-    "gap_reads": 10,
+    "ws_99926000": 32,
+    "repairs": 32,
+    "repair_derivative": 32,
+    "gap_reads": 11,
     "ws_nfo": 10,
     "history_hits": 1,
     "full": 0,
@@ -269,7 +269,7 @@
   "f1": {
     "balance": 331392.0,
     "base": 350000.0,
-    "cursor": "2026-12-30T15:15:00",
+    "cursor": "2026-12-30T15:20:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -359,17 +359,17 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 120.85,
-      "mark": 25232.5,
-      "asof": "2026-12-30 15:15"
+      "mark": 25250.2,
+      "asof": "2026-12-30 15:20"
     }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 94,
+    "reads": 95,
     "throttles": 0,
     "by_task": {
       "standby": 64,
-      "F1": 30
+      "F1": 31
     },
     "throttled_by_task": {}
   },
@@ -446,6 +446,7 @@
     "2026-12-30T15:00:00": "2026-12-30T15:00:00.771272",
     "2026-12-30T15:05:00": "2026-12-30T15:05:09.429578",
     "2026-12-30T15:10:00": "2026-12-30T15:10:09.397706",
-    "2026-12-30T15:15:00": "2026-12-30T15:15:16.108628"
+    "2026-12-30T15:15:00": "2026-12-30T15:15:16.108628",
+    "2026-12-30T15:20:00": "2026-12-30T15:20:09.412069"
   }
 }
