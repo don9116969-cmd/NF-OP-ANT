@@ -732,8 +732,7 @@
     "message_id": 962
   },
   "NINE:3dca637a9019e617fa921758": {
-    "pending": true,
-    "message": "F1 caught up through 2026-12-30T14:40:00 IST",
-    "markup": null
+    "sent_at": "2026-12-30T14:43:05.510855+05:30",
+    "message_id": 965
   }
 }
