@@ -208,7 +208,7 @@
     "2026-12-30 10:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-30 11:01 IST \u00b7 WS connected \u00b7 WS reads Nifty 24 / Bank 0 / derivatives 1 \u00b7 repairs 55 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-30 11:06 IST \u00b7 WS connected \u00b7 WS reads Nifty 25 / Bank 0 / derivatives 1 \u00b7 repairs 56 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -233,9 +233,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 11490,
-    "option": 11970,
-    "spot": 210,
+    "discarded": 12050,
+    "option": 12554,
+    "spot": 220,
     "snap_units": 28,
     "ohl_drift": 32,
     "mismatch": 10,
@@ -244,24 +244,24 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "10:59",
-      "spot": "10:59"
+      "option": "11:04",
+      "spot": "11:04"
     },
     "reconnects": 0,
-    "repairs": 55,
+    "repairs": 56,
     "repair_index": 2,
-    "repair_derivative": 53,
-    "ws_99926000": 24,
+    "repair_derivative": 54,
+    "ws_99926000": 25,
     "history_hits": 2,
-    "gap_reads": 8,
+    "gap_reads": 9,
     "ws_nfo": 1,
     "full": 0,
     "errors": 0
   },
   "f1": {
-    "balance": 341284.13,
+    "balance": 331392.0,
     "base": 350000.0,
-    "cursor": "2026-12-30T11:00:00",
+    "cursor": "2026-12-30T11:05:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -332,28 +332,23 @@
         "net": 4345.88,
         "symbol": "NIFTY29DEC26FUT",
         "direction": "SHORT"
+      },
+      {
+        "exit": "2026-12-30",
+        "exit_time": "11:05:00",
+        "net": -9892.13,
+        "symbol": "NIFTY25JAN27FUT",
+        "direction": "LONG"
       }
     ],
-    "position": {
-      "symbol": "NIFTY25JAN27FUT",
-      "direction": "LONG",
-      "entry_p": 25621.0,
-      "sl_p": 25321.683557413042,
-      "lots": 1,
-      "lot_size": 65,
-      "cost": 165000.0,
-      "stop_stage": "ATR",
-      "peak_pts": 14.0,
-      "mark": 25519.0,
-      "asof": "2026-12-30 11:00"
-    }
+    "position": null
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 55,
+    "reads": 56,
     "throttles": 0,
     "by_task": {
-      "F1": 54,
+      "F1": 55,
       "warmup": 1
     },
     "throttled_by_task": {}
@@ -380,6 +375,7 @@
     "2026-12-30T10:45:00": "2026-12-30T10:45:09.394226",
     "2026-12-30T10:50:00": "2026-12-30T10:50:22.392869",
     "2026-12-30T10:55:00": "2026-12-30T10:55:12.461724",
-    "2026-12-30T11:00:00": "2026-12-30T11:00:16.815462"
+    "2026-12-30T11:00:00": "2026-12-30T11:00:16.815462",
+    "2026-12-30T11:05:00": "2026-12-30T11:05:09.959547"
   }
 }
