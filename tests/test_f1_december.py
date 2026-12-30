@@ -53,3 +53,21 @@ class OpeningRecovery(unittest.TestCase):
             reconcile.f1(Mock(day="2026-12-30"),"old",lines,True)
             step.assert_not_called()
             self.assertIn("incomplete",lines[-1])
+
+    def test_delay_notifications_distinguish_separate_outages(self):
+        from src.growth.hybrid import Futures
+        f=Futures.__new__(Futures)
+        f.trader=SimpleNamespace()
+        f.store=Mock()
+        f.send=Mock()
+        with patch("src.growth.hybrid.ist_now",return_value=self.minute+timedelta(minutes=10)):
+            for minute in (20,25):
+                f.boundary=self.minute.replace(minute=minute)
+                f.lagging=False
+                f.delay_since=None
+                for _ in range(2):
+                    f.job=Mock()
+                    f.job.result.side_effect=ConnectionError("stale cursor")
+                    f.collect({})
+        self.assertEqual(f.send.call_count,2)
+        self.assertNotEqual(*f.send.call_args_list)

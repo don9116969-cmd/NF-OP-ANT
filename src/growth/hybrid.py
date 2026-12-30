@@ -804,7 +804,7 @@ class Futures:
             reason=str(exc) if str(exc) in ("stale cursor","missing F1 candles","F1 rollover still pending") else type(exc).__name__
             overdue=(ist_now()-self.boundary).total_seconds()>=25
             if not self.lagging and (overdue or tick-self.delay_since>=15 or not isinstance(exc,ConnectionError)):
-                self.send(f"F1 delayed · {reason} · retrying from saved cursor")
+                self.send(f"⚠️ F1 {self.boundary:%H:%M} IST delayed · {reason} · retrying from saved cursor")
                 self.lagging=True
             print("F1 retry",reason)
         self.store.save(state)
