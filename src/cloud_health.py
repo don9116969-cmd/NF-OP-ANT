@@ -308,6 +308,13 @@ class FeedMonitor:
                     tag=key+" "+slot
                     positions[tag]=dict(contract=dict(token=p["token"]),symbol=p["symbol"],entry_time=p["entry"])
                     tracked.append(tag)
+        # Shared strikes need enough simultaneous bid quantity for both exits.
+        required = Counter()
+        for slot in SLOTS:
+            position = positions.get(slot)
+            if position and not position.get("closed_record") and position.get("entry_order"):
+                token = str(position["contract"]["token"])
+                required[token] += int(position["entry_order"]["filled_qty"])
         for slot in tracked:
             pos = positions.get(slot)
             if not pos or pos.get("closed_record"):
@@ -326,6 +333,8 @@ class FeedMonitor:
                     levels=q.asks if pos["direction"]=="SHORT" else q.bids
                     if sum(size for _,size in levels)<int(pos["lots"])*int(pos["lot_size"]):
                         raise ValueError("Insufficient F1 exit depth")
+                if slot in SLOTS and required[token] > sum(size for _,size in q.bids):
+                    raise ValueError("Insufficient shared exit depth")
                 counts["fresh"] += 1
                 self.stats.setdefault("first_books_seen",{}).setdefault(key,now.isoformat())
             except (KeyError,ValueError):
@@ -335,7 +344,7 @@ class FeedMonitor:
                     since = self.gaps.setdefault(key,now)
                     age = (now-since).total_seconds()
                     if age >= 10 and key not in self.alerted:
-                        self.warn(f"🚨 {key} · no fresh quote for {int(age)}s · exits at risk")
+                        self.warn(f"🚨 {key} · no fresh quote for {int(age)}s or insufficient exit depth · exits at risk")
                         self.alerted.add(key)
                 elif key not in self.stale:
                     self.warn(f"{key} · missing fresh bid/ask at {now:%H:%M:%S} IST. Check position coverage.")
@@ -485,7 +494,7 @@ class FeedMonitor:
                         if flags:lines.append("⚠️ "+", ".join(flags))
                 if os.getenv("NFOP_NINE")=="1":
                     print("[monitor]", "\n".join(lines))
-                    lines=[line for line in lines if line.startswith(("📊","🟢 Live","⚠","🚨","📡 Growth","📡 P3","⚡ F1","🛰","Angel One","Latest rejection"))]
+                    lines=[line for line in lines if line.startswith(("📊","🟢 Live","⚠","🚨","📡 Growth","📡 P2","📡 P3","📡 F1","⚡ F1","🛰","Angel One","Latest rejection"))]
                     if not lines or not lines[0].startswith("📊"):
                         lines.insert(0,f"📡 PAPER · {minute} IST")
                 telegram("\n".join(lines))
@@ -534,7 +543,8 @@ class FeedMonitor:
                 reserve=getattr(nine.primary,"reserve",None)
                 if reserve:
                     self.stats["upstox"]["angel"]=dict(auth=reserve.ready.is_set(),
-                        active=reserve.active,reads=reserve.reads)
+                        active=reserve.active,reads=reserve.reads,
+                        throttles=reserve.throttles,errors=reserve.history_errors)
             else:
                 self.stats["upstox"]=nine.backup.evidence() if nine.backup else None
         from src.data.stream_minutes import StreamMinutes
@@ -584,10 +594,10 @@ def day_runs():
 def opening_evidence(stats,first):
     lines=[]
     for key,book in stats.get("held_books",{}).items():
-        if key.startswith("P3 "):
+        if key.startswith(("P2 ","P3 ","F1 ")):
             seen=stats.get("first_books_seen",{}).get(key)
             lines.append(f"📡 {key} · first fresh book observed {seen[11:19]} IST"
-                         if seen else "⚠️ P3 · no fresh book observed")
+                         if seen else f"⚠️ {key} · no fresh book observed")
     if first and first[0][:16]==stats["day"]+"T09:15":
         lines.append(f"⚡ F1 09:15 boundary recorded at {first[1][11:19]} IST")
     else:
@@ -609,6 +619,8 @@ def backup_report(shifts,day):
                 a=s["angel"]
                 status="switched" if a["active"] else "authenticated" if a["auth"] else "unavailable"
                 lines.append(f"🛟 {session} · Angel One {status} · {a['reads']} history reads")
+                if "throttles" in a:
+                    lines.append(f"Angel history · {a['errors']} failed attempts incl. {a['throttles']} throttles")
         if len(shifts)<2:
             lines.append("⚠️ Incomplete session evidence")
         return lines
@@ -780,6 +792,8 @@ def unified_coverage(state, day):
             seconds=(datetime.fromisoformat(value)-boundary).total_seconds() if value else -1
             if seconds<0:missing_times.append(boundary.strftime("%H:%M"))
             if seconds>=60:late_times.append(f"{boundary:%H:%M} (+{int(seconds)}s)")
+        if delays:
+            lines.append(f"⚡ F1 processing delay · avg {sum(delays)/len(delays):.1f}s · max {max(delays):.1f}s")
         if late_times:lines.append("F1 late · "+", ".join(late_times))
         if missing_times:lines.append("F1 unverified · "+", ".join(missing_times))
         badge="⚠️" if late or len(delays)!=75 else "✅"

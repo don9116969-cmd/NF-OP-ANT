@@ -16,6 +16,7 @@ class AngelReserve:
         self.last = 0.
         self.cooldown = 0.
         self.reads = 0
+        self.throttles = self.history_errors = 0
         self.active = False
 
     def login(self):
@@ -84,7 +85,9 @@ class AngelReserve:
                     reason=type(exc).__name__
                     if "exceeding access rate" in str(exc).lower():
                         reason="AB1021"
+                self.history_errors += 1
                 if reason=="AB1021":
+                    self.throttles += 1
                     self.cooldown=timer.monotonic()+(15 if live() else 60)
             print("[Reserve] History unavailable",params["symboltoken"],reason,attempt+1)
             if live() or attempt==2:

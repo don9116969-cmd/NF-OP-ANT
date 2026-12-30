@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       dated_timers:
-        description: Use preconfigured day-specific environment timers for a same-day start
+        description: Use preconfigured day-specific environment timers for today or tomorrow
         type: boolean
         default: false
       arm:
@@ -39,14 +39,15 @@ jobs:
     permissions: {}
     timeout-minutes: 3
     steps:
-      - name: Check same-day timer selection
+      - name: Check dated timer selection
         if: inputs.arm && inputs.dated_timers
         env:
           TARGET_DAY: ${{ inputs.day }}
           DEFER: ${{ inputs.defer }}
         run: |
           test "$DEFER" = false
-          test "$TARGET_DAY" = "$(TZ=Asia/Kolkata date +%F)"
+          export TZ=Asia/Kolkata
+          test "$TARGET_DAY" = "$(date +%F)" || test "$TARGET_DAY" = "$(date -d tomorrow +%F)"
       - name: Validate the phase timer window
         if: inputs.arm && inputs.defer
         env:
