@@ -206,7 +206,7 @@
     "2026-12-30 09:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-30 10:11 IST \u00b7 WS connected \u00b7 WS reads Nifty 12 / Bank 0 / derivatives 1 \u00b7 repairs 30 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-30 10:16 IST \u00b7 WS connected \u00b7 WS reads Nifty 13 / Bank 0 / derivatives 1 \u00b7 repairs 31 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -231,9 +231,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 5930,
-    "option": 6139,
-    "spot": 110,
+    "discarded": 6474,
+    "option": 6729,
+    "spot": 120,
     "snap_units": 27,
     "ohl_drift": 19,
     "mismatch": 10,
@@ -242,16 +242,16 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "10:09",
-      "spot": "10:09"
+      "option": "10:14",
+      "spot": "10:14"
     },
     "reconnects": 0,
-    "repairs": 30,
+    "repairs": 31,
     "repair_index": 2,
-    "repair_derivative": 28,
-    "ws_99926000": 12,
+    "repair_derivative": 29,
+    "ws_99926000": 13,
     "history_hits": 1,
-    "gap_reads": 4,
+    "gap_reads": 5,
     "ws_nfo": 1,
     "full": 0,
     "errors": 0
@@ -259,7 +259,7 @@
   "f1": {
     "balance": 341284.13,
     "base": 350000.0,
-    "cursor": "2026-12-30T10:10:00",
+    "cursor": "2026-12-30T10:15:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -332,14 +332,26 @@
         "direction": "SHORT"
       }
     ],
-    "position": null
+    "position": {
+      "symbol": "NIFTY25JAN27FUT",
+      "direction": "LONG",
+      "entry_p": 25621.0,
+      "sl_p": 25321.683557413042,
+      "lots": 1,
+      "lot_size": 65,
+      "cost": 165000.0,
+      "stop_stage": "ATR",
+      "peak_pts": 0.0,
+      "mark": 25620.0,
+      "asof": "2026-12-30 10:15"
+    }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 31,
+    "reads": 32,
     "throttles": 0,
     "by_task": {
-      "F1": 30,
+      "F1": 31,
       "warmup": 1
     },
     "throttled_by_task": {}
@@ -356,6 +368,7 @@
     "2026-12-30T09:55:00": "2026-12-30T09:55:12.642783",
     "2026-12-30T10:00:00": "2026-12-30T10:00:03.091701",
     "2026-12-30T10:05:00": "2026-12-30T10:05:25.470002",
-    "2026-12-30T10:10:00": "2026-12-30T10:10:09.423669"
+    "2026-12-30T10:10:00": "2026-12-30T10:10:09.423669",
+    "2026-12-30T10:15:00": "2026-12-30T10:15:10.650531"
   }
 }

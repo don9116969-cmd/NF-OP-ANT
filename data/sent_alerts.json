@@ -698,5 +698,9 @@
   "NINE:e22aee1d4bc5985428ce7ec3": {
     "sent_at": "2026-12-30T09:30:29.804316+05:30",
     "message_id": 939
+  },
+  "FUTENTRY:2026-12-30:F1:LONG:NIFTY25JAN27FUT:10:15": {
+    "sent_at": "2026-12-30T10:15:10.556335+05:30",
+    "message_id": 940
   }
 }
