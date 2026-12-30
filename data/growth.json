@@ -201,23 +201,9 @@
     "feedscanNIFTY2026-12-23",
     "feedscanBN12026-12-28"
   ],
-  "audit": {
-    "2026-12-29 09:29": "no qualified setup",
-    "2026-12-29 09:59": "filled WS",
-    "2026-12-29 10:29": "no qualified setup",
-    "2026-12-29 10:59": "no qualified setup",
-    "2026-12-29 11:29": "no qualified setup",
-    "2026-12-29 11:59": "no qualified setup",
-    "2026-12-29 12:29": "no qualified setup",
-    "2026-12-29 12:59": "no qualified setup",
-    "2026-12-29 13:29": "paused or timed out",
-    "2026-12-29 13:59": "no qualified setup",
-    "2026-12-29 14:54": "no qualified setup",
-    "2026-12-29 15:09": "no qualified setup",
-    "2026-12-29 15:14": "no qualified setup"
-  },
+  "audit": {},
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-29 15:30 IST \u00b7 WS connected \u00b7 WS reads Nifty 36 / Bank 0 / derivatives 4 \u00b7 repairs 62 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-30 09:16 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 0 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -242,34 +228,18 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 19683,
-    "option": 18583,
-    "spot": 302,
-    "snap_units": 56,
-    "ohl_drift": 30,
-    "mismatch": 47,
-    "verified": 9,
-    "calibrated": 58,
+    "calibrated": 34,
     "spot_ready": true,
     "bank_ready": true,
-    "last": {
-      "option": "15:28",
-      "spot": "15:28"
-    },
+    "last": {},
     "reconnects": 0,
-    "repairs": 62,
-    "repair_index": 9,
-    "repair_derivative": 53,
-    "gap_reads": 7,
-    "ws_nfo": 4,
-    "ws_99926000": 36,
     "full": 0,
     "errors": 0
   },
   "f1": {
     "balance": 341284.13,
     "base": 350000.0,
-    "cursor": "2026-12-29T15:25:00",
+    "cursor": "2026-12-30T09:15:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -344,15 +314,16 @@
     ],
     "position": null
   },
-  "entry_pause": true,
+  "entry_pause": false,
   "history_requests": {
-    "reads": 62,
+    "reads": 2,
     "throttles": 0,
     "by_task": {
-      "warmup": 1,
-      "F1": 59,
-      "growth_scan": 2
+      "F1": 2
     },
     "throttled_by_task": {}
+  },
+  "f1_observed": {
+    "2026-12-30T09:15:00": "2026-12-30T09:15:12.142675"
   }
 }
