@@ -122,7 +122,6 @@
     "paused": false
   },
   "seen": [
-    "2026-12-22 15:09",
     "2026-12-23 09:29",
     "2026-12-23 09:59",
     "2026-12-23 10:29",
@@ -181,7 +180,8 @@
     "2026-12-30 10:59",
     "2026-12-30 11:29",
     "2026-12-30 11:59",
-    "2026-12-30 12:29"
+    "2026-12-30 12:29",
+    "2026-12-30 12:59"
   ],
   "alerts": [
     "2026-12-21pm",
@@ -208,10 +208,11 @@
     "2026-12-30 10:59": "no qualified setup",
     "2026-12-30 11:29": "no qualified setup",
     "2026-12-30 11:59": "no qualified setup",
-    "2026-12-30 12:29": "no qualified setup"
+    "2026-12-30 12:29": "no qualified setup",
+    "2026-12-30 12:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-30 12:56 IST \u00b7 WS connected \u00b7 WS reads Nifty 50 / Bank 0 / derivatives 10 \u00b7 repairs 77 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-30 13:01 IST \u00b7 WS connected \u00b7 WS reads Nifty 52 / Bank 0 / derivatives 10 \u00b7 repairs 81 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -236,25 +237,25 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 24421,
-    "option": 25692,
-    "spot": 440,
+    "discarded": 24980,
+    "option": 26308,
+    "spot": 450,
     "snap_units": 32,
     "ohl_drift": 40,
     "mismatch": 12,
-    "verified": 40,
+    "verified": 44,
     "calibrated": 66,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "12:54",
-      "spot": "12:54"
+      "option": "12:59",
+      "spot": "12:59"
     },
     "reconnects": 0,
-    "repairs": 77,
+    "repairs": 81,
     "repair_index": 2,
-    "repair_derivative": 75,
-    "ws_99926000": 50,
+    "repair_derivative": 79,
+    "ws_99926000": 52,
     "history_hits": 2,
     "gap_reads": 19,
     "ws_nfo": 10,
@@ -264,7 +265,7 @@
   "f1": {
     "balance": 331392.0,
     "base": 350000.0,
-    "cursor": "2026-12-30T12:55:00",
+    "cursor": "2026-12-30T13:00:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -344,14 +345,26 @@
         "direction": "LONG"
       }
     ],
-    "position": null
+    "position": {
+      "symbol": "NIFTY25JAN27FUT",
+      "direction": "SHORT",
+      "entry_p": 25316.4,
+      "sl_p": 25250.0014406704,
+      "lots": 1,
+      "lot_size": 65,
+      "cost": 165000.0,
+      "stop_stage": "ATR",
+      "peak_pts": 0.0,
+      "mark": 25317.4,
+      "asof": "2026-12-30 13:00"
+    }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 77,
+    "reads": 81,
     "throttles": 0,
     "by_task": {
-      "F1": 76,
+      "F1": 80,
       "warmup": 1
     },
     "throttled_by_task": {}
@@ -401,6 +414,7 @@
     "2026-12-30T12:40:00": "2026-12-30T12:40:09.410706",
     "2026-12-30T12:45:00": "2026-12-30T12:45:10.160735",
     "2026-12-30T12:50:00": "2026-12-30T12:50:09.407918",
-    "2026-12-30T12:55:00": "2026-12-30T12:55:09.402911"
+    "2026-12-30T12:55:00": "2026-12-30T12:55:09.402911",
+    "2026-12-30T13:00:00": "2026-12-30T13:00:19.344427"
   }
 }
