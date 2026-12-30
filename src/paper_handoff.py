@@ -394,9 +394,12 @@ def _resume(trader, state):
                 trader.note_bid(p, stamp, bid)
         if (ist_now()-last).total_seconds() > 2:
             gaps.add(slot)
-        if p.get("pending_exit"):
-            trader.save_active_positions()
         trader.buffered_from[slot] = last
+    # Persist all crossings before the first sell can block on a fresh book
+    # or Telegram. Shared strikes still need separate post-submission fills.
+    if any(p.get("pending_exit") for p in held.values()):
+        trader.save_active_positions()
+    for slot,p in held.items():
         trader._check_depth_exit(slot,p,ist_now())
     history_problem = getattr(getattr(trader,"feed",None),"history_error",None)
     trader.handoff_quotes_verified = not gaps

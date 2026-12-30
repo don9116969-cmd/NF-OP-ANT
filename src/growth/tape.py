@@ -188,23 +188,28 @@ class Tape:
         live = self.stream.current_bar(token,end) if end==current else None
         owner = getattr(self.depth,"depth",None)
         reader = getattr(owner,"upstox",None)
-        # After failover only the reserve stream can prove a current open.
-        if (isinstance(getattr(reader,"opens",None),dict) and end==current
-                and not getattr(getattr(reader,"reserve",None),"active",False)):
+        # Keep the first post-failover trade separate from primary snapshots.
+        # A new stream can verify the opening print before volume calibration.
+        reserve = getattr(getattr(reader,"reserve",None),"active",False) is True
+        opens = getattr(owner,"reserve_opens",None) if reserve else getattr(reader,"opens",None)
+        if isinstance(opens,dict) and end==current:
             # Volume rejection invalidates completed OHLCV, not an observed
             # first trade. Leave the forming fields empty until overlap repair.
-            observed = reader.opens.get(token)
+            observed = opens.get(token)
             if not owner.connected.is_set():
                 raise ConnectionError("F1 stream disconnected")
             if observed and observed[0]==end:
                 live = (observed[1],None,None,None,None)
+            elif reserve and live:
+                # Keep an independently calibrated Angel minute when available.
+                pass
             elif end.minute%5 and start<end:
                 # When retrying a previous decision, use its now-sealed
                 # opening minute. The unrelated forming minute is unnecessary.
                 sealed=dict(params,todate=(end-MIN).strftime("%Y-%m-%d %H:%M"))
                 return self.f1(sealed)
             else:
-                recover=getattr(reader,"recover_f1_open",None)
+                recover=None if reserve else getattr(reader,"recover_f1_open",None)
                 price=recover(token,end) if recover and params["exchange"]=="NFO" else None
                 if price is None or not owner.connected.is_set():
                     raise ConnectionError("F1 awaiting verified opening print")

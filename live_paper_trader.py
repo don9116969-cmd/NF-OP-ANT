@@ -251,6 +251,9 @@ class LivePaperTrader:
         self.feed = LiveFeed(depth,CANDLE_FILE,get_ist_now)
         for token in tokens():
             depth.track_open(token)
+            # The first F1 print can arrive before contract discovery or Nine.
+            if reader.symbols.get(str(token),"").endswith("FUT"):
+                depth.watch_priority(token)
         self._buffer_overnight()
         reader.start(depth)
         def warm():
@@ -1283,6 +1286,10 @@ class LivePaperTrader:
             message = resume(self,self.receipt) if self.receipt else None
             if not self.receipt.get("previous"):
                 if self.book == "E":
+                    # Persist simultaneous opening crossings before a timed
+                    # P2 sell can wait for depth or journal delivery.
+                    if self.latch_transfer_exits():
+                        self.save_active_positions()
                     self._paper_wait(.01)
                 self._warm_depth(today_date)
             if os.getenv("NFOP_NINE")=="1":
@@ -1981,10 +1988,12 @@ class LivePaperTrader:
         return False
 
     def latch_transfer_exits(self):
-        # Capture crossings during readiness checks. Only the successor may fill.
+        # Capture all buffered crossings before starting any execution.
+        changed = False
         for slot,pos in self.active_positions.items():
-            if pos and pos.get("entry_order"):
-                self._latch_buffered_exit(slot,pos)
+            if pos and pos.get("entry_order") and self._latch_buffered_exit(slot,pos):
+                changed = True
+        return changed
 
     def _check_depth_exit(self, slot, pos, now):
         """Trigger on executable bids and retain unfilled exit intent across restarts."""

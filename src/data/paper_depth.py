@@ -77,6 +77,7 @@ class MarketDepth:
         self.tokens = set()
         self.latest = {}
         self.transfer = {}
+        self.reserve_opens = {}
         self.trades = {}
         self.boundaries = {}
         self.condition = threading.Condition()
@@ -282,6 +283,7 @@ class MarketDepth:
                 if self.growth_minutes:self.growth_minutes.reset()
                 self.last_packet.clear()
                 self.trades.clear()
+                self.reserve_opens.clear()
                 self.boundaries.clear()
 
     def _stream(self, headers, lane=0):
@@ -380,8 +382,8 @@ class MarketDepth:
                                                 if token!=SPOT:
                                                     raw=struct.unpack_from("<q",data,123)[0]
                                                     trade=datetime.fromtimestamp(raw/1000 if raw>10**11 else raw,IST).replace(tzinfo=None)
-                                                if price>0 and minute<=trade<=ts and reader.opens.get(token,(None,))[0]!=minute:
-                                                    reader.opens[token]=(minute,price)
+                                                if price>0 and minute<=trade<=ts and self.reserve_opens.get(token,(None,))[0]!=minute:
+                                                    self.reserve_opens[token]=(minute,price)
                                         if self.growth_minutes:
                                             self.growth_minutes.packet(data,now,IST)
                                             if token=="99926009":continue
