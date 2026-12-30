@@ -205,7 +205,7 @@
     "2026-12-30 09:29": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-30 09:30 IST \u00b7 WS connected \u00b7 WS reads Nifty 1 / Bank 0 / derivatives 0 \u00b7 repairs 6 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-30 09:31 IST \u00b7 WS connected \u00b7 WS reads Nifty 3 / Bank 0 / derivatives 0 \u00b7 repairs 13 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -230,32 +230,32 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 1447,
-    "option": 1423,
-    "spot": 28,
+    "discarded": 1552,
+    "option": 1538,
+    "spot": 30,
     "snap_units": 25,
-    "ohl_drift": 4,
-    "mismatch": 3,
+    "ohl_drift": 9,
+    "mismatch": 8,
     "verified": 2,
-    "calibrated": 59,
+    "calibrated": 58,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "09:28",
-      "spot": "09:28"
+      "option": "09:29",
+      "spot": "09:29"
     },
     "reconnects": 0,
-    "repairs": 6,
+    "repairs": 13,
     "repair_index": 2,
-    "repair_derivative": 4,
-    "ws_99926000": 1,
+    "repair_derivative": 11,
+    "ws_99926000": 3,
     "full": 0,
     "errors": 0
   },
   "f1": {
     "balance": 341284.13,
     "base": 350000.0,
-    "cursor": "2026-12-30T09:25:00",
+    "cursor": "2026-12-30T09:30:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -332,10 +332,10 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 8,
+    "reads": 15,
     "throttles": 0,
     "by_task": {
-      "F1": 7,
+      "F1": 14,
       "warmup": 1
     },
     "throttled_by_task": {}
@@ -343,6 +343,7 @@
   "f1_observed": {
     "2026-12-30T09:15:00": "2026-12-30T09:15:12.142675",
     "2026-12-30T09:20:00": "2026-12-30T09:20:16.624438",
-    "2026-12-30T09:25:00": "2026-12-30T09:25:09.397337"
+    "2026-12-30T09:25:00": "2026-12-30T09:25:09.397337",
+    "2026-12-30T09:30:00": "2026-12-30T09:30:29.248318"
   }
 }
