@@ -88,3 +88,13 @@ class OpeningRecovery(unittest.TestCase):
             with self.assertRaisesRegex(ConnectionError,"transport"):
                 r.candles(params)
             r._read.assert_called_once()
+
+    def test_off_hours_rejections_are_bounded_and_fail_closed(self):
+        from src.data.angel_reserve import AngelReserve
+        r=AngelReserve(SimpleNamespace(now=lambda:self.minute.replace(hour=16)))
+        r.ready.set()
+        r._read=Mock(return_value=dict(status=False,errorcode="AB1004"))
+        with patch("src.data.angel_reserve.timer.sleep"), self.assertRaises(ConnectionError):
+            r.candles(dict(interval="ONE_MINUTE",exchange="NSE",symboltoken="99926000",
+                           fromdate="2026-12-30 09:15",todate="2026-12-30 15:29"))
+        self.assertEqual(r._read.call_count,3)

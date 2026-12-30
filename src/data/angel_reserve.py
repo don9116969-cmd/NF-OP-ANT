@@ -32,6 +32,7 @@ class AngelReserve:
                         "x-api-key":key,"x-client-code":account}
         self._read = api.getCandleData
         self._oi = api.getOIData
+        self.last=timer.monotonic()
         self.ready.set()
         print("[Reserve] Angel authentication passed")
 
@@ -62,14 +63,17 @@ class AngelReserve:
                     timer.sleep(max(0,self.last+1.05-timer.monotonic()))
                     self.last=timer.monotonic()
                     result=(self._oi if oi else self._read)(dict(params))
+                if not result or not result.get("status"):
+                    code=str((result or {}).get("errorcode",""))
+                    public=code if code.startswith(("AB","AG")) and code[2:].isdigit() and len(code)<=8 else "unknown"
+                    print("[Reserve] History rejected",params["symboltoken"],public)
+                    raise ConnectionError("Reserve history unavailable")
                 break
-            except (DataException, NetworkError, Timeout) as exc:
+            except (DataException, NetworkError, Timeout, ConnectionError) as exc:
                 # SDK messages can include raw responses. Never log them.
                 if delay==10 or time(9,12)<=self.owner.now().time()<time(15,35):
                     raise ConnectionError("Angel history transport failed") from None
                 print("[Reserve] Retrying history",params["symboltoken"],type(exc).__name__)
-        if not result or not result.get("status"):
-            raise ConnectionError("Reserve history unavailable")
         start,end=[datetime.fromisoformat(params[k]) for k in ("fromdate","todate")]
         boundary=self.owner.now().replace(second=0,microsecond=0)
         rows={}
