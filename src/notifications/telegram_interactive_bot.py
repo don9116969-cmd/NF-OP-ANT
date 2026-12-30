@@ -889,7 +889,7 @@ def handle_incoming_update(update: dict, api=None):
         _maybe_pull_cloud_state()
 
         if os.getenv("NFOP_NINE")=="1" and cmd.split("@")[0] in (
-                "/nifty","/banknifty","/e","/status","/pnl","/portfolio","/today","/summary","/balance","/trades","/growth","/futures","/scans","/health","/strategies","/start","/help"):
+                "/nifty","/banknifty","/e","/status","/pnl","/portfolio","/today","/summary","/balance","/trades","/growth","/futures","/scans","/health","/strategies","/performance","/start","/help"):
             from src.nine import load, summary
             try:
                 state=load()

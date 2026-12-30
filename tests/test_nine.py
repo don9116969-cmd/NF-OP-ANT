@@ -144,8 +144,8 @@ class UnifiedTests(unittest.TestCase):
         from src.portfolios import COMMANDS
         from src.growth.model import enter,settle
         keys=get_main_keyboard_markup()["keyboard"]
-        self.assertEqual(len(keys),5)
-        self.assertEqual(len({COMMANDS[k["text"].lower()] for row in keys for k in row}),10)
+        self.assertEqual(len(keys),6)
+        self.assertEqual(len({COMMANDS[k["text"].lower()] for row in keys for k in row}),12)
         s=initial()
         s.update(f1=dict(balance=350025,position=None,history=[dict(exit="2026-12-21",net=25)]),audit={})
         b=s["growth"]
@@ -192,6 +192,9 @@ class UnifiedTests(unittest.TestCase):
             reply.assert_called_once()
             response=reply.call_args.args[1]
             self.assertNotIn("checkpoint unavailable",response)
+            if cmd=="/performance":
+                self.assertIn("PAPER",response)
+                self.assertIn("B",response)
             if cmd=="/banknifty":
                 self.assertIn("BN1",response)
                 self.assertNotIn("Cond60",response)

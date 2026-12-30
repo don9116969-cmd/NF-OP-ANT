@@ -33,3 +33,13 @@ Each cloud session uses one Upstox full-feed socket. It resubscribes indices and
 Use /status, /strategies, /nifty, /banknifty, /futures, /scans, /health, /journal, /trades and /download on the ANT Telegram account. The combined display shows realized equity. Marks are listed separately. Downloads contain one CSV of forward exits for each portfolio. The Growth scan list uses signal minute timestamps. Buffer's 15:14 candle is evaluated at 15:15.
 
 An ambiguous transfer or missing ledger needs reconciliation. Preserve both Actions artifacts and the latest main commit. Identify the last confirmed owner and check the open positions, closed trade IDs and cursors before restarting. STOP_PAPER pauses new options entries. It is not a global futures stop. Never start both scheduled systems for the same positions.
+
+## Telegram performance comparison
+
+Use 🎯 Expected vs Actual or /performance. The first figure is paper performance and the second is the historical reference. /strategies still shows lifetime figures. /status covers open positions.
+
+The report counts scheduled trading days through the last completed 15:30 IST close, including days without trades, starting 28 December 2026 (first session after B deployment). It uses the same realized ledger as the dashboard. An exit counts on its booking date even if the position predates B. F1 roll exits count separately in the paper ledger. Missed scans, missing records and late reconciliation may affect the comparison. Check /health alongside it.
+
+The frozen reference in src/performance.py comes from NF-OP outputs/abcd_study/Metrics.csv (SHA256 3442284436ef38dc2e846e84c7b7b5ff42521ee7188e6a1e5564fb9a99035f70), filtered to B, Compound, Base, window 2025-11-14 through 2026-06-30. All nine share 153 sessions with no missing F1 sessions. Starting pools total INR 525,000. The archive reports INR 300,473.118642 net, 97 wins in 188 trades. Refresh the snapshot and comparison start if the strategy configuration changes.
+
+Historical pace equals historical net times completed paper sessions divided by 153. This linear average smooths a compounded path and cannot predict its sequence of gains or drawdowns. Win rates and counts use the full respective samples. Different sizing paths, rollover grouping, carry-ins and small samples can distort comparisons. Buffer has only two historical trades.

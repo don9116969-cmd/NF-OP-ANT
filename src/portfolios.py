@@ -33,6 +33,7 @@ BUTTONS = (
     (LABEL["NIFTY"], "/nifty"), (LABEL["BANKNIFTY"], "/banknifty"),
     (LABEL["FUTURES"], "/futures"), ("📈 All Strategies", "/strategies"),
     ("📖 Trade Journal", "/journal"), ("📥 Download Reports", "/download"),
+    ("🎯 Expected vs Actual", "/performance"), ("🧾 Recent Exits", "/trades"),
     ("🔍 Strategy Scans", "/scans"), ("❤️ System Health", "/health"),
 )
 COMMANDS = {title.lower():cmd for title,cmd in BUTTONS}
@@ -77,10 +78,15 @@ def mark(slot,p,depth,now):
     return bid_mark(p,depth,now)
 
 
+def paper_exits(state, rows):
+    yield from ledger(rows, state["growth"], ())
+    for r in state["f1"]["history"]:
+        yield dict(slot="F1", portfolio="FUTURES", date=r["exit"][:10], net_pnl=float(r["net"]))
+
+
 def dashboard(state,rows,positions,day,command,depth,now):
     b,f=state["growth"],state["f1"]
-    trades=list(ledger(rows,b,()))
-    trades.extend(dict(slot="F1",portfolio="FUTURES",date=r["exit"][:10],net_pnl=r["net"]) for r in f["history"])
+    trades=list(paper_exits(state, rows))
     active={s.upper():p for s,p in positions.items() if s.upper() in SLOTS["NIFTY"][:4] and p}
     final_reserve=sum(p.get("reserve",p.get("cost",0)) for p in active.values())
     active.update(b["positions"])

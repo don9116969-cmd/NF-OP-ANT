@@ -96,7 +96,7 @@ class Store:
 def summary(state,day,command="/status",depth=None,now=None):
     from src.portfolios import dashboard
     if command in ("/help","/start"):
-        return "📊 /status · /today · /strategies\n🟢 /nifty · 🔵 /banknifty · ⚡ /futures\n📒 /journal · /download · /scans · /health\n🔒 Paper only"
+        return "📊 /status · /today · /strategies · /performance\n🟢 /nifty · 🔵 /banknifty · ⚡ /futures\n📒 /journal · /download · /scans · /health\n🔒 Paper only"
     if command=="/scans":
         path=Path("data/paper_scans.jsonl")
         lines=["🟢 NIFTY · P1–P4 · this shift · 🅱️ P2 + P3 independent"]
@@ -123,6 +123,9 @@ def summary(state,day,command="/status",depth=None,now=None):
         return "Nine | Recent paper exits (IST)\n"+("\n".join(
             f"{when[:16]} {slot} INR {net:+,.2f}" for when,slot,net in sorted(exits,reverse=True)[:10]
         ) or "No paper exits")
+    if command=="/performance":
+        from src.performance import comparison
+        return comparison(state, rows, day, now or ist_now())
     pos=json.loads(Path("data/active_positions.json").read_bytes())
     return dashboard(state,rows,pos,day,command,depth,now or ist_now())
 
