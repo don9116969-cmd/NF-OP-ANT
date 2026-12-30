@@ -50,10 +50,24 @@ class AngelReserve:
     def candles(self, params, oi=False):
         if not self.ready.is_set() or params["interval"]!="ONE_MINUTE":
             raise ConnectionError("Reserve unavailable")
-        with self.lock:
-            timer.sleep(max(0,self.last+1.05-timer.monotonic()))
-            self.last=timer.monotonic()
-            result=(self._oi if oi else self._read)(params)
+        from SmartApi.smartExceptions import DataException
+        from requests.exceptions import ConnectionError as NetworkError, Timeout
+        # Retry transient SDK transport/decoding failures only outside the
+        # session. Live workers have their own deadlines and retry budgets.
+        for delay in (0, 3, 10):
+            if delay:
+                timer.sleep(delay)
+            try:
+                with self.lock:
+                    timer.sleep(max(0,self.last+1.05-timer.monotonic()))
+                    self.last=timer.monotonic()
+                    result=(self._oi if oi else self._read)(dict(params))
+                break
+            except (DataException, NetworkError, Timeout) as exc:
+                # SDK messages can include raw responses. Never log them.
+                if delay==10 or time(9,12)<=self.owner.now().time()<time(15,35):
+                    raise ConnectionError("Angel history transport failed") from None
+                print("[Reserve] Retrying history",params["symboltoken"],type(exc).__name__)
         if not result or not result.get("status"):
             raise ConnectionError("Reserve history unavailable")
         start,end=[datetime.fromisoformat(params[k]) for k in ("fromdate","todate")]

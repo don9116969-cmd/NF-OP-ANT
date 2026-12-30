@@ -71,3 +71,20 @@ class OpeningRecovery(unittest.TestCase):
                     f.collect({})
         self.assertEqual(f.send.call_count,2)
         self.assertNotEqual(*f.send.call_args_list)
+
+    def test_angel_decode_retry_outside_live_scans_only(self):
+        from src.data.angel_reserve import AngelReserve
+        from SmartApi.smartExceptions import DataException
+        r=AngelReserve(SimpleNamespace(now=lambda:self.minute.replace(hour=16)))
+        r.ready.set()
+        params=dict(interval="ONE_MINUTE",exchange="NSE",symboltoken="99926000",
+                    fromdate="2026-12-30 09:15",todate="2026-12-30 15:29")
+        r._read=Mock(side_effect=[DataException("opaque"),dict(status=True,data=[])])
+        with patch("src.data.angel_reserve.timer.sleep"):
+            self.assertEqual(r.candles(params)["data"],[])
+            self.assertEqual(r._read.call_count,2)
+            r.owner.now=lambda:self.minute
+            r._read=Mock(side_effect=DataException("opaque"))
+            with self.assertRaisesRegex(ConnectionError,"transport"):
+                r.candles(params)
+            r._read.assert_called_once()
