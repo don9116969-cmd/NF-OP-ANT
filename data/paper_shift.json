@@ -1,29 +1,5 @@
 {
-  "day": "2026-12-30",
-  "owner": "52699217480-1",
-  "slot": "afternoon",
-  "previous": "52670053697-1",
-  "since": "2026-12-30T13:07:24.903241",
-  "last_poll": "2026-12-30T13:07:00",
-  "last_scan": {
-    "p4": "2026-12-30T12:15:00",
-    "p1": "2026-12-30T13:00:00"
-  },
-  "orders": [],
-  "risk_sha256": "9f333ae41b02f8a9e229b442da87d8f0c8e084e29c43e5747d0ca4cf04958bef",
-  "minutes_sha256": "e4dc01a778c1154a44b71a71a89056d95ac875ad0b3543ef5a96476a7a02ef37",
-  "other_positions": {
-    "growth": 0,
-    "f1": 1
-  },
-  "nine_hashes": {
-    "data/active_positions.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "data/trade_journal.csv": "8d9257df9e7fb3bd314b8399cfcedf95ba3c25720e8ce009ba0879a4ecdd55bc",
-    "data/growth.json": "679d3eed19f6817db4da34af5e3e6db61746a51ba64d1f67175caf4bd3684192",
-    "data/hybrid_position.json": "b087ce94b6442d6b2c2eb352af498e175da0ae2d7276cab20725d86ae4da770f",
-    "data/hybrid_spot.csv": "29861ea93f6b6b9b9cf799dcedea229e3bcd19f365a466d02c5dae782ddfb0b4",
-    "data/futures_state.json": "3f9155307c12a33d3c786c06176228d8a72447b626469cb3a7e2de72b1bfacbe",
-    "data/futures_journal.csv": "719173192bf032aa07a3121df5727b5caaeaad0ff389e0f8b21f3ca15e9ec20a",
-    "data/nifty_fut_1min_real.csv": "53e878b71db19f1680cb72ac6f591162d22f0acb7be4bb1faaa2b4a2b43efbc2"
-  }
+  "day": "2026-12-31",
+  "owner": "52893016639-1",
+  "slot": "morning"
 }
