@@ -130,7 +130,7 @@ class Feed:
         if self.backup is None:
             with self._sealed_lock:
                 if self._sealed_day==boundary.date():
-                    self._sealed.setdefault(key,{}).update({t:r for t,r in fresh.items() if t<boundary})
+                    self._sealed.setdefault(key,{}).update({t:r for t,r in fresh.items() if t<boundary and (exchange!="NFO" or r[4]>0)})
         return dict(sorted({**cached,**fresh}.items()))
 
     def _download(self,token,start,end,exchange,deadline):

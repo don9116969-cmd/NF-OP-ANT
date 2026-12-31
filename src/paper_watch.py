@@ -106,8 +106,10 @@ def check(phase):
     if phase == "report":
         if os.getenv("FULL_WATCH")=="true":
             # Independent of the short scheduled digest, include every decision.
-            health.telegram(health.final_report(health.day_runs(),strict=True))
-            print("Full session report accepted by Telegram")
+            full = health.final_report(health.day_runs(),strict=True)
+            print(full)
+            if not health.report_delivered():
+                health.telegram(health.closing_message(full))
             return
         if health.report_delivered():
             print("Closing audit workflow already succeeded")
@@ -126,7 +128,14 @@ def check(phase):
     message, recover = inspect(phase,active,marker)
     if phase not in ("start","standby") and not recover:
         detail,recover = progress(phase,marker,runs,health.now_ist())
+        transfer_issue = phase=="handover" and any(word in message for word in ("delayed","unconfirmed"))
         message = (message+" " if phase=="handover" else "")+detail
+        if not recover and not transfer_issue and detail.startswith("✅ Scanner"):
+            print("[watch]",message)
+            return
+    elif not recover:
+        print("[watch]",message)
+        return
     if recover:
         # A spare waits behind the current job in its serialized lane. It cannot
         # claim a still-running owner's positions. A clean checkout retries on failure.

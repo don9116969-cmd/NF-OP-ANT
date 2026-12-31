@@ -71,6 +71,16 @@ class Tape:
         # Only accelerate a warm, uninterrupted interval. A cold open or
         # incomplete leg retains the paced history fallback.
         token = self.f1_token
+        owner = getattr(self.depth,"depth",None)
+        reader = getattr(owner,"upstox",None)
+        opens = getattr(reader,"opens",None)
+        if (token and isinstance(opens,dict) and owner.connected.is_set()
+                and not getattr(getattr(reader,"reserve",None),"active",False)
+                and all(opens.get(t,(None,))[0]==boundary for t in (SPOT,token))
+                and callable(getattr(reader,"sealed",None))
+                and all(len(reader.sealed(t,boundary-5*MIN,boundary-MIN))==5
+                        for t in (SPOT,token))):
+            return True
         return bool(token and all(self.stream.current_bar(t,boundary) and
                                   self.stream.lookup(t,boundary-5*MIN,boundary-MIN)
                                   for t in (SPOT,token)))
@@ -210,7 +220,7 @@ class Tape:
                 return self.f1(sealed)
             else:
                 recover=None if reserve else getattr(reader,"recover_f1_open",None)
-                price=recover(token,end) if recover and params["exchange"]=="NFO" else None
+                price=recover(token,end) if recover and (params["exchange"]=="NFO" or token==SPOT) else None
                 if price is None or not owner.connected.is_set():
                     raise ConnectionError("F1 awaiting verified opening print")
                 live=(price,None,None,None,None)
@@ -236,7 +246,12 @@ class Tape:
         # If the open is already observed, repair only sealed holes. Never ask
         # for a forming candle when a valid current snapshot is available.
         if live and left<=end and left.date()==end.date():
-            rows = self.read(token,left,end-MIN,exchange,deadline=deadline) if left<end else {}
+            sealed = getattr(reader,"sealed",None)
+            rows = sealed(token,left,end-MIN) if callable(sealed) and not reserve and left<end else {}
+            if not isinstance(rows,dict) or len(rows)!=(end-left)//MIN:
+                rows = self.read(token,left,end-MIN,exchange,deadline=deadline) if left<end else {}
+            elif rows:
+                self.stats["f1_exchange_intervals"] += 1
             rows = {**rows,end:live if live[4] is None else (*live[:4],float(live[4])/self.lots.get(token,1))}
         else:
             rows = self.read(token,left,end,exchange,deadline=deadline,partial=end>=current)

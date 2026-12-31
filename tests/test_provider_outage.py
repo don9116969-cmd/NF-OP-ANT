@@ -61,10 +61,13 @@ class ProviderOutage(unittest.TestCase):
         r.feed.socket.return_value.recv.return_value=None
         r.stalled=Mock(return_value=True)
         r.stamps,r.opens,r.prices,r.subscribed={},{},{},set()
+        r.lock=threading.Lock()
+        r.exchange_minutes={"expired":{}}
         r.reconnects=0
         r._run()
         r.feed.socket.assert_called_once()
         r.depth.disconnect.assert_called_once_with(0)
+        self.assertFalse(r.exchange_minutes)
         r.reserve.take_over.assert_called_once()
 
     def test_start_without_primary_credentials_requires_explicit_backup(self):

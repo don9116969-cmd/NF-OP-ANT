@@ -286,7 +286,7 @@ class Engine:
                     continue
                 if now.second<12:
                     continue
-                self.notify("feed"+kind+token+str(now.date()),f"⏳ {token} · data delayed, retrying")
+                print("[Growth] Retrying",token,kind,t,type(exc).__name__)
                 continue
             if kind=="bars":
                 rows,crosses = result

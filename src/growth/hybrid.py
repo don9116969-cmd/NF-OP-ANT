@@ -192,6 +192,8 @@ def sync_and_update_candles(
                 reason = str(exc) if str(exc) in ("F1 awaiting verified opening print",
                     "F1 stream disconnected","missing F1 boundary","incomplete F1 interval",
                     "F1 stream changed") else type(exc).__name__
+                if tape:
+                    tape.last_deferred=(exchange,reason,c_from,c_to)
                 print(f"[WARN] {label} sync deferred ({reason}). Cached through {last_dt}.")
                 return df_existing
             if not res or not res.get("status"):
@@ -745,6 +747,8 @@ class Futures:
                 raise
 
     def _cycle(self,day,api):
+        if self.tape:
+            self.tape.last_deferred=None
         spot = sync_and_update_candles(api,CANDLE_FILE,"99926000",refresh_overlap=True,tape=self.tape)
         fut, contract = sync_futures_candles(api,day,tape=self.tape)
         if not contract or fut.empty or spot.empty:
@@ -791,22 +795,26 @@ class Futures:
             if not current["cursor"] or pd.Timestamp(current["cursor"])<self.boundary:
                 raise ConnectionError("stale cursor")
             if self.lagging:
-                self.send(f"F1 caught up through {current['cursor']} IST")
+                self.send(f"✅ F1 monitoring restored · {current['cursor'][11:16]} IST · PAPER")
             self.lagging = False
             self.delay_since = None
-            print("F1 processed",current["cursor"])
+            print("F1 processed",current["cursor"],"lag_s",round((ist_now()-self.boundary).total_seconds(),2))
         except Exception as exc:
             tick=time.monotonic()
             if self.delay_since is None:self.delay_since=tick
             # Retry failed legs within the entry window. The history gate
             # still enforces pacing and the other leg stays cached.
-            self.next_try=tick+(2 if tick-self.delay_since<45 else 10)
+            # Do not leave a ten-second blind interval just before the
+            # entry deadline. All history reads still use HistoryGate.
+            age=(ist_now()-self.boundary).total_seconds()
+            self.next_try=tick+(2 if age<60 else 5)
             reason=str(exc) if str(exc) in ("stale cursor","missing F1 candles","F1 rollover still pending") else type(exc).__name__
-            overdue=(ist_now()-self.boundary).total_seconds()>=25
-            if not self.lagging and (overdue or tick-self.delay_since>=15 or not isinstance(exc,ConnectionError)):
-                self.send(f"⚠️ F1 {self.boundary:%H:%M} IST delayed · {reason} · retrying from saved cursor")
+            overdue=age>=60
+            if not self.lagging and (overdue or tick-self.delay_since>=60 or not isinstance(exc,ConnectionError)):
+                self.send(f"⚠️ F1 delayed since {self.boundary:%H:%M} IST · checks at risk · retrying · PAPER")
                 self.lagging=True
-            print("F1 retry",reason)
+            print("F1 retry",reason,self.boundary,"lag_s",round(age,2),
+                  "leg",getattr(getattr(self,"tape",None),"last_deferred",None))
         self.store.save(state)
 
     def tick(self,state,now):

@@ -22,6 +22,7 @@ class HeldBars:
         self.version = 0
         self.next_oi = {}
         self.opening = {}
+        self.exchange_read = None
 
     def bounds(self, pos, now):
         first = now.replace(hour=9, minute=15, second=0, microsecond=0)
@@ -79,12 +80,18 @@ class HeldBars:
         if (now>=first+MIN and pd.Timestamp(pos["entry_time"]).date()<now.date()
                 and (token,first) not in self.opening):
             # A sampled WS minute can miss the first print even when marked valid.
-            raw=download(token,first,first,"NFO",monotonic()+2.5)
+            try:
+                raw=download(token,first,first,"NFO",monotonic()+2.5)
+            except (ConnectionError, TimeoutError, OSError, ValueError) as exc:
+                print("[Held] Opening read deferred",token,type(exc).__name__)
+                raw={}
             if first in raw and raw[first][4]>0:
                 o,h,l,c,_=raw[first]
                 if 0<l<=min(o,c)<=max(o,c)<=h:
                     self.opening[token,first]=(first,o,l,h)
                     print("[Held] Verified opening range", token, first, o,l,h)
+                else:
+                    missing+=1
             else:
                 missing+=1
         # A failed prior session request must not starve live gap repair.
@@ -96,6 +103,25 @@ class HeldBars:
         holes = [t for t,r in self.rows(token,start,end).items() if r is None]
         if not holes:
             return 0
+        # Save independent, liquid exchange minutes before a slower request.
+        # Leave wide bars for history + OI verification. Never infer zero ticks.
+        if self.exchange_read:
+            exchange = self.exchange_read(token,holes[0],holes[-1])
+            updates = {}
+            for t in holes:
+                if t not in exchange:
+                    continue
+                o,h,l,c,v = exchange[t]
+                row = dict(open=o,high=h,low=l,close=c,volume=v*lot,oi=0)
+                if float(v).is_integer() and is_liquid_real_bar(row,min_volume=lot):
+                    updates[token,t] = tuple(row.values())
+            if updates:
+                with self.stream.lock:
+                    self.recovered.update(updates)
+                    self.version += 1
+                holes = [t for t in holes if (token,t) not in updates]
+                if not holes:
+                    return 0
         raw = download(token,holes[0],holes[-1],"NFO",monotonic()+2.5)
         wide=[t for t in holes if t in raw and raw[t][1]-raw[t][2]>.25*max(1.,raw[t][3])]
         oi=self.wide_oi(token,wide,fetch_oi)
@@ -123,7 +149,12 @@ class HeldBars:
                 self.version += 1
         if updates:
             print("[Held] Recovered",token,len(updates),"completed minutes",holes[0],holes[-1])
-        return len(holes)-len(updates)
+        remaining = [t for t in holes if (token,t) not in updates]
+        if remaining:
+            t = remaining[0]
+            reason = "absent" if t not in raw else "volume" if raw[t][4]<=0 else "OHLC/OI/liquidity"
+            print("[Held] Unresolved",token,t,reason,len(remaining))
+        return len(remaining)
 
     def advance(self, pos, now):
         """Replay from before the earliest hole, even if newer WS bars arrived first."""

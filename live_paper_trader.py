@@ -391,11 +391,12 @@ class LivePaperTrader:
             if 0 < wait_secs <= 3600:
                 print(f"\n[PRE-MARKET STANDBY] Bot initialized early at {now.strftime('%I:%M:%S %p')} IST.")
                 print(f"Waiting {int(wait_secs)} seconds until NSE market opens at 09:15:00 AM IST...")
-                send_telegram_alert(
-                    f"⏳ {'Nine' if os.getenv('NFOP_NINE')=='1' else 'Final E'} · PAPER · {now:%d %b %H:%M} IST\n"
-                    "🕘 Standing by for 09:15 · Real orders disabled",
-                    alert_key=f"PREMARKET:{now.date()}"
-                )
+                if os.getenv("NFOP_NINE")!="1":
+                    send_telegram_alert(
+                        f"⏳ {'Nine' if os.getenv('NFOP_NINE')=='1' else 'Final E'} · PAPER · {now:%d %b %H:%M} IST\n"
+                        "🕘 Standing by for 09:15 · Real orders disabled",
+                        alert_key=f"PREMARKET:{now.date()}"
+                    )
                 # Telegram delivery can take seconds. Recalculate the actual wait.
                 time.sleep(max(0., (open_time-get_ist_now()).total_seconds()))
                 return True
@@ -1323,17 +1324,15 @@ class LivePaperTrader:
         )
 
         if self.target_strategy == "portfolio":
-            send_telegram_alert(
-                (f"🚀 Nine · PAPER · Compounding · {ist_now:%H:%M:%S} IST\n"
-                 "🟢 NIFTY ₹1,00,000 · P1–P4 (1–10 lots) + Cond60\n"
-                 "🅱️ P2 + P3 · independent entries · full size each\n"
-                 "🔵 BANKNIFTY ₹75,000 · BN1 + E4 + Buffer\n"
-                 "⚡ Futures ₹3,50,000 · F1\n"
-                 "🔒 Real orders disabled · /status · /scans" if self.nine else
-                f"🚀 Final E · PAPER · {ist_now:%H:%M:%S} IST\n"
-                f"🔎 {os.getenv('NFOP_SESSION','local').title()} · P1–P4 · 1 lot\n"
-                "🔒 Real orders disabled · /e · /journal"),
-                alert_key=f"PORTFOLIO:{today_date}:{os.getenv('NFOP_SESSION','local')}")
+            # The transfer notification already confirms the afternoon session.
+            if not (self.nine and os.getenv("NFOP_SESSION")=="afternoon"):
+                send_telegram_alert(
+                    (f"🚀 Nine strategies · PAPER · {ist_now:%H:%M} IST\n"
+                     "🔒 Real orders disabled · /status" if self.nine else
+                    f"🚀 Final E · PAPER · {ist_now:%H:%M:%S} IST\n"
+                    f"🔎 {os.getenv('NFOP_SESSION','local').title()} · P1–P4 · 1 lot\n"
+                    "🔒 Real orders disabled · /e · /journal"),
+                    alert_key=f"PORTFOLIO:{today_date}:{os.getenv('NFOP_SESSION','local')}")
         else:
             send_telegram_alert(
             f"🚀 *Trading Bot Woke Up (NIFTY Portfolio P1-P4 + Futures F1 Active)*\n"
@@ -1476,9 +1475,8 @@ class LivePaperTrader:
                     self.risk.refresh(self, get_ist_now())
                     if decision and isinstance(self.feed,LiveFeed):
                         self._retry_mark(minute)
-                    if self.health_monitor and self.risk.error != getattr(self, "_risk_issue", ""):
-                        self.health_monitor.warn(self.risk.error or "✅ Final E risk mark restored")
-                        self._risk_issue = self.risk.error
+                    if self.health_monitor:
+                        self._notify_risk_mark(minute, decision)
                 for engine in self.books():
                     engine.notifications = pending
                     try:
@@ -1926,6 +1924,23 @@ class LivePaperTrader:
             self.broker.depth.subscribe(tokens)
         except Exception as exc:
             print("[PAPER] On-demand subscriptions only:", type(exc).__name__)
+
+    def _notify_risk_mark(self, minute, decision):
+        # Suppress one transient stale sample only. Entry gating still uses
+        # the original risk error, and failed decision checks alert at once.
+        error = self.risk.error
+        previous = getattr(self, "_risk_issue", "")
+        if not error:
+            self._mark_since = None
+        elif not getattr(self, "_mark_since", None):
+            self._mark_since = minute
+        if (error.endswith("stale or future quote") and not decision and not previous
+                and minute == self._mark_since):
+            print("[risk] Transient mark rejection", minute)
+            return
+        if error != previous:
+            self.health_monitor.warn(error or "✅ Final E risk mark restored")
+            self._risk_issue = error
 
     def _retry_mark(self, minute):
         # Wait for executable depth while still checking exits. Do not extend entry time.

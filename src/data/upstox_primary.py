@@ -78,6 +78,7 @@ class UpstoxReader:
         self.prices = {}
         self.stamps = {}
         self.opens = {}
+        self.exchange_minutes = {}
         self.open_retry = {}
         self.opening_bar = {}
         self.reserve = None
@@ -143,6 +144,14 @@ class UpstoxReader:
             cache_key = (path,boundary)
             with self.lock:
                 rows = self.cache.get(cache_key)
+            # An earlier repair may have cached a partial intraday response
+            # before the last closed candle was published. Do not freeze it
+            # for a whole minute for an open contract or F1.
+            if (rows is not None and end.date()==today and end<boundary
+                    and self._critical(token)
+                    and (end not in rows or (start.date()==today and any(
+                        start+i*MIN not in rows for i in range((end-start)//MIN+1))))):
+                rows = None
             if rows is None:
                 groups = {}
                 for row in self.feed.get(path,5)["candles"]:
@@ -217,6 +226,19 @@ class UpstoxReader:
                 print("[Archive] Verified prior session",params["symboltoken"],params["fromdate"])
         return bars
 
+    def _critical(self, token):
+        depth = getattr(self,"depth",None)
+        return token in INDEX or bool(depth and (token in depth.priority or token in depth.transfer))
+
+    @staticmethod
+    def _verified_extension(rows, alternate, start, end):
+        # Never exchange one missing minute for another, or overwrite
+        # conflicting primary prices. Historical quantities are in lots.
+        other = {r[0][:16]:tuple(r[1:6]) for r in alternate}
+        return (len(other)==len(alternate)==(end-start)//MIN+1
+                and all((start+i*MIN).isoformat()[:16] in other for i in range(len(other)))
+                and all(other.get(t[:16])==tuple(r[:5]) for t,r in rows))
+
     def getCandleData(self, params):
         if self._reserve_only():
             return self.reserve.candles(params)
@@ -248,13 +270,15 @@ class UpstoxReader:
                         rows=sorted(combined+[(r[0],r[1:]) for r in repair],key=lambda r:r[0])
             if (end<self.now().replace(second=0,microsecond=0) and clock(9,15)<=end.time()<clock(15,30)
                     and (not rows or rows[-1][0][:16]!=end.isoformat()[:16] or
-                         (params["exchange"]=="NSE" and params["fromdate"][:10]==params["todate"][:10]
+                         (self._critical(str(params["symboltoken"])) and params["fromdate"][:10]==params["todate"][:10]
                           and len(rows)<(end-datetime.fromisoformat(params["fromdate"]))//MIN+1))):
                 try:
                     alt=self.reserve.candles(params)
                 except Exception:
                     alt={"data":[]}
                 if (alt["data"] and len(alt["data"])>=len(rows)
+                        and (params["exchange"]=="NSE" or not rows or
+                             self._verified_extension(rows,alt["data"],start,end))
                         and (alt["data"][-1][0][:16]==end.isoformat()[:16] or
                              (not rows and params["exchange"]=="NFO"))):
                     return alt
@@ -288,7 +312,7 @@ class UpstoxReader:
         now = self.now()
         if (minute != now.replace(second=0,microsecond=0) or minute.minute%5
                 or not clock(9,15)<=now.time()<clock(15,30) or now.second<6
-                or token not in self.depth.priority or token in INDEX
+                or (token not in self.depth.priority and token!="99926000") or token=="99926009"
                 or not self.depth.connected.is_set() or self._reserve_only()
                 or self.feed.invalid or time.monotonic()<self.feed.next_read
                 or self.open_retry.get(token,0)>time.monotonic()):
@@ -303,7 +327,8 @@ class UpstoxReader:
                 return None
             value=float(exact[0][1])
             volume=float(exact[0][5])
-            if math.isfinite(value) and value>0 and volume>0 and volume%lot==0:
+            if (math.isfinite(value) and value>0 and math.isfinite(volume) and volume>=0
+                    and (token in INDEX or (volume>0 and volume%lot==0))):
                 print("[F1] Recovered exchange minute open",token,minute)
                 return value
         except (KeyError,TypeError,IndexError,ValueError,OSError,ConnectionError) as exc:
@@ -345,6 +370,33 @@ class UpstoxReader:
             except (ValueError,OverflowError,OSError):
                 continue
 
+    def _remember_closed(self, token, minute, bars):
+        t = minute - MIN
+        if not clock(9,15) <= t.time() < clock(15,30) or token not in self.feed.mapping:
+            return
+        expected = int(t.replace(tzinfo=IST).timestamp()*1000)
+        matches = [b for b in bars if b.interval=="I1" and b.ts==expected]
+        if len(matches)!=1:
+            return
+        b = matches[0]
+        lot = self.feed.mapping[token][1]
+        if (not all(map(math.isfinite, (b.open,b.high,b.low,b.close)))
+                or not 0<b.low<=min(b.open,b.close)<=max(b.open,b.close)<=b.high
+                or b.vol<0 or (token not in INDEX and (lot<=0 or b.vol<lot or b.vol%lot))):
+            return
+        row = (b.open,b.high,b.low,b.close,b.vol/lot)
+        with self.lock:
+            cache = self.exchange_minutes.setdefault(token,{})
+            # Conflicting publications require an independent history read.
+            cache[t] = row if cache.get(t,row)==row else None
+
+    def sealed(self, token, start, end):
+        if self._reserve_only() or not self.depth or not self.depth.connected.is_set():
+            return {}
+        with self.lock:
+            return {t:r for t,r in self.exchange_minutes.get(token,{}).items()
+                    if r and start<=t<=end and t.date()==self.now().date()}
+
     def _tick(self, token, full, stamp, now):
         depth = self.depth
         index = token in INDEX
@@ -370,6 +422,10 @@ class UpstoxReader:
                 token in (INDEX.keys() | depth.priority) and
                 self.opens.get(token,(None,))[0]!=minute):
             self.opens[token]=(minute,price)
+        # Only accept a *previous* I1 delivered after its close. Store lots,
+        # like the history reader. Do not substitute a sampled or forming bar.
+        if self._critical(token):
+            self._remember_closed(token, minute, source.bars.ohlc)
         # An exchange I1 open outranks the first packet received locally.
         # They can differ even on a healthy subscription.
         if token in (INDEX.keys() | depth.priority) and trade>=minute:
@@ -560,6 +616,8 @@ class UpstoxReader:
                 depth.disconnect(0)
                 self.stamps.clear()
                 self.opens.clear()
+                with self.lock:
+                    self.exchange_minutes.clear()
                 self.prices.clear()
                 self.subscribed.clear()
             failures+=1

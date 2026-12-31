@@ -265,11 +265,16 @@ class FeedMonitor:
             if trader.receipt.get("previous") and not getattr(trader,"handoff_verified",False):
                 issues.append("handover unverified")
         issue = ", ".join(issues)
-        if issue != self.last_issue:
-            if issue or self.last_issue is not None or trader.receipt:
-                if issue or self.last_issue:
-                    self.warn(issue or f"✅ Scanner & Telegram online · {now:%H:%M:%S}")
-            self.last_issue = issue
+        # The F1 worker owns its incident notification. Keep every failure
+        # in the machine heartbeat without paging twice for the same delay.
+        # A wedged job cannot report its own failure. Keep the independent
+        # alarm when the worker has not already raised the incident.
+        alerted = "F1 stale" in issues and trader.nine.futures.lagging
+        visible = ", ".join(s for s in issues if s!="F1 stale" or not alerted)
+        if visible != self.last_issue:
+            if visible or self.last_issue:
+                self.warn(visible or f"✅ Scanner & Telegram online · {now:%H:%M:%S}")
+            self.last_issue = visible
         if self.stale:
             issue = (issue+", " if issue else "")+"held quote stale"
         key = (poll,issue,extra)
@@ -497,7 +502,8 @@ class FeedMonitor:
                     lines=[line for line in lines if line.startswith(("📊","🟢 Live","⚠","🚨","📡 Growth","📡 P2","📡 P3","📡 F1","⚡ F1","🛰","Angel One","Latest rejection"))]
                     if not lines or not lines[0].startswith("📊"):
                         lines.insert(0,f"📡 PAPER · {minute} IST")
-                telegram("\n".join(lines))
+                if os.getenv("NFOP_NINE")!="1":
+                    telegram("\n".join(lines))
                 self.delivered.update((account,m) for m in due)
             except Exception as exc:
                 failures.append(exc)
@@ -554,6 +560,8 @@ class FeedMonitor:
         try:
             for account in accounts():
                 rows,positions,_ = journal(account)
+                if os.getenv("NFOP_NINE")=="1" and outcome=="ended":
+                    continue  # Unified owner sends the combined closing P&L.
                 self.warn(f"🏁 {LABEL[account]} · " f"{self.stats['session'].title()} session {outcome} at {now_ist():%H:%M:%S} IST. "
                           f"Journal today · {len(rows)} closed · {len(positions)} open · "
                           f"realized net ₹{sum(float(r['net_pnl']) for r in rows):,.2f}. Real orders disabled.")

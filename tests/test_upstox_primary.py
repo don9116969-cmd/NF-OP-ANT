@@ -71,6 +71,18 @@ class PrimaryTests(unittest.TestCase):
         self.assertEqual(self.r.getOIData(params)["data"][0]["oi"],11000)
         self.r.feed.get.assert_called_once()
 
+    def test_held_partial_cache_does_not_freeze_next_request(self):
+        self.t=datetime(2026,12,28,9,17,3)
+        params=dict(exchange="NFO",symboltoken="43990",interval="ONE_MINUTE",
+                    fromdate="2026-12-28 09:15",todate="2026-12-28 09:15")
+        one=["2026-12-28T09:15:00+05:30",87,89,86,88,650,11000]
+        two=["2026-12-28T09:16:00+05:30",90,91,89,91,130,12000]
+        self.r.feed.get=Mock(side_effect=[{"candles":[one]}, {"candles":[one,two]}])
+        self.assertEqual(len(self.r.getCandleData(params)["data"]),1)
+        params["todate"]="2026-12-28 09:16"
+        self.assertEqual(len(self.r.getCandleData(params)["data"]),2)
+        self.assertEqual(self.r.feed.get.call_count,2)
+
     def test_f1_opening_print_and_reconnect(self):
         self.r.register([dict(symbol="NIFTY29DEC26FUT",exch_seg="NFO",expiry="29DEC2026",token="58875",lotsize="65")])
         self.depth.track_open("58875")
@@ -88,6 +100,20 @@ class PrimaryTests(unittest.TestCase):
         self.assertFalse(stream.current_bar("58875",minute))
         self.assertIsNone(self.depth.snapshot("58875",self.t,False))
         self.assertIn("58875",self.depth.transfer)
+
+    def test_exchange_minute_sealed_only_after_close(self):
+        self.t+=timedelta(minutes=1)
+        msg=self.message()
+        bars=msg.feeds[-1].value.full.market.bars.ohlc
+        for offset in (0,60000):
+            bars.add(interval="I1",ts=msg.ts-1000-offset,open=87,high=90,low=86,close=88,vol=130)
+        self.deliver(msg)
+        end=self.t.replace(second=0)
+        prev=end-timedelta(minutes=1)
+        self.assertEqual(self.r.sealed("43990",prev,end),{prev:(87,90,86,88,2)})
+        bars[-1].high=91
+        self.r._remember_closed("43990",end,bars)
+        self.assertFalse(self.r.sealed("43990",prev,end))
 
     def test_stalled_bank_or_derivatives(self):
         self.assertTrue(self.r.stalled(50,49,{"n":49,"b":1},49,200))

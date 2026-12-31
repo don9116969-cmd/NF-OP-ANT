@@ -227,14 +227,15 @@ class HotStandbyTests(unittest.TestCase):
             self.assertEqual(df.iloc[-1].timestamp,first)
             tape.watch.assert_called_once_with("8",65)
 
-    def test_dated_watch_sends_full_report_despite_prior_digest(self):
+    def test_dated_watch_audits_without_repeating_prior_digest(self):
         from src import paper_watch as watch
         with patch.dict(os.environ,FULL_WATCH="true"),patch.object(watch.health,"telegram") as send, \
                 patch.object(watch.health,"report_delivered",return_value=True), \
                 patch.object(watch.health,"day_runs",return_value=[]), \
-                patch.object(watch.health,"final_report",return_value="full evidence"):
+                patch.object(watch.health,"final_report",return_value="full evidence") as audit:
             watch.check("report")
-            send.assert_called_once_with("full evidence")
+            audit.assert_called_once_with([],strict=True)
+            send.assert_not_called()
 
     def test_late_bank_check_detects_missing_final_signal(self):
         from src import paper_watch as watch

@@ -173,6 +173,7 @@ class Nine:
         self.engine.feed.backup=self.backup
         from src.data.held_bars import HeldBars
         trader.held_bars=HeldBars(trader.broker.depth.minutes)
+        trader.held_bars.exchange_read=getattr(self.primary,"sealed",None)
         from src.data.live_feed import LiveFeed
         from src.data.grid_repair import GridRepair
         if isinstance(trader.feed,LiveFeed):
@@ -264,11 +265,18 @@ class Nine:
         checked=None
         attempts={}
         warned=set()
+        gaps={}
+        spot_retry=0.
         while not self.stop.wait(.5):
             now=ist_now()
             minute=now.replace(second=0,microsecond=0)
-            if now.second>=3 and history.next_at<=time.monotonic():
-                for slot in ("p3","p2","p1","p4"):
+            if now.second>=3:
+                # Queue held repairs ahead of background scans. Check local
+                # exchange data even during a broker history cooldown.
+                def due(slot):
+                    p=self.trader.active_positions.get(slot) or {}
+                    return attempts.get((slot,p.get("entry_time")),datetime.min)
+                for slot in sorted(("p3","p2","p1","p4"), key=due):
                     pos=self.trader.active_positions.get(slot)
                     if not pos or pos.get("pending_exit") or pos.get("closed_record"):
                         continue
@@ -283,16 +291,18 @@ class Nine:
                         missing=True
                     if missing:
                         attempts[key]=now+timedelta(seconds=15)
-                        if key not in warned:
+                        since=gaps.setdefault(key,now)
+                        if key not in warned and (now-since).total_seconds()>=30:
                             warned.add(key)
                             self.messages.put(f"⚠️ {slot.upper()} · option history gap · retrying, live stops active")
                     else:
+                        gaps.pop(key,None)
                         attempts[key]=minute+timedelta(minutes=1)
                         if key in warned:
                             warned.remove(key)
                             self.messages.put(f"✅ {slot.upper()} · option history restored")
-                    if self.stop.is_set() or history.next_at>time.monotonic():break
-            if checked==minute or not 5<=now.second<=50 or history.next_at>time.monotonic():
+                    if self.stop.is_set():break
+            if checked==minute or not 5<=now.second<=50 or max(spot_retry,history.next_at)>time.monotonic():
                 continue
             try:
                 with purpose("spot_gap"):
@@ -304,12 +314,12 @@ class Nine:
                     if monitor:monitor.stats["handoff_verified"]=True
                     print("[WS] Handover history verified · future scans resumed")
                 if self.recovering_history:
-                    self.stop.wait(5)
+                    spot_retry=time.monotonic()+5
                 else:
                     checked=minute
             except Exception as exc:
                 print("[WS] Spot repair deferred",type(exc).__name__)
-                self.stop.wait(10)
+                spot_retry=time.monotonic()+10
 
     def run(self):
         self.engine.warm(ist_now().date())

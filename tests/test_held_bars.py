@@ -56,6 +56,25 @@ class HeldTests(unittest.TestCase):
         self.assertIsNone(pending["reference"])
         self.assertNotIn("closed_record",self.pos)
 
+    def test_exchange_repair_retains_verified_minutes_when_other_hole_times_out(self):
+        self.pos["entry_time"]="2026-12-22 09:20:00"
+        self.cache.exchange_read=Mock(return_value={FIRST:BARS[0]})
+        read=Mock(side_effect=TimeoutError)
+        with self.assertRaises(TimeoutError):
+            self.cache.repair(self.pos,FIRST+2*MIN,read)
+        self.assertEqual(read.call_args.args[1:3],(FIRST+MIN,FIRST+MIN))
+        self.assertEqual(self.cache.recovered["63990",FIRST][4],792*65)
+        self.cache.exchange_read=Mock(return_value={FIRST+MIN:BARS[1]})
+        self.assertEqual(self.cache.repair(self.pos,FIRST+2*MIN,read),0)
+        self.assertTrue(self.cache.advance(self.pos,FIRST+2*MIN))
+        self.assertNotIn("exit_gap_anchor",self.pos)
+        self.assertTrue(self.pos["trail_armed"])
+
+    def test_opening_timeout_does_not_starve_holes(self):
+        read=Mock(side_effect=[TimeoutError,self.rows])
+        self.assertEqual(self.cache.repair(self.pos,FIRST+MIN,read),1)
+        self.assertIn(("63990",FIRST),self.cache.recovered)
+
     def test_prior_close_recovery_before_open_across_holiday(self):
         close=datetime(2026,12,24,15,29)
         opening=datetime(2026,12,28,9,15)
