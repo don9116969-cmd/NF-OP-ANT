@@ -62,6 +62,7 @@ class ProviderOutage(unittest.TestCase):
         r.stalled=Mock(return_value=True)
         r.stamps,r.opens,r.prices,r.subscribed={},{},{},set()
         r.lock=threading.Lock()
+        r.volume_sample={}
         r.exchange_minutes={"expired":{}}
         r.reconnects=0
         r._run()

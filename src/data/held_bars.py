@@ -23,6 +23,7 @@ class HeldBars:
         self.next_oi = {}
         self.opening = {}
         self.exchange_read = None
+        self.retry = {}
 
     def bounds(self, pos, now):
         first = now.replace(hour=9, minute=15, second=0, microsecond=0)
@@ -46,6 +47,28 @@ class HeldBars:
             stored = self.stream.closed.get(token,{})
             return {t:stored.get(t,self.recovered.get((token,t))) for t in
                     (start+i*MIN for i in range((end-start)//MIN+1))}
+
+    def inactive(self, token, start, end):
+        """Classify only confirmed zero turnover. Never emit a candle or price."""
+        with self.stream.lock:
+            if not self.stream.live or token in self.stream.rejected:
+                return set()
+            quiet = {t for t in self.stream.inactive_minutes.get(token,()) if start<=t<=end}
+            stored = self.stream.closed.get(token,{})
+            totals = self.stream.totals.get(token,{})
+            # Two sealed WS bars bracket the hole. Subtract the later
+            # minute's own traded quantity from its end-of-minute total.
+            stamps = sorted(t for t in stored if t.date()==start.date() and t in totals)
+            for left,right in zip(stamps,stamps[1:]):
+                if left>=end or right<=start or right-left<=MIN:
+                    continue
+                qty=stored[right][4]
+                if qty>0 and totals[left]>0 and totals[right]-qty==totals[left]:
+                    span=range(1,(right-left)//MIN)
+                    times=[left+i*MIN for i in span]
+                    if not any(t in stored or (token,t) in self.recovered for t in times):
+                        quiet.update(times)
+            return quiet
 
     def wide_oi(self, token, times, fetch):
         from src.data.history_gate import history
@@ -122,8 +145,25 @@ class HeldBars:
                 holes = [t for t in holes if (token,t) not in updates]
                 if not holes:
                     return 0
-        raw = download(token,holes[0],holes[-1],"NFO",monotonic()+2.5)
+        quiet = self.inactive(token,start,end)
+        holes = [t for t in holes if t not in quiet]
+        if not holes:
+            return 0
+        # A persistent historical gap must not monopolize the shared
+        # backup or delay retrieval of a newly sealed minute. Local WS
+        # evidence is still considered on every pass, even during backoff.
+        tick = monotonic()
+        due = [t for t in holes if self.retry.get((token,t),(0,0))[0]<=tick]
+        if not due:
+            return len(holes)
+        for t in due:
+            _, delay = self.retry.get((token,t),(0,0))
+            delay = min(300,max(15,delay*2))
+            self.retry[token,t] = tick+delay,delay
+        raw = download(token,due[0],due[-1],"NFO",monotonic()+2.5)
         wide=[t for t in holes if t in raw and raw[t][1]-raw[t][2]>.25*max(1.,raw[t][3])]
+        for t in wide:
+            self.retry.pop((token,t),None)  # OI has its own cooldown.
         oi=self.wide_oi(token,wide,fetch_oi)
         backup=getattr(self,"backup",None)
         if backup and wide:
@@ -146,6 +186,8 @@ class HeldBars:
         with self.stream.lock:
             if updates:
                 self.recovered.update(updates)
+                for key in updates:
+                    self.retry.pop(key,None)
                 self.version += 1
         if updates:
             print("[Held] Recovered",token,len(updates),"completed minutes",holes[0],holes[-1])
@@ -169,7 +211,11 @@ class HeldBars:
         if self.checked.get(key)==version:
             return False
         rows = {t:r for start,end in spans for t,r in self.rows(token,start,end).items()}
-        gap = None in rows.values()
+        quiet = set()
+        if None in rows.values():
+            for start,end in spans:
+                quiet.update(self.inactive(token,start,end))
+        gap = any(row is None and ts not in quiet for ts,row in rows.items())
         anchor = pos.get("exit_gap_anchor") if pos.get("exit_gap_day")==str(now.date()) else None
         work = dict(pos)
         if anchor:

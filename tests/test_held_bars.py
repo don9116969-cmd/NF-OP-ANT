@@ -70,6 +70,36 @@ class HeldTests(unittest.TestCase):
         self.assertNotIn("exit_gap_anchor",self.pos)
         self.assertTrue(self.pos["trail_armed"])
 
+    def test_p4_dec31_only_zero_turnover_skips_rest(self):
+        left=datetime(2026,12,31,10,17)
+        right=left+2*MIN
+        token="48016"
+        self.stream.closed[token][left]=(72.4,74.85,72.4,74.,325,105885)
+        self.stream.closed[token][right]=(74.8,74.8,72.,72.,520,105885)
+        self.stream.totals[token].update({left:142220,right:142740})
+        read=Mock(return_value={})
+        self.assertEqual(self.cache.repair_span(token,65,left,right,read,None),0)
+        read.assert_not_called()
+        self.assertIsNone(self.cache.rows(token,left,right)[left+MIN])
+        self.stream.totals[token][right]+=65
+        self.assertEqual(self.cache.repair_span(token,65,left,right,read,None),1)
+        read.assert_called_once()
+
+    def test_old_gap_backs_off_but_new_bar_is_not_delayed(self):
+        read=Mock(return_value={})
+        with patch("src.data.held_bars.monotonic",return_value=100) as clock:
+            self.assertEqual(self.cache.repair_span("63990",65,FIRST,FIRST,read,None),1)
+            clock.return_value=115
+            self.cache.repair_span("63990",65,FIRST,FIRST,read,None)
+            clock.return_value=131
+            read.return_value={FIRST+MIN:BARS[1]}
+            self.assertEqual(self.cache.repair_span("63990",65,FIRST,FIRST+MIN,read,None),1)
+            self.assertEqual(read.call_args.args[1:3],(FIRST+MIN,FIRST+MIN))
+            self.assertNotIn(("63990",FIRST),self.cache.recovered)
+            read.return_value=self.rows
+            clock.return_value=146
+            self.assertEqual(self.cache.repair_span("63990",65,FIRST,FIRST+MIN,read,None),0)
+
     def test_opening_timeout_does_not_starve_holes(self):
         read=Mock(side_effect=[TimeoutError,self.rows])
         self.assertEqual(self.cache.repair(self.pos,FIRST+MIN,read),1)

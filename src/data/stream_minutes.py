@@ -14,6 +14,7 @@ class StreamMinutes:
         self.live = live
         self.totals = defaultdict(dict)
         self.no_trade = {}
+        self.inactive_minutes = defaultdict(set)
         self.lock = Lock()
         self.stats = Counter()
         self.latest_minute = {}
@@ -89,6 +90,7 @@ class StreamMinutes:
                     # A sealed interval with unchanged cumulative volume is
                     # ineligible. No candle or trade price is fabricated.
                     self.no_trade[token] = prev["minute"]
+                    self.inactive_minutes[token].add(prev["minute"])
                 elif prev:
                     self.stats["discarded"] += 1
                 row = dict(minute=minute,base=prev["total"] if prev else total,

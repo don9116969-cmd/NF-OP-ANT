@@ -80,6 +80,7 @@ class UpstoxReader:
         self.opens = {}
         self.exchange_minutes = {}
         self.open_retry = {}
+        self.volume_sample = {}
         self.opening_bar = {}
         self.reserve = None
         self.symbols = {}
@@ -415,6 +416,22 @@ class UpstoxReader:
             return False
         if token in self.prices and trade < self.prices[token][0]:
             return False
+        # A thin future may first trade well after the first five seconds.
+        # A one-lot increase since a recent pre-boundary cumulative volume
+        # sample proves this is the only trade. Never infer a multi-lot open.
+        if not index and token in depth.priority and self.symbols.get(token,"").endswith("FUT"):
+            minute=stamp.replace(second=0,microsecond=0)
+            previous=self.volume_sample.get(token)
+            lot=self.feed.mapping[token][1]
+            if (previous and previous[0].date()==minute.date()
+                    and previous[2]<minute and previous[0]>=minute-timedelta(seconds=5)
+                    and trade>=minute and volume-previous[1]==lot
+                    and self.opens.get(token,(None,))[0]!=minute):
+                self.opens[token]=(minute,price)
+                print("[F1] Single-lot opening print",token,minute)
+            # If the feed has already crossed the boundary without a trade,
+            # its unchanged volume is also a valid baseline.
+            self.volume_sample[token]=(stamp,volume,trade)
         # Keep only an actual first print, independent of the volume calibration
         # used for completed bars. Never turn a late reconnect into an open.
         minute = stamp.replace(second=0,microsecond=0)
@@ -616,6 +633,7 @@ class UpstoxReader:
                 depth.disconnect(0)
                 self.stamps.clear()
                 self.opens.clear()
+                self.volume_sample.clear()
                 with self.lock:
                     self.exchange_minutes.clear()
                 self.prices.clear()

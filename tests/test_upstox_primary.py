@@ -115,6 +115,24 @@ class PrimaryTests(unittest.TestCase):
         self.r._remember_closed("43990",end,bars)
         self.assertFalse(self.r.sealed("43990",prev,end))
 
+    def test_first_late_futures_print_requires_one_lot_proof(self):
+        self.r.register([dict(symbol="NIFTY29DEC26FUT",exch_seg="NFO",expiry="29DEC2026",token="58875",lotsize="65")])
+        self.depth.watch_priority("58875")
+        def tick(at,volume):
+            self.t=at
+            msg=self.message()
+            msg.feeds[-1].key="NSE_FO|58875"
+            msg.feeds[-1].value.full.market.vtt=volume
+            self.deliver(msg)
+        boundary=self.t.replace(minute=20,second=0)
+        tick(boundary-timedelta(seconds=1),650)
+        tick(boundary+timedelta(seconds=12),715)
+        self.assertEqual(self.r.opens["58875"],(boundary,87.55))
+        later=boundary+timedelta(minutes=5)
+        tick(later-timedelta(seconds=1),780)
+        tick(later+timedelta(seconds=12),910)
+        self.assertNotEqual(self.r.opens["58875"][0],later)
+
     def test_stalled_bank_or_derivatives(self):
         self.assertTrue(self.r.stalled(50,49,{"n":49,"b":1},49,200))
         self.assertTrue(self.r.stalled(50,49,{"n":49,"b":48},15,200))
