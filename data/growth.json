@@ -209,7 +209,7 @@
     "2026-12-31 10:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-31 11:16 IST \u00b7 WS connected \u00b7 WS reads Nifty 23 / Bank 0 / derivatives 8 \u00b7 repairs 75 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-31 11:20 IST \u00b7 WS connected \u00b7 WS reads Nifty 23 / Bank 0 / derivatives 8 \u00b7 repairs 75 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -235,9 +235,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 12283,
-    "option": 13743,
-    "spot": 240,
+    "discarded": 12749,
+    "option": 14169,
+    "spot": 248,
     "snap_units": 53,
     "ohl_drift": 42,
     "mismatch": 39,
@@ -246,8 +246,8 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "11:14",
-      "spot": "11:14"
+      "option": "11:18",
+      "spot": "11:18"
     },
     "reconnects": 0,
     "repairs": 75,
@@ -263,7 +263,7 @@
   "f1": {
     "balance": 331392.0,
     "base": 350000.0,
-    "cursor": "2026-12-31T11:15:00",
+    "cursor": "2026-12-31T11:20:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -353,16 +353,16 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 120.85,
-      "mark": 25250.0,
-      "asof": "2026-12-31 11:15"
+      "mark": 25248.3,
+      "asof": "2026-12-31 11:20"
     }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 325,
+    "reads": 341,
     "throttles": 0,
     "by_task": {
-      "final_e_exit": 249,
+      "final_e_exit": 265,
       "warmup": 1,
       "F1": 61,
       "growth_scan": 12,
@@ -395,6 +395,7 @@
     "2026-12-31T11:00:00": "2026-12-31T11:00:02.578868",
     "2026-12-31T11:05:00": "2026-12-31T11:06:03.299025",
     "2026-12-31T11:10:00": "2026-12-31T11:10:01.357063",
-    "2026-12-31T11:15:00": "2026-12-31T11:15:28.737011"
+    "2026-12-31T11:15:00": "2026-12-31T11:15:28.737011",
+    "2026-12-31T11:20:00": "2026-12-31T11:20:00.955565"
   }
 }
