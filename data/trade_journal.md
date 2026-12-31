@@ -1,6 +1,6 @@
 # 📈 Live Options + Futures Trading Journal & Paper Execution Log
 
-*Last Updated: 2026-12-31 09:15:01 IST*
+*Last Updated: 2026-12-31 10:05:05 IST*
 
 ---
 
@@ -9,6 +9,7 @@
 | Strategy | Side | Strike / Contract | Entry Time | Entry Price | Target / Exit Rule | Stop Loss | Capital / Margin | Status |
 |:---|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|
 | **Portfolio P3: Nifty Daily IBS Swing** | `PE` | 24700 | 15:00:01 | ₹77.70 | ₹135.97 | ₹59.05 | ₹5,050.50 | `🟢 ACTIVE / IN-PROGRESS` |
+| **Portfolio P4: Nifty 10M Morning Pullback-Reclaim** | `PE` | 24750 | 2026-12-31 10:05:05.174098 | ₹77.70 | ₹128.20 | ₹60.61 | ₹5,050.50 | `🟢 ACTIVE / IN-PROGRESS` |
 
 ---
 
