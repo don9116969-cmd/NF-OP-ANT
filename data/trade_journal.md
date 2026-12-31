@@ -1,6 +1,6 @@
 # 📈 Live Options + Futures Trading Journal & Paper Execution Log
 
-*Last Updated: 2026-12-31 10:05:05 IST*
+*Last Updated: 2026-12-31 12:46:18 IST*
 
 ---
 
@@ -8,7 +8,6 @@
 
 | Strategy | Side | Strike / Contract | Entry Time | Entry Price | Target / Exit Rule | Stop Loss | Capital / Margin | Status |
 |:---|:---:|:---|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Portfolio P3: Nifty Daily IBS Swing** | `PE` | 24700 | 15:00:01 | ₹77.70 | ₹135.97 | ₹59.05 | ₹5,050.50 | `🟢 ACTIVE / IN-PROGRESS` |
 | **Portfolio P4: Nifty 10M Morning Pullback-Reclaim** | `PE` | 24750 | 2026-12-31 10:05:05.174098 | ₹77.70 | ₹128.20 | ₹60.61 | ₹5,050.50 | `🟢 ACTIVE / IN-PROGRESS` |
 
 ---
@@ -16,10 +15,10 @@
 ## 📊 Options Portfolio Summary (P1–P4 · ₹1,00,000 Pool)
 
 - **Starting Options Pool**: INR 100,000.00
-- **Total Executed Option Trades**: 5
-- **Win Rate**: 20.0% (1 Wins / 4 Losses)
-- **Net Realized Options PnL**: **INR -4,275.18**
-- **Current Options Balance**: **INR +95,724.82** (-4.3% Return)
+- **Total Executed Option Trades**: 6
+- **Win Rate**: 16.7% (1 Wins / 5 Losses)
+- **Net Realized Options PnL**: **INR -5,547.52**
+- **Current Options Balance**: **INR +94,452.48** (-5.5% Return)
 
 ---
 
@@ -53,7 +52,7 @@
 |---|---:|---:|---:|---:|
 | Portfolio P1: Nifty 15M Afternoon SuperTrend+VWAP | 1 | INR -1,612.73 | 1 | INR -1,612.73 |
 | Portfolio P2: Nifty EOD EMA20 Swing | 1 | INR -886.61 | 1 | INR -886.61 |
-| Portfolio P3: Nifty Daily IBS Swing | 3 | INR -1,775.84 | 3 | INR -1,775.84 |
+| Portfolio P3: Nifty Daily IBS Swing | 4 | INR -3,048.18 | 4 | INR -3,048.18 |
 
 ## 📜 Complete Historical Option Trade Ledger
 
@@ -63,5 +62,6 @@
 | 2026-12-28 | Portfolio P1: Nifty 15M Afternoon SuperTrend+VWAP | PE | 25300 | 12:15:18 | 12:19:05 | ₹97.40 | ₹73.50 | ₹6331.00 | **-₹1612.73** | SL Hit | PAPER Upstox NFO depth WS |
 | 2026-12-28 | Portfolio P3: Nifty Daily IBS Swing | PE | 25000 | 15:00:33 | 10:20:01 | ₹87.55 | ₹66.00 | ₹5690.75 | **-₹1458.75** | SL Hit | PAPER NFO depth WS |
 | 2026-12-29 | Portfolio P3: Nifty Daily IBS Swing | CE | 25650 | 15:00:09 | 09:25:01 | ₹78.15 | ₹59.20 | ₹5079.75 | **-₹1288.63** | SL Hit | PAPER Upstox NFO depth WS |
+| 2026-12-31 | Portfolio P3: Nifty Daily IBS Swing | PE | 24700 | 15:00:01 | 12:46:17 | ₹77.70 | ₹59.00 | ₹5050.50 | **-₹1272.34** | SL Hit | PAPER Upstox NFO depth WS |
 | 2026-12-31 | Portfolio P2: Nifty EOD EMA20 Swing | PE | 24700 | 15:00:02 | 09:15:01 | ₹79.50 | ₹66.75 | ₹5167.50 | **-₹886.61** | Time/Expiry Exit | PAPER Upstox NFO depth WS |
 
