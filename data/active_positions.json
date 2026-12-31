@@ -31,7 +31,7 @@
     "hold_days_elapsed": 1,
     "entry_time": "2026-12-30T15:00:01.263342",
     "signal_time": "14:59:00",
-    "last_checked_ts": "2026-12-31 10:05:00",
+    "last_checked_ts": "2026-12-31 10:09:00",
     "entry_bar_evaluated": true,
     "feed": "PAPER Upstox NFO depth WS",
     "protect_p3": false,
@@ -149,7 +149,7 @@
     "hold_days_elapsed": 0,
     "entry_time": "2026-12-31 10:05:05.174098",
     "signal_time": "10:04:00",
-    "last_checked_ts": "2026-12-31 10:05:05.174098",
+    "last_checked_ts": "2026-12-31 10:09:00",
     "entry_bar_evaluated": true,
     "feed": "PAPER Upstox NFO depth WS",
     "book": "E",
@@ -231,6 +231,7 @@
     "model_time": "2026-12-31 10:05:00",
     "reserve": 5099.97,
     "deadline": "2026-12-31T13:35:05.174098",
-    "entry_alert_accepted": true
+    "entry_alert_accepted": true,
+    "last_session_day": "2026-12-31"
   }
 }
