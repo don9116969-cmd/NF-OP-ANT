@@ -207,7 +207,7 @@
     "2026-12-31 09:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-31 10:20 IST \u00b7 WS connected \u00b7 WS reads Nifty 7 / Bank 0 / derivatives 0 \u00b7 repairs 64 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-31 10:21 IST \u00b7 WS connected \u00b7 WS reads Nifty 8 / Bank 0 / derivatives 0 \u00b7 repairs 65 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -233,9 +233,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 6459,
-    "option": 7170,
-    "spot": 128,
+    "discarded": 6564,
+    "option": 7284,
+    "spot": 130,
     "snap_units": 52,
     "ohl_drift": 42,
     "mismatch": 39,
@@ -244,23 +244,23 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "10:18",
-      "spot": "10:18"
+      "option": "10:19",
+      "spot": "10:19"
     },
     "reconnects": 0,
-    "repairs": 64,
+    "repairs": 65,
     "repair_index": 35,
-    "repair_derivative": 29,
+    "repair_derivative": 30,
     "history_hits": 1,
-    "ws_99926000": 7,
-    "gap_reads": 4,
+    "ws_99926000": 8,
+    "gap_reads": 5,
     "full": 0,
     "errors": 0
   },
   "f1": {
     "balance": 331392.0,
     "base": 350000.0,
-    "cursor": "2026-12-31T10:15:00",
+    "cursor": "2026-12-31T10:20:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -350,18 +350,18 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 120.85,
-      "mark": 25299.9,
-      "asof": "2026-12-31 10:15"
+      "mark": 25275.9,
+      "asof": "2026-12-31 10:20"
     }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 90,
+    "reads": 95,
     "throttles": 0,
     "by_task": {
-      "final_e_exit": 25,
+      "final_e_exit": 29,
       "warmup": 1,
-      "F1": 50,
+      "F1": 51,
       "growth_scan": 12,
       "strike_grid": 2
     },
@@ -380,6 +380,7 @@
     "2026-12-31T10:00:00": "2026-12-31T10:00:09.406777",
     "2026-12-31T10:05:00": "2026-12-31T10:05:23.328622",
     "2026-12-31T10:10:00": "2026-12-31T10:10:09.417569",
-    "2026-12-31T10:15:00": "2026-12-31T10:15:09.447566"
+    "2026-12-31T10:15:00": "2026-12-31T10:15:09.447566",
+    "2026-12-31T10:20:00": "2026-12-31T10:20:10.163101"
   }
 }
