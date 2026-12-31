@@ -111,6 +111,15 @@ class Feed:
             cached={t:r for t,r in known.items() if start<=t<=end}
         if deadline is not None and time.monotonic()>=deadline:
             raise TimeoutError("history deadline")
+        owner=getattr(getattr(self.tape,"depth",None),"depth",None)
+        reader=getattr(owner,"upstox",None)
+        if exchange=="NFO" and reader and end<boundary:
+            exchange_rows=reader.sealed(token,start,end)
+            if (isinstance(exchange_rows,dict) and len(exchange_rows)==(end-start)//MIN+1
+                    and all(start+i*MIN in exchange_rows for i in range(len(exchange_rows)))
+                    and all(exchange_rows[t]==r for t,r in cached.items())):
+                self.tape.stats["exchange_hits"]+=1
+                return dict(sorted(exchange_rows.items()))
         if len(cached)==(end-start)//MIN+1:
             self.tape.stats["history_hits"]+=1
             return dict(sorted(cached.items()))

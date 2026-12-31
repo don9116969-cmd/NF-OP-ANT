@@ -71,6 +71,10 @@ class MarketDepth:
         if live and os.getenv("NFOP_NINE")=="1":
             from src.growth.stream_minutes import StreamMinutes as GrowthMinutes
             self.growth_minutes=GrowthMinutes(snap_units=True)
+        self.archive = None
+        if live and os.getenv("NFOP_ARCHIVE_HELD")=="1":
+            from .held_evidence import HeldEvidence
+            self.archive = HeldEvidence()
         self.live = live
         self.minutes = StreamMinutes(live=live)
         self.fetch = None if live else api.getMarketData
@@ -104,6 +108,17 @@ class MarketDepth:
             sockets = list(self.readers.values())
         for socket in sockets:
             socket.close()
+        if self.archive:
+            self.archive.close()
+            try:
+                from pathlib import Path
+                with self.minutes.lock:
+                    quiet = {k:[t.isoformat() for t in sorted(times)] for k,times in
+                             self.minutes.inactive_minutes.items()
+                             if k in self.transfer and k not in self.minutes.rejected}
+                Path("data/held_inactive.json").write_text(json.dumps(quiet), encoding="utf8")
+            except OSError:
+                print("[Held] Inactive-minute evidence unavailable")
 
     def subscribe(self, tokens):
         with self.condition:
@@ -411,6 +426,8 @@ class MarketDepth:
                                         if quote.token in self.transfer:
                                             self.transfer[quote.token].append((quote.timestamp,quote.bids[0][0]))
                                         self.latest[quote.token] = quote
+                                        if self.archive and (quote.token in self.transfer or quote.token in self.priority):
+                                            self.archive.record("Angel", quote, self.trades.get(quote.token))
                                         self.condition.notify_all()
             except Exception as exc:
                 print("[PAPER] Depth reconnect:", type(exc).__name__)

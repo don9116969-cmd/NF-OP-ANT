@@ -74,6 +74,19 @@ class UnifiedTests(unittest.TestCase):
             owner.futures.pool.shutdown()
             owner.engine.worker.shutdown()
 
+    def test_history_only_failure_keeps_independent_f1_but_quote_gap_blocks(self):
+        self.trader.receipt=dict(previous=True,since=self.now.isoformat())
+        self.trader.feed.history_error="bad minutes"
+        self.trader.feed.pending_history=None
+        self.trader.handoff_verified=False
+        for ready in (True,False):
+            self.trader.handoff_quotes_verified=ready
+            owner=Nine(self.trader)
+            self.addCleanup(owner.engine.worker.shutdown)
+            self.addCleanup(owner.futures.pool.shutdown)
+            self.assertEqual(owner.store.failed,not ready)
+            self.assertFalse(self.trader.handoff_verified)
+
     def test_reserved_cash_across_books_no_futures_cross_funding(self):
         s=initial()
         s['f1']={'balance':10000000}

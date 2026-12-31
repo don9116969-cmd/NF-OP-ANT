@@ -66,6 +66,17 @@ def option_fees(buy, sell, day, lots):
     return round(lots * option_charges(buy/lots, sell/lots, day), 2)
 
 
+def opening_wait(now, reason, quote, price, stop, target):
+    """Only defer routine time exits. Never block protective or target fills."""
+    if reason not in ("Time/Expiry Exit", "time", "expiry"):
+        return False
+    if not time(9,15) <= now.time() < time(9,15,5):
+        return False
+    if price <= stop or (target and quote.bids[0][0] >= target):
+        return False
+    return price < .97 * quote.asks[0][0]
+
+
 def sweep(levels, quantity):
     """A single exchange lot cannot be split into smaller orders."""
     remaining = quantity
@@ -179,6 +190,9 @@ class PaperBroker:
                     raise ValueError("premium outside budget")
                 if free_cash is None or not math.isfinite(free_cash) or reserve > free_cash:
                     raise ValueError("insufficient cash")
+            elif opening_wait(now, order.get("trigger_reason"), quote, price,
+                              pos.get("sl_p",0), pos.get("tp_p")) and not pos.get("trail_armed"):
+                raise ValueError("wide scheduled opening spread")
             elif order.get("triggered_at"):
                 trigger = datetime.fromisoformat(order["triggered_at"])
                 order["signal_to_submit_ms"] = round((start-trigger).total_seconds()*1000)

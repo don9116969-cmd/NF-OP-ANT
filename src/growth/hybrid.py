@@ -524,13 +524,16 @@ class Hybrid:
                     next_c, exit_only, cause = None, True, "contract discovery unavailable"
                 if live_roll and not exit_only and (not next_c or next_c.get("symbol")==pos_contract.get("symbol")
                         or str(next_c.get("token"))==str(pos_contract.get("token"))
+                        or not str(next_c.get("token","")).isdigit() or not next_c.get("symbol")
+                        or not str(next_c.get("lotsize","")).isdigit() or int(next_c["lotsize"])<=0
                         or str(next_c.get("expiry_date",""))[:10]<=str(today_date)):
                     next_c, exit_only, cause = None, True, "no verified replacement"
                 if not next_c and os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX":
                     exit_only=True
                 if exit_only or (next_c and next_c["symbol"] != pos_contract.get("symbol")):
+                    depth = vars(self).get("paper_depth")
                     old_raw = None
-                    if self.smart_api and pos_contract.get("token"):
+                    if depth is None and self.smart_api and pos_contract.get("token"):
                         try:
                             ltp_o = self.smart_api.ltpData(pos_contract.get("exch_seg", "NFO"), pos_contract["symbol"], str(pos_contract["token"]))
                             if ltp_o and ltp_o.get("status") and ltp_o.get("data") and float(ltp_o["data"].get("ltp", 0)) > 0:
@@ -538,7 +541,7 @@ class Hybrid:
                         except Exception:
                             pass
                     new_raw = None
-                    if not exit_only and self.smart_api and next_c.get("token"):
+                    if depth is None and not exit_only and self.smart_api and next_c.get("token"):
                         try:
                             ltp_n = self.smart_api.ltpData(next_c.get("exch_seg", "NFO"), next_c["symbol"], str(next_c["token"]))
                             if ltp_n and ltp_n.get("status") and ltp_n.get("data") and float(ltp_n["data"].get("ltp", 0)) > 0:
@@ -546,17 +549,16 @@ class Hybrid:
                         except Exception:
                             pass
 
-                    depth = vars(self).get("paper_depth")
                     if depth is not None:
                         # Do not wait for new-contract liquidity to reduce risk.
                         book = capture(depth,cur_pos,False,_get_ist_now())
                         old_raw = book.get("price")
-                    if old_raw is not None and new_raw is None and not exit_only and os.getenv("NFOP_DATA_PROVIDER")=="UPSTOX":
+                    if depth is None and old_raw is not None and new_raw is None and not exit_only and live_roll:
                         # Never hold an expiring position for lack of a replacement quote.
                         exit_only=True
                         cause="no fresh replacement quote"
                         print("[F1] No fresh next contract quote, exit only")
-                    if old_raw is None or (not exit_only and new_raw is None):
+                    if old_raw is None or (depth is None and not exit_only and new_raw is None):
                         print("[WARN] F1 rollover pending quotes for both contracts")
                         return
 
@@ -592,7 +594,24 @@ class Hybrid:
                         self.roll_note="⚠️ F1 expiry · closed only · "+(cause if exit_only else "paused or delayed")
                         print(self.roll_note)
                         return
-                    if live_roll:
+                    if depth is not None:
+                        # A two-sided full-lot book can be fresh without a recent trade.
+                        # Never wait for replacement depth before recording the expiry exit.
+                        observed = _get_ist_now()
+                        replacement = dict(contract=next_c, direction=closed["direction"],
+                                           lot_size=int(next_c["lotsize"]),lots=n_lots)
+                        new_raw=capture(depth,replacement,True,observed).get("price")
+                        if not new_raw and observed+timedelta(seconds=3)<cutoff and not paused():
+                            # Exit already committed. Allow one bounded opportunity
+                            # for depth to refresh, with no history or LTP fallback.
+                            depth.snapshot(str(next_c["token"]),observed)
+                            observed=_get_ist_now()
+                            new_raw=capture(depth,replacement,True,observed).get("price")
+                        if not new_raw or observed>=cutoff:
+                            self.roll_note="⚠️ F1 closed · replacement depth missing or late"
+                            return
+                        ist_now=observed
+                    elif live_roll:
                         # Notification and journal writes can outlive a quote.
                         try:
                             fresh=self.smart_api.ltpData("NFO",next_c["symbol"],str(next_c["token"]))
@@ -762,7 +781,17 @@ class Futures:
             if now.time()>=dtime(15,30):
                 raise ConnectionError("F1 closed session")
             self.tape.f1_token=str(contract["token"])
-        self.trader.entries_blocked = bool(self.store.failed or getattr(self.store,"history_block",False))
+        # Only the verified F1 cursor and account/ownership interlocks govern
+        # expiry replacement. An option prefix repair cannot invalidate F1 bars.
+        self.trader.entries_blocked = bool(self.store.failed)
+        if self.tape and str(contract.get("expiry_date"))[:10]==str(day) and dtime(14,45)<=now.time()<dtime(15,1):
+            try:
+                nxt=get_active_futures_contract(day,"NIFTY",exclude_expiry_today=True)
+                if nxt and str(nxt.get("expiry_date",""))[:10]>str(day):
+                    self.tape.depth.depth.watch_priority(str(nxt["token"]))
+            except Exception as exc:
+                # Optional subscription must never abort a stop/expiry check.
+                print("[F1] Replacement pre-subscription deferred",type(exc).__name__)
         self.trader.process_live_futures_f1(fut,day,min(now,cutoff),contract=contract,df_spot_1m=spot)
         current = snapshot(self.trader)
         held = self.trader.active_positions.get("f1")

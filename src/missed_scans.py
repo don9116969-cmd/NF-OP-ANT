@@ -26,7 +26,7 @@ from src.strategies.portfolio_p4_ampb_am import evaluate_p4_entry
 EVALUATE = dict(p1=evaluate_p1_entry,p2=evaluate_p2_entry,p3=evaluate_p3_entry,p4=evaluate_p4_entry)
 
 
-def archives():
+def archives(quiet=None):
     scans = {"E":[]}
     for run in health.day_runs():
         name = f"paper-orders-{run['id']}-{run['run_attempt']}"
@@ -35,6 +35,14 @@ def archives():
             if item["name"] != name or item["expired"]:
                 continue
             with ZipFile(BytesIO(health.github(f"actions/artifacts/{item['id']}/zip",True))) as archive:
+                if quiet is not None and "held_inactive.json" in archive.namelist():
+                    try:
+                        inactive=json.loads(archive.read("held_inactive.json"))
+                        for token,minutes in inactive.items():
+                            if token.isdigit() and isinstance(minutes,list):
+                                quiet.setdefault(token,set()).update(t for t in minutes if isinstance(t,str))
+                    except (ValueError,AttributeError):
+                        print("[Held] Invalid turnover archive")
                 for book in scans:
                     path = filename("paper_scans.jsonl",book)
                     if path in archive.namelist():

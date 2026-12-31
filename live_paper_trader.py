@@ -2020,8 +2020,11 @@ class LivePaperTrader:
             first=now.replace(hour=9,minute=15,second=0,microsecond=0)
             held=getattr(self,"held_bars",None)
             bar=getattr(held,"opening",{}).get((token,first))
-            if not bar:
-                bar=getattr(getattr(self.broker.depth,"upstox",None),"opening_bar",{}).get(token)
+            reader=getattr(self.broker.depth,"upstox",None)
+            candidates=(bar,getattr(reader,"opening_bar",{}).get(token),
+                        getattr(reader,"angel_opening",{}).get(token))
+            bar=min((b for b in candidates if isinstance(b,tuple) and len(b)==4
+                     and b[0]==first and 0<b[2]<=b[1]<=b[3]),key=lambda b:b[2],default=None)
             if (isinstance(bar,tuple) and len(bar)==4 and bar[0]==first
                     and 0<bar[2]<=pos["sl_p"] and self.note_bid(pos,now,bar[2])):
                 # Record the low as evidence only. Execution still needs a new full book.
@@ -2072,6 +2075,10 @@ class LivePaperTrader:
         with self.nine.cash if self.nine else nullcontext():
             order = self.broker.execute(pos, "SELL", pending["reference"])
         if order is None:
+            if self.broker.last_rejection == "wide scheduled opening spread":
+                # Retry on another post-submission book without sleeping under the cash lock.
+                pos["retry_at"] = now.isoformat()
+                return True
             if self.health_monitor and not pending.get("warned"):
                 self.health_monitor.warn(f"⚠️ {LABEL[self.book]} {slot.upper()} exit pending · {self.broker.last_rejection}. Retrying.")
                 pending["warned"] = True

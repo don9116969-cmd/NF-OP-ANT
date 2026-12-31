@@ -82,6 +82,7 @@ class UpstoxReader:
         self.open_retry = {}
         self.volume_sample = {}
         self.opening_bar = {}
+        self.angel_opening = {}
         self.reserve = None
         self.symbols = {}
         self.depth = None
@@ -391,6 +392,23 @@ class UpstoxReader:
             # Conflicting publications require an independent history read.
             cache[t] = row if cache.get(t,row)==row else None
 
+    def verify_opening(self, token, first):
+        """Independent Angel check, even when Upstox returned a complete bar."""
+        if (not self.reserve or not self.reserve.ready.is_set() or self.now()<first+MIN
+                or first.date()!=self.now().date() or first.time()!=clock(9,15)):
+            return False
+        stamp=first.strftime("%Y-%m-%d %H:%M")
+        rows=self.reserve.candles(dict(exchange="NFO",symboltoken=token,
+            interval="ONE_MINUTE",fromdate=stamp,todate=stamp))["data"]
+        if len(rows)!=1:
+            return False
+        ts,o,h,l,c,v=rows[0]
+        if ts[:16]!=first.isoformat()[:16] or not (v>0 and 0<l<=min(o,c)<=max(o,c)<=h):
+            return False
+        self.angel_opening[token]=(first,o,l,h)
+        print("[Held] Angel verified",token,first,o,l,h,"Upstox",self.opening_bar.get(token))
+        return True
+
     def sealed(self, token, start, end):
         if self._reserve_only() or not self.depth or not self.depth.connected.is_set():
             return {}
@@ -444,7 +462,7 @@ class UpstoxReader:
             self.opens[token]=(minute,price)
         # Only accept a *previous* I1 delivered after its close. Store lots,
         # like the history reader. Do not substitute a sampled or forming bar.
-        if self._critical(token):
+        if self._critical(token) or token in getattr(depth,"scan_tokens",()):
             self._remember_closed(token, minute, source.bars.ohlc)
         # An exchange I1 open outranks the first packet received locally.
         # They can differ even on a healthy subscription.
@@ -491,6 +509,8 @@ class UpstoxReader:
                 depth.boundaries[token]=(old,sample)
             depth.trades[token]=sample
             depth.latest[token]=book
+            if getattr(depth,"archive",None) and (token in depth.transfer or token in depth.priority):
+                depth.archive.record("Upstox",book,sample)
             if token in depth.transfer and minute.time()==clock(9,15) and (not prev or prev.timestamp<minute):
                 print("[Held] First book",token,stamp,"bid",bids[0],"ask",asks[0])
             if token in depth.transfer:

@@ -71,6 +71,16 @@ class StreamMinutes:
             gap = not prev or (ts-prev["stamp"]).total_seconds() > 5 or total < prev["total"]
             opening = (self.live and not prev and minute.time() == time(9,15)
                        and (ts-minute).total_seconds() <= 5 and trade >= minute)
+            if (self.live and not index and new and prev and prev["minute"].date()==minute.date()
+                    and prev["total"]==total and total>0 and trade.date()==minute.date()
+                    and trade<prev["minute"]+MIN and minute>prev["minute"]+MIN):
+                # A quiet contract need not send a packet every minute.
+                # Only wholly bracketed minutes with an unchanged exchange
+                # counter and no later trade can be classified as inactive.
+                for i in range(1,(minute-prev["minute"])//MIN):
+                    quiet=prev["minute"]+i*MIN
+                    if quiet not in self.closed[token]:
+                        self.inactive_minutes[token].add(quiet)
             if new:
                 # A late prior-minute print makes the previous close and volume ambiguous.
                 late = prev and trade < minute and total != prev["total"]

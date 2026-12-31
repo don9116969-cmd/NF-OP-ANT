@@ -82,7 +82,17 @@ class GridRepair:
             contract = contracts[k]
             token = str(contract["token"])
             try:
-                data = cache.get(k) or self.download(token, start, end, "NFO", limit)
+                data = cache.get(k)
+                reader = getattr(self.feed.depth,"upstox",None)
+                if not data and reader and hasattr(reader,"sealed"):
+                    exchange = reader.sealed(token,start,end)
+                    # Only a dense, fully sealed interval may replace the history request.
+                    # OI, cumulative volume, budget and ranking checks still follow.
+                    if isinstance(exchange,dict) and len(exchange)==(end-start)//MIN+1 and all(
+                            start+i*MIN in exchange for i in range(len(exchange))):
+                        data = exchange
+                if not data:
+                    data = self.download(token, start, end, "NFO", limit)
                 if end not in data:
                     continue
                 frame = pd.DataFrame.from_dict(

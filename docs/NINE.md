@@ -43,3 +43,13 @@ The report counts scheduled trading days through the last completed 15:30 IST cl
 The frozen reference in src/performance.py comes from NF-OP outputs/abcd_study/Metrics.csv (SHA256 3442284436ef38dc2e846e84c7b7b5ff42521ee7188e6a1e5564fb9a99035f70), filtered to B, Compound, Base, window 2025-11-14 through 2026-06-30. All nine share 153 sessions with no missing F1 sessions. Starting pools total INR 525,000. The archive reports INR 300,473.118642 net, 97 wins in 188 trades. Refresh the snapshot and comparison start if the strategy configuration changes.
 
 Historical pace equals historical net times completed paper sessions divided by 153. This linear average smooths a compounded path and cannot predict its sequence of gains or drawdowns. Win rates and counts use the full respective samples. Different sizing paths, rollover grouping, carry-ins and small samples can distort comparisons. Buffer has only two historical trades.
+
+### Execution checks
+
+The paper runner waits for a fresh full-size book. For a scheduled option sale in the first five seconds after 09:15 IST, it retries if the available full-size bid is over 3% below the best ask. It accepts the next valid full-size book after that interval even when the spread stays wide. Protective exits bypass the spread wait. A fill is never guaranteed. A delayed exit can be worse. The 60-second entry deadline is unchanged.
+
+Upstox supplies live depth. After 09:16 a background Angel request checks the first completed candle of carried options when the reserve is available. A confirmed opening stop breach can latch a pending sale, which still needs fresh depth. The opening low is never a fill price. Session artifacts named `held-depth-*` retain accepted depth updates and available trade observations for 30 days. These snapshots cannot reconstruct exchange ticks missed during a disconnect. Check the runner log for incomplete archives. A quiet minute requires turnover evidence. Missing data remains unverified.
+
+At expiry the runner subscribes to the replacement future ahead of time. An isolated P1–P4 history error does not disable F1 after a verified transfer. An unsafe handover, stale F1 cursor, kill switch, missing margin or unavailable replacement book blocks new exposure. Confirm both legs in the journal. A close alone leaves F1 flat.
+
+The after-close report compares option entry prices against signal references on trades closed that day, before fees and with actual size. This includes market movement and spread. F1 compares quoted net P&L with the journal model for exits with paired depth. Positive differences mean better option fills or higher F1 quoted P&L. Missing comparisons are excluded and coverage is shown. These numbers do not restate the ledger.

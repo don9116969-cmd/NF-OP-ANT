@@ -323,6 +323,7 @@ jobs:
           ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD || secrets.ANGEI_PASSWORD }}
           ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
           PAPER_LANE: ${{ needs.route.outputs.lane }}
+          NFOP_ARCHIVE_HELD: '1'
           NFOP_DATA_PROVIDER: UPSTOX
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -351,12 +352,22 @@ jobs:
             data/futures_journal.csv
             data/futures_state.json
             data/paper_orders.jsonl
+            data/held_inactive.json
             data/final_e.json
             data/paper_scans.jsonl
             data/paper_health.json
             data/paper_shift.json
           if-no-files-found: ignore
           retention-days: 60
+
+      - name: Archive held market depth separately from scanner reports
+        if: always() && steps.bot.outcome != 'skipped' && inputs.verify_only != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: held-depth-${{ github.run_id }}-${{ github.run_attempt }}
+          path: data/held_depth.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Commit and Push Journal Updates
         if: always() && steps.bot.outputs.owner == 'true' && steps.bot.outputs.released != 'true' && inputs.verify_only != true

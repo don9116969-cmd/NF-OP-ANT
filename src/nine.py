@@ -190,7 +190,12 @@ class Nine:
         # Only P1-P4 consume this checkpoint. Growth and F1 use separate
         # histories, with their own completeness and account safety checks.
         self.store.history_block = False
-        if not self.recovering_history and (trader.receipt.get("recovery") or getattr(trader.feed,"history_error",None)
+        history_only = (trader.receipt.get("previous") and not trader.receipt.get("recovery")
+                        and getattr(trader,"handoff_quotes_verified",False) is True
+                        and getattr(trader.feed,"history_error",None) and not self.store.failed)
+        if history_only and not self.recovering_history:
+            self.messages.put("⚠️ P1–P4 history unavailable · entries blocked for these four only")
+        elif not self.recovering_history and (trader.receipt.get("recovery") or getattr(trader.feed,"history_error",None)
                 or (trader.receipt.get("previous") and not getattr(trader,"handoff_verified",False))):
             self.store.failed=True
             self.messages.put("⚠️ Unverified takeover · new entries suspended, exits monitored")
@@ -254,6 +259,35 @@ class Nine:
         self.thread.start()
         self.repair_thread=Thread(target=self.repair_history,daemon=True)
         self.repair_thread.start()
+        if self.primary and getattr(self.primary,"reserve",None):
+            Thread(target=self.check_opening,daemon=True,name="opening-cross-check").start()
+
+    def check_opening(self):
+        # Never hold a portfolio lock or wait for history on the exit path.
+        first=ist_now().replace(hour=9,minute=15,second=0,microsecond=0)
+        if ist_now()>=first+timedelta(minutes=5):
+            return
+        tokens={str(p["contract"]["token"]) for p in list(self.trader.active_positions.values())
+                if p and p.get("entry_order") and str(p["entry_time"])[:10]<str(first.date())}
+        tokens.update(str(p["token"]) for _,_,p in list(self.engine.open())
+                      if p["entry"][:10]<str(first.date()))
+        while tokens and not self.stop.wait(2):
+            now=ist_now()
+            if now<first+timedelta(seconds=62):
+                continue
+            if now>=first+timedelta(minutes=5):
+                print("[Held] Angel opening unverified",sorted(tokens))
+                return
+            for token in list(tokens):
+                if self.stop.is_set():
+                    return
+                try:
+                    if self.primary.verify_opening(token,first):
+                        tokens.remove(token)
+                except Exception as exc:
+                    print("[Held] Opening cross-check deferred",token,type(exc).__name__)
+            if tokens and self.stop.wait(15):
+                return
 
     def repair_history(self):
         from src.data.live_feed import LiveFeed

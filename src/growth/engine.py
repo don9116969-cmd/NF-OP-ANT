@@ -5,6 +5,7 @@ from datetime import datetime,timedelta
 import os
 import time
 
+from src.paper_execution import opening_wait
 from . import model as gm
 from .feed import Feed,minute,MIN,universe
 from src.data.history_gate import history
@@ -152,6 +153,20 @@ class Engine:
         if day>p["expiry"]:
             self.notify("expired"+p["fill"],"Expired unresolved position. Entries suspended. Review "+p["symbol"])
             return
+        if not p["pending"] and p["entry"][:10]<day and minute(now)>=0:
+            # A late independent opening check must use the stop that was in
+            # force at the open, never a stop tightened by later candles.
+            if (p.get("last") or "")[:10]<day and p.get("open_risk_day")!=day:
+                p.update(open_risk_day=day,open_stop=p["stop"],open_state=p["state"])
+            reader=getattr(getattr(self.depth,"depth",None),"upstox",None)
+            first=now.replace(hour=9,minute=15,second=0,microsecond=0)
+            for source in ("opening_bar","angel_opening"):
+                bar=getattr(reader,source,{}).get(str(token))
+                if (isinstance(bar,tuple) and len(bar)==4 and bar[0]==first
+                        and p.get("open_risk_day")==day and 0<bar[2]<=p["open_stop"]):
+                    p.update(opening_low=bar[2],opening_source=source)
+                    self.order_exit(key,p,p["open_state"],p["open_stop"],now)
+                    break
         if not p["pending"] and gm.timed(p,day,minute(now)):
             self.order_exit(key,p,"expiry" if day==p["expiry"] else "time",p["mark"],now)
         if not p["pending"]:
@@ -197,6 +212,8 @@ class Engine:
             proceeds = sweep(q.bids,qty)
             if not proceeds or minute(ist_now())>=375:
                 return
+            if opening_wait(ist_now(),p["pending"],q,proceeds/qty,p["stop"],p.get("target")):
+                return
             with self.trade_lock if hasattr(self,"trade_lock") else nullcontext():
                 self._settle(key,slot,p,token,q,proceeds,qty)
 
@@ -207,7 +224,7 @@ class Engine:
             self.shared_used[token,"SELL"]=q.timestamp
         self.consumed[key,token] = q.timestamp
         xp = proceeds/qty
-        p.update(exit_bids=[list(level) for level in q.bids],exit_qty=qty)
+        p.update(exit_bids=[list(level) for level in q.bids],exit_qty=qty,exit_ask=q.asks[0][0])
         p.update(exit_quote=str(q.timestamp),exit_source=q.source,exit_slip=1-xp/p["exit_ref"],
                  peak=max(p["peak"],xp/p["ep"]-1),mae=min(p["mae"],xp/p["ep"]-1))
         b = self.state[key]

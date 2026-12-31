@@ -39,3 +39,5 @@ tools/*.png
 .idea/
 .DS_Store
 *.tmp
+data/held_depth.jsonl
+data/held_inactive.json

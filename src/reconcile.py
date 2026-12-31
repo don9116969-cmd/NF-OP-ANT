@@ -407,9 +407,12 @@ def exit_trigger(slot,p,frame,crosses):
     return None,""
 
 
-def missing_trade_minutes(token, bars, start, end):
+def missing_trade_minutes(token, bars, start, end, evidence=None):
     """Require independent same-session turnover evidence for each absent minute."""
     absent = pd.date_range(start,end,freq="min").difference(bars.index)
+    if isinstance(evidence,dict):
+        quiet=evidence.get(str(token),set())
+        absent=absent.difference([t for t in absent if t.isoformat() in quiet])
     if not len(absent):
         return absent
     import gzip
@@ -457,7 +460,7 @@ def exits(feed, growthfeed, records, candidates, ref, lines):
             start=max(opening,at.floor("min")+MIN)
             end=exit_at.floor("min") if exit_at is not None else opening+374*MIN
             bars=feed.candles(token).loc[start:end]
-            missing = missing_trade_minutes(token,bars,start,end)
+            missing = missing_trade_minutes(token,bars,start,end,getattr(feed,"quiet",None))
             if bars.empty or len(missing):
                 first = missing[0] if len(missing) else start
                 lines.append(f"{label} | ❓ Exit unverified · incomplete trade path from {first:%H:%M}")
@@ -506,8 +509,14 @@ def section(lines,title,fn,*args):
         return None
 
 
-def reconcile(api,day,scans,ref,save=False):
+def daily_execution(day, records, lines):
+    from src.execution_review import execution_review
+    lines.extend(execution_review(day,records,journal("futures_journal.csv")))
+
+
+def reconcile(api,day,scans,ref,save=False,quiet=None):
     feed=History(api,day)
+    feed.quiet=quiet
     lines=[f"🔍 Nine · {day} IST · PAPER",
            "🅱️ P2 + P3 · independent entries",
            "Candle replay vs paper records. Signals are candidates, not guaranteed fills.",
@@ -527,6 +536,7 @@ def reconcile(api,day,scans,ref,save=False):
     candidates=section(lines,"📋 Entries · execution times",entries,feed,replay,spot.reset_index(),
                        records,scans,g["audit"],lines) or {}
     section(lines,"📤 Option exits",exits,feed,replay,records,candidates,ref,lines)
+    section(lines,"📊 Execution review",daily_execution,day,records,lines)
     flags=sum("⚠️" in line or "❓" in line for line in lines)
     lines.insert(1,f"{flags} lines need review · no trades added or removed")
     lines.insert(2,"🟢 P1–P4 + Cond60 · 🔵 E4, BN1, Buffer · ⚡ F1")
@@ -568,6 +578,7 @@ def concise_report(report):
     issues=[r for r in flags if "Possible missed" in r or "❓" in r or "🚨" in r
             or "⚠" in r.split(" | live ")[0]]
     output=[rows[0],f"📋 {len(flags)} checks flagged · {len(issues)} need review"]
+    output.extend(r for r in rows if r.startswith(("💰 ","📐 ")))
     output.extend(r[:190] for r in issues[:10])
     if len(issues)>10:
         output.append(f"… {len(issues)-10} more in report")
@@ -590,13 +601,14 @@ def main():
     if not ref:raise RuntimeError("Opening snapshot unavailable")
     if any(run["status"]=="in_progress" for run in health.day_runs()):
         raise RuntimeError("Session still running")
+    quiet={}
     try:
-        scans=archives()["E"]
+        scans=archives(quiet)["E"]
     except Exception:
         scans=[]
     from src.data.upstox_primary import history_reader
     api=history_reader()
-    report=reconcile(api,day,scans,ref,True)
+    report=reconcile(api,day,scans,ref,True,quiet)
     checks=[]
     names=close_archives(History(api,day),checks)
     report+="\n"+"\n".join(checks)
