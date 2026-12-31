@@ -20,6 +20,19 @@ def describe(candidate):
             f"· signal close INR {candidate['entry_p']:.2f} · fill unverified")
 
 
+def occupied(records, scans, slot, boundary):
+    from src.reconcile import entry_guard
+    at = pd.Timestamp(boundary)
+    if entry_guard(records,slot,at)!="Managing existing position":
+        return False
+    # Live check timestamps include polling jitter. Only the decision
+    # minute is compared here. Signal evidence stays exact in use_scan.
+    matches = [r for r in scans if r.get("book")=="E" and r.get("slot")==slot
+               and pd.Timestamp(r["time"]).floor("min")==at]
+    return bool(matches) and all(not r.get("warning") and
+                                r.get("reason")=="Managing existing position" for r in matches)
+
+
 def verify_scan(api, scans=()):
     now = ist_now()
     decision = now.replace(hour=15,minute=0,second=0,microsecond=0)
@@ -89,7 +102,7 @@ def verify_scan(api, scans=()):
     from src.reconcile import History
     # REST timing alone has no signal OI. Use the reconciler for actual
     # decisions, including strict, time-bound proof of inactive contracts.
-    from src.reconcile import actual_options, entry_guard, read
+    from src.reconcile import actual_options, read
     records = actual_options(str(now.date()),read("growth.json")["growth"]) if scans else []
     replay = History(api,str(now.date()))
     replay.book = "E"
@@ -99,9 +112,7 @@ def verify_scan(api, scans=()):
         fn = evaluators[slot]
         hour,minute = map(int,minute_str.split(":"))
         boundary = decision.replace(hour=hour,minute=minute)
-        if (entry_guard(records,slot,pd.Timestamp(boundary))=="Managing existing position"
-                and any(r.get("slot")==slot and r.get("reason")=="Managing existing position"
-                        and not r.get("warning") and pd.Timestamp(r["time"])==boundary for r in scans)):
+        if occupied(records,scans,slot,boundary):
             print("Verified occupied slot",slot,boundary)
             continue
         replay.use_scan(scans,slot,pd.Timestamp(boundary))

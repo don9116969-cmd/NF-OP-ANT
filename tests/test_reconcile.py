@@ -45,6 +45,18 @@ class DailyTests(unittest.TestCase):
             feed.use_scan([row],"p4",at+audit.MIN)
             with self.assertRaises(ValueError):feed.chain(*args)
 
+    def test_occupied_check_accepts_poll_jitter_only_with_open_ledger(self):
+        from src.verify_scan import occupied
+        t=pd.Timestamp(self.day+" 11:25")
+        scans=[dict(book="E",time=self.day+"T11:25:00.204581",slot="p4",
+                    reason="Managing existing position")]
+        records=[("p4","PE",t-audit.MIN,t+audit.MIN,{})]
+        self.assertTrue(occupied(records,scans,"p4",t))
+        self.assertFalse(occupied([],scans,"p4",t))
+        self.assertFalse(occupied(records,scans,"p4",t+audit.MIN))
+        scans[0]["warning"]=True
+        self.assertFalse(occupied(records,scans,"p4",t))
+
     def test_p2_pause_and_independent_entry(self):
         t=pd.Timestamp(self.day+" 15:00")
         self.assertFalse(audit.entry_guard([("p3","PUT",t,None,{})],"p2",t))
