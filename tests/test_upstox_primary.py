@@ -132,6 +132,11 @@ class PrimaryTests(unittest.TestCase):
         tick(later-timedelta(seconds=1),780)
         tick(later+timedelta(seconds=12),910)
         self.assertNotEqual(self.r.opens["58875"][0],later)
+        # Even a fast packet is not proof when several lots traded.
+        boundary=later+timedelta(minutes=5)
+        tick(boundary-timedelta(seconds=1),975)
+        tick(boundary+timedelta(seconds=1),1170)
+        self.assertNotEqual(self.r.opens["58875"][0],boundary)
 
     def test_stalled_bank_or_derivatives(self):
         self.assertTrue(self.r.stalled(50,49,{"n":49,"b":1},49,200))

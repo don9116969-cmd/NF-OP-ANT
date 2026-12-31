@@ -423,9 +423,11 @@ class UpstoxReader:
             minute=stamp.replace(second=0,microsecond=0)
             previous=self.volume_sample.get(token)
             lot=self.feed.mapping[token][1]
-            if (previous and previous[0].date()==minute.date()
-                    and previous[2]<minute and previous[0]>=minute-timedelta(seconds=5)
-                    and trade>=minute and volume-previous[1]==lot
+            single = (previous and previous[0].date()==minute.date()
+                      and previous[2]<minute and previous[0]>=minute-timedelta(seconds=5)
+                      and previous[1]%lot==0 and volume-previous[1]==lot)
+            first = minute.time()==clock(9,15) and volume==lot
+            if (trade>=minute and (first or single)
                     and self.opens.get(token,(None,))[0]!=minute):
                 self.opens[token]=(minute,price)
                 print("[F1] Single-lot opening print",token,minute)
@@ -437,6 +439,7 @@ class UpstoxReader:
         minute = stamp.replace(second=0,microsecond=0)
         if (trade>=minute and (stamp-minute).total_seconds()<=5 and
                 token in (INDEX.keys() | depth.priority) and
+                not self.symbols.get(token,"").endswith("FUT") and
                 self.opens.get(token,(None,))[0]!=minute):
             self.opens[token]=(minute,price)
         # Only accept a *previous* I1 delivered after its close. Store lots,

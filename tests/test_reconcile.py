@@ -70,6 +70,28 @@ class DailyTests(unittest.TestCase):
         self.assertEqual(replay._scan.call_count,13)
         self.assertEqual([c.args[1] for c in replay._scan.call_args_list][-3:],["E4","BN1","Buffer"])
 
+    def test_identity_keeps_side_and_entry_time_when_only_price_differs(self):
+        p=dict(symbol="TEST",direction="SHORT",entry_p=105,lots=1,lot_size=65,entry_time=self.grid[0])
+        other=dict(p,entry_p=109)
+        self.assertNotEqual(audit.identity(p),audit.identity(other))
+        self.assertEqual(audit.identity(p,ignore_price=True),audit.identity(other,ignore_price=True))
+        other["direction"]="LONG"
+        self.assertNotEqual(audit.identity(p,ignore_price=True),audit.identity(other,ignore_price=True))
+
+    def test_missing_minute_only_excused_by_matching_same_day_volume(self):
+        import gzip
+        path=Path(self.enterContext(TemporaryDirectory()))
+        bars=self.frame.iloc[[0,2]]
+        with patch.object(audit,"DATA",path):
+            for delta in (0,65):
+                rows=[[self.grid[i].isoformat(),100,102,99,101,65,12000,total]
+                      for i,total in [(0,65),(2,130+delta)]]
+                raw=json.dumps([self.day,{"42":rows},[]]).encode()
+                (path/"final_e_minutes.json.gz").write_bytes(gzip.compress(raw))
+                gaps=audit.missing_trade_minutes("42",bars,self.grid[0],self.grid[2])
+                self.assertEqual(len(gaps),int(delta>0))
+                self.assertEqual(len(audit.missing_trade_minutes("43",bars,self.grid[0],self.grid[2])),1)
+
     def test_trail_starts_on_next_bar_and_stop_first(self):
         p=dict(deadline=self.day+" 15:15",sl_p=76,tp_p=175,entry_p=100,peak_p=100,
                trail_trigger_pct=.35,trail_floor_pct=.2,trail_giveback_pct=.22)

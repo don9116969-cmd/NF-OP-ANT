@@ -239,6 +239,8 @@ jobs:
               if os.getenv("CHECK_SCAN") == "true":
                   from src.verify_scan import verify_scan
                   from src.missed_scans import archives
+                  from src.reconcile import verify_final_exits
+                  verify_final_exits(trader.smart_api)
                   verify_scan(trader.smart_api, archives()["E"])
           finally:
               if trader.broker:

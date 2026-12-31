@@ -126,10 +126,13 @@ def f1_events(rows, held, day):
     return events
 
 
-def identity(p):
+def identity(p, *, ignore_price=False):
     if not p:
         return None
-    return tuple(p[k] for k in ("symbol","direction","entry_p","lots","lot_size"))+(pd.Timestamp(p["entry_time"]),)
+    fields = ("symbol","direction","lots","lot_size")
+    if not ignore_price:
+        fields += ("entry_p",)
+    return tuple(p[k] for k in fields)+(pd.Timestamp(p["entry_time"]),)
 
 
 def f1(feed, ref, lines, save):
@@ -215,7 +218,11 @@ def f1(feed, ref, lines, save):
             lines.append(f"{label} · {tm} {mode} {symbol} {side} ×{lots} ₹{price:.2f}")
     for (mode,tm,symbol,side,lots,price),count in actual.items():
         lines.append(f"Paper {tm} {mode} {symbol} {side} ×{lots} ₹{price:.2f}")
-    if decisions(projected)!=decisions(actual) or identity(result)!=identity(nowpos):
+    # A matched same-day entry with different prices is still the same
+    # position. Report risk drift and final-bar warnings before returning.
+    same_entry = price_only and result and str(result["entry_time"])[:10]==day
+    if (decisions(projected)!=decisions(actual) or
+            identity(result,ignore_price=same_entry)!=identity(nowpos,ignore_price=same_entry)):
         lines.append("⚠️ F1 mismatch · checkpoint unchanged")
         return
     if result:
@@ -319,6 +326,10 @@ def entries(feed, growthfeed, frame, records, scans, audit, lines):
                 reason="flagged · "+reason
         else:
             reason=audit.get((at-MIN).strftime("%Y-%m-%d %H:%M"),"missing")
+        if (not filled and reason=="Managing existing position"
+                and entry_guard(records,slot,at)==reason):
+            lines.append(f"{label} · Occupied | live {reason}")
+            continue
         try:
             if slot in EVALUATE:
                 if frame.empty:raise ValueError("No spot history")
@@ -396,12 +407,40 @@ def exit_trigger(slot,p,frame,crosses):
     return None,""
 
 
+def missing_trade_minutes(token, bars, start, end):
+    """Require independent same-session turnover evidence for each absent minute."""
+    absent = pd.date_range(start,end,freq="min").difference(bars.index)
+    if not len(absent):
+        return absent
+    import gzip
+    from src.data.held_bars import HeldBars
+    from src.data.stream_minutes import StreamMinutes
+    checkpoint = DATA/"final_e_minutes.json.gz"
+    if not checkpoint.exists():
+        return absent
+    day, payload, _ = json.loads(gzip.decompress(checkpoint.read_bytes()))
+    if day!=str(start.date()) or end.date()!=start.date():
+        return absent
+    stream = StreamMinutes(live=True)
+    token = str(token)
+    for ts,*values,total in payload.get(token,[]):
+        t = datetime.fromisoformat(ts)
+        if (len(values)!=6 or t.date()!=start.date() or t.second or t.microsecond
+                or t in stream.closed[token] or not 0<values[4]<=total):
+            return absent
+        stream.closed[token][t] = tuple(values)
+        stream.totals[token][t] = total
+    quiet = HeldBars(stream).inactive(token,start,end)
+    return absent.difference(list(quiet))
+
+
 def exits(feed, growthfeed, records, candidates, ref, lines):
     day=feed.day
     opening=pd.Timestamp(day+" 09:15")
     previous=read("active_positions.json",ref)
     try:
-        previous.update(read("growth.json",ref)["growth"]["positions"])
+        if growthfeed is not None:
+            previous.update(read("growth.json",ref)["growth"]["positions"])
     except subprocess.CalledProcessError:
         lines.append("❓ Growth opening ledger unavailable")
     for s,p in previous.items():
@@ -418,8 +457,11 @@ def exits(feed, growthfeed, records, candidates, ref, lines):
             start=max(opening,at.floor("min")+MIN)
             end=exit_at.floor("min") if exit_at is not None else opening+374*MIN
             bars=feed.candles(token).loc[start:end]
-            if bars.empty or not bars.index.equals(pd.date_range(start,end,freq="min")):
-                raise ValueError("incomplete trade path")
+            missing = missing_trade_minutes(token,bars,start,end)
+            if bars.empty or len(missing):
+                first = missing[0] if len(missing) else start
+                lines.append(f"{label} | ❓ Exit unverified · incomplete trade path from {first:%H:%M}")
+                continue
             crosses=growthfeed.nifty(end.to_pydatetime()) if slot=="NIFTY" else {}
             ts,why=exit_trigger(slot,p,bars,crosses)
             if ts is None:
@@ -429,8 +471,22 @@ def exits(feed, growthfeed, records, candidates, ref, lines):
                     "⚠️ Earlier trigger" if ts+2*MIN<=exit_at else "Trigger near exit")
                 detail=f"{status} {ts:%H:%M} {why}"
         except Exception as exc:
-            detail="❓ Exit unverified · "+type(exc).__name__
+            detail="❓ Exit unverified · "+diagnosis(exc)
         lines.append(label+" | "+detail)
+
+def verify_final_exits(api):
+    """Read-only repeat of the P1–P4 audit from recorded orders, without alerts."""
+    paper_only()
+    day=str(ist_now().date())
+    ref=git("rev-list","-1","--before="+day+"T09:14:59+05:30","HEAD").decode().strip()
+    if not ref or ist_now().time()<time(15,35):
+        raise RuntimeError("Closing snapshot unavailable")
+    records=[r for r in actual_options(day,read("growth.json")["growth"]) if r[0] in EVALUATE]
+    lines=[]
+    exits(History(api,day),None,records,{},ref,lines)
+    for line in lines:
+        print("[Exit audit]",line)
+
 
 def diagnosis(exc):
     # Only fixed local messages are safe to send. SDK exceptions can contain headers.
