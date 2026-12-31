@@ -122,7 +122,6 @@
     "paused": false
   },
   "seen": [
-    "2026-12-23 13:29",
     "2026-12-23 13:59",
     "2026-12-23 14:54",
     "2026-12-23 15:09",
@@ -181,7 +180,8 @@
     "2026-12-30 15:14",
     "2026-12-31 09:29",
     "2026-12-31 09:59",
-    "2026-12-31 10:29"
+    "2026-12-31 10:29",
+    "2026-12-31 10:59"
   ],
   "alerts": [
     "2026-12-21pm",
@@ -205,10 +205,11 @@
   "audit": {
     "2026-12-31 09:29": "no qualified setup",
     "2026-12-31 09:59": "no qualified setup",
-    "2026-12-31 10:29": "no qualified setup"
+    "2026-12-31 10:29": "no qualified setup",
+    "2026-12-31 10:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-31 10:56 IST \u00b7 WS connected \u00b7 WS reads Nifty 17 / Bank 0 / derivatives 5 \u00b7 repairs 67 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-31 11:00 IST \u00b7 WS connected \u00b7 WS reads Nifty 17 / Bank 0 / derivatives 5 \u00b7 repairs 67 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -234,9 +235,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 10170,
-    "option": 11398,
-    "spot": 200,
+    "discarded": 10589,
+    "option": 11869,
+    "spot": 208,
     "snap_units": 53,
     "ohl_drift": 42,
     "mismatch": 39,
@@ -245,8 +246,8 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "10:54",
-      "spot": "10:54"
+      "option": "10:58",
+      "spot": "10:58"
     },
     "reconnects": 0,
     "repairs": 67,
@@ -262,7 +263,7 @@
   "f1": {
     "balance": 331392.0,
     "base": 350000.0,
-    "cursor": "2026-12-31T10:55:00",
+    "cursor": "2026-12-31T11:00:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -352,16 +353,16 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 120.85,
-      "mark": 25270.0,
-      "asof": "2026-12-31 10:55"
+      "mark": 25268.0,
+      "asof": "2026-12-31 11:00"
     }
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 237,
+    "reads": 253,
     "throttles": 0,
     "by_task": {
-      "final_e_exit": 169,
+      "final_e_exit": 185,
       "warmup": 1,
       "F1": 53,
       "growth_scan": 12,
@@ -390,6 +391,7 @@
     "2026-12-31T10:40:00": "2026-12-31T10:40:11.056514",
     "2026-12-31T10:45:00": "2026-12-31T10:45:04.347291",
     "2026-12-31T10:50:00": "2026-12-31T10:50:02.041282",
-    "2026-12-31T10:55:00": "2026-12-31T10:55:01.060154"
+    "2026-12-31T10:55:00": "2026-12-31T10:55:01.060154",
+    "2026-12-31T11:00:00": "2026-12-31T11:00:02.578868"
   }
 }
