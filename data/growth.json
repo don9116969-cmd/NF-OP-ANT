@@ -122,7 +122,6 @@
     "paused": false
   },
   "seen": [
-    "2026-12-24 09:29",
     "2026-12-24 09:59",
     "2026-12-24 10:29",
     "2026-12-24 10:59",
@@ -181,7 +180,8 @@
     "2026-12-31 11:29",
     "2026-12-31 11:59",
     "2026-12-31 12:29",
-    "2026-12-31 12:59"
+    "2026-12-31 12:59",
+    "2026-12-31 13:29"
   ],
   "alerts": [
     "2026-12-21pm",
@@ -210,10 +210,11 @@
     "2026-12-31 11:29": "no qualified setup",
     "2026-12-31 11:59": "no qualified setup",
     "2026-12-31 12:29": "no qualified setup",
-    "2026-12-31 12:59": "no qualified setup"
+    "2026-12-31 12:59": "no qualified setup",
+    "2026-12-31 13:29": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2026-12-31 13:26 IST \u00b7 WS connected \u00b7 WS reads Nifty 5 / Bank 0 / derivatives 0 \u00b7 repairs 7 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2026-12-31 13:31 IST \u00b7 WS connected \u00b7 WS reads Nifty 7 / Bank 0 / derivatives 1 \u00b7 repairs 7 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -239,9 +240,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 5685,
-    "option": 6418,
-    "spot": 106,
+    "discarded": 6137,
+    "option": 7091,
+    "spot": 116,
     "snap_units": 53,
     "ohl_drift": 2,
     "mismatch": 1,
@@ -250,22 +251,23 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "13:24",
-      "spot": "13:24"
+      "option": "13:29",
+      "spot": "13:29"
     },
     "reconnects": 0,
-    "ws_99926000": 5,
+    "ws_99926000": 7,
     "repairs": 7,
     "repair_derivative": 7,
     "gap_reads": 4,
     "history_hits": 1,
+    "ws_nfo": 1,
     "full": 0,
     "errors": 0
   },
   "f1": {
-    "balance": 331392.0,
+    "balance": 329137.38,
     "base": 350000.0,
-    "cursor": "2026-12-31T13:25:00",
+    "cursor": "2026-12-31T13:30:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -343,20 +345,27 @@
         "net": -9892.13,
         "symbol": "NIFTY25JAN27FUT",
         "direction": "LONG"
+      },
+      {
+        "exit": "2026-12-31",
+        "exit_time": "13:30:00",
+        "net": -2254.62,
+        "symbol": "NIFTY25JAN27FUT",
+        "direction": "SHORT"
       }
     ],
     "position": {
       "symbol": "NIFTY25JAN27FUT",
-      "direction": "SHORT",
-      "entry_p": 25316.4,
-      "sl_p": 25250.0014406704,
+      "direction": "LONG",
+      "entry_p": 25336.0,
+      "sl_p": 25072.615243420903,
       "lots": 1,
       "lot_size": 65,
       "cost": 165000.0,
       "stop_stage": "ATR",
-      "peak_pts": 120.85,
-      "mark": 25358.3,
-      "asof": "2026-12-31 13:25"
+      "peak_pts": 0.0,
+      "mark": 25335.0,
+      "asof": "2026-12-31 13:30"
     }
   },
   "entry_pause": false,
@@ -420,6 +429,7 @@
     "2026-12-31T13:10:00": "2026-12-31T13:10:12.491245",
     "2026-12-31T13:15:00": "2026-12-31T13:15:12.505857",
     "2026-12-31T13:20:00": "2026-12-31T13:20:09.436184",
-    "2026-12-31T13:25:00": "2026-12-31T13:25:09.433061"
+    "2026-12-31T13:25:00": "2026-12-31T13:25:09.433061",
+    "2026-12-31T13:30:00": "2026-12-31T13:30:01.919985"
   }
 }
