@@ -72,12 +72,25 @@ def verify_scan(api, scans=()):
           f"{feed.requests} requests, {feed.throttles} throttles, {time.monotonic()-start:.2f}s elapsed, "
           "latency probe only. No execution attempted.")
     if not count or "missing" in feed.scan:
-        raise RuntimeError("Incomplete option scan or deadline exceeded")
+        # No live setup requested this grid. Still require one full timed grid
+        # on real data, and never combine partial sides or retry a real signal.
+        if pillar != "fallback" or not count:
+            raise RuntimeError("Incomplete option scan or deadline exceeded")
+        print("::warning::No-signal PE latency probe incomplete",feed.scan.get("missing_strikes"))
+        start = time.monotonic()
+        feed.chain(now.date(),[atm+i*50 for i in range(-2,11)],"CE",2,opening,end,
+                   target=config.P3_TARGET_PREMIUM, floor=config.DYNAMIC_MIN_PREMIUM,
+                   budget=config.P3_MAX_BUDGET)
+        print("Independent CE latency probe",feed.scan["received"],"/13",round(time.monotonic()-start,2),"s")
+        if feed.scan["received"]!=13 or "missing" in feed.scan:
+            raise RuntimeError("Neither independent diagnostic grid completed")
     # Recheck the disputed decision windows against finalized spot bars. No fills inferred.
     from src.scan_report import expected
     from src.reconcile import History
     # REST timing alone has no signal OI. Use the reconciler for actual
     # decisions, including strict, time-bound proof of inactive contracts.
+    from src.reconcile import actual_options, entry_guard, read
+    records = actual_options(str(now.date()),read("growth.json")["growth"]) if scans else []
     replay = History(api,str(now.date()))
     replay.book = "E"
     evaluators = {"p1":evaluate_p1_entry,"p4":evaluate_p4_entry,
@@ -86,6 +99,11 @@ def verify_scan(api, scans=()):
         fn = evaluators[slot]
         hour,minute = map(int,minute_str.split(":"))
         boundary = decision.replace(hour=hour,minute=minute)
+        if (entry_guard(records,slot,pd.Timestamp(boundary))=="Managing existing position"
+                and any(r.get("slot")==slot and r.get("reason")=="Managing existing position"
+                        and not r.get("warning") and pd.Timestamp(r["time"])==boundary for r in scans)):
+            print("Verified occupied slot",slot,boundary)
+            continue
         replay.use_scan(scans,slot,pd.Timestamp(boundary))
         replay.scan = None
         candidate = fn(replay,complete[complete.timestamp < boundary],now.date(),boundary,

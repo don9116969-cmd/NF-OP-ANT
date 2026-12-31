@@ -70,7 +70,10 @@ class AngelReserve:
             with self.lock:
                 if self.cooldown>timer.monotonic():
                     raise ConnectionError("Angel history cooldown")
-                timer.sleep(max(0,self.last+(1.05 if live() else 4)-timer.monotonic()))
+                # Space post-close verification reads independently of live
+                # pacing. Avoid a burst when probing both candle and OI routes.
+                spacing = 8 if self.owner.now().time()>=time(15,35) else 4
+                timer.sleep(max(0,self.last+(1.05 if live() else spacing)-timer.monotonic()))
                 self.last=timer.monotonic()
                 reason="unavailable"
                 try:
@@ -89,7 +92,7 @@ class AngelReserve:
                 if reason=="AB1021":
                     self.throttles += 1
                     self.cooldown=timer.monotonic()+(15 if live() else 60)
-            print("[Reserve] History unavailable",params["symboltoken"],reason,attempt+1)
+            print("[Reserve] History unavailable",params["symboltoken"],reason,attempt+1,"OI" if oi else "OHLC",flush=True)
             if live() or attempt==2:
                 raise ConnectionError("Angel history transport failed")
         start,end=[datetime.fromisoformat(params[k]) for k in ("fromdate","todate")]
