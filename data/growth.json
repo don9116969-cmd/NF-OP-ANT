@@ -122,7 +122,6 @@
     "paused": false
   },
   "seen": [
-    "2026-12-24 13:59",
     "2026-12-24 14:54",
     "2026-12-24 15:09",
     "2026-12-24 15:14",
@@ -181,7 +180,8 @@
     "2027-01-01 09:29",
     "2027-01-01 09:59",
     "2027-01-01 10:59",
-    "2027-01-01 11:29"
+    "2027-01-01 11:29",
+    "2027-01-01 11:59"
   ],
   "alerts": [
     "2026-12-21pm",
@@ -208,10 +208,11 @@
     "2027-01-01 09:59": "no qualified setup",
     "2027-01-01 10:29": "data error",
     "2027-01-01 10:59": "no qualified setup",
-    "2027-01-01 11:29": "no qualified setup"
+    "2027-01-01 11:29": "no qualified setup",
+    "2027-01-01 11:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2027-01-01 11:56 IST \u00b7 WS connected \u00b7 WS reads Nifty 2 / Bank 0 / derivatives 2 \u00b7 repairs 36 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2027-01-01 12:00 IST \u00b7 WS connected \u00b7 WS reads Nifty 2 / Bank 0 / derivatives 3 \u00b7 repairs 36 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -239,9 +240,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 15494,
-    "option": 18789,
-    "spot": 320,
+    "discarded": 15914,
+    "option": 19256,
+    "spot": 328,
     "snap_units": 18,
     "ohl_drift": 32,
     "mismatch": 8,
@@ -250,17 +251,17 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "11:54",
-      "spot": "11:54"
+      "option": "11:58",
+      "spot": "11:58"
     },
     "reconnects": 0,
     "repairs": 36,
     "repair_index": 9,
-    "f1_exchange_intervals": 69,
+    "f1_exchange_intervals": 70,
     "repair_derivative": 27,
     "exchange_hits": 3,
     "gap_reads": 4,
-    "ws_nfo": 2,
+    "ws_nfo": 3,
     "ws_99926000": 2,
     "full": 0,
     "errors": 0
@@ -268,7 +269,7 @@
   "f1": {
     "balance": 329137.38,
     "base": 350000.0,
-    "cursor": "2027-01-01T11:55:00",
+    "cursor": "2027-01-01T12:00:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -365,8 +366,8 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 133.75,
-      "mark": 25395.0,
-      "asof": "2027-01-01 11:55"
+      "mark": 25389.0,
+      "asof": "2027-01-01 12:00"
     }
   },
   "entry_pause": false,
@@ -413,6 +414,7 @@
     "2027-01-01T11:40:00": "2027-01-01T11:40:02.192003",
     "2027-01-01T11:45:00": "2027-01-01T11:46:00.677608",
     "2027-01-01T11:50:00": "2027-01-01T11:50:07.789707",
-    "2027-01-01T11:55:00": "2027-01-01T11:56:01.751040"
+    "2027-01-01T11:55:00": "2027-01-01T11:56:01.751040",
+    "2027-01-01T12:00:00": "2027-01-01T12:00:02.771505"
   }
 }
