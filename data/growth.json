@@ -216,7 +216,7 @@
     "2027-01-01 13:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2027-01-01 14:31 IST \u00b7 WS connected \u00b7 WS reads Nifty 2 / Bank 0 / derivatives 2 \u00b7 repairs 14 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2027-01-01 14:36 IST \u00b7 WS connected \u00b7 WS reads Nifty 2 / Bank 0 / derivatives 3 \u00b7 repairs 14 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -244,33 +244,33 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 13517,
-    "option": 13932,
-    "spot": 236,
+    "discarded": 14066,
+    "option": 14538,
+    "spot": 246,
     "snap_units": 58,
     "verified": 3,
     "calibrated": 60,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "14:29",
-      "spot": "14:29"
+      "option": "14:34",
+      "spot": "14:34"
     },
     "reconnects": 0,
-    "f1_exchange_intervals": 34,
+    "f1_exchange_intervals": 36,
     "repairs": 14,
     "repair_derivative": 14,
     "exchange_hits": 9,
     "gap_reads": 12,
     "ws_99926000": 2,
-    "ws_nfo": 2,
+    "ws_nfo": 3,
     "full": 0,
     "errors": 0
   },
   "f1": {
     "balance": 329137.38,
     "base": 350000.0,
-    "cursor": "2027-01-01T14:30:00",
+    "cursor": "2027-01-01T14:35:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -367,8 +367,8 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 157.3,
-      "mark": 25380.6,
-      "asof": "2027-01-01 14:30"
+      "mark": 25397.2,
+      "asof": "2027-01-01 14:35"
     }
   },
   "entry_pause": false,
@@ -445,6 +445,7 @@
     "2027-01-01T14:15:00": "2027-01-01T14:16:01.022582",
     "2027-01-01T14:20:00": "2027-01-01T14:21:01.167772",
     "2027-01-01T14:25:00": "2027-01-01T14:26:01.176560",
-    "2027-01-01T14:30:00": "2027-01-01T14:31:01.321156"
+    "2027-01-01T14:30:00": "2027-01-01T14:31:01.321156",
+    "2027-01-01T14:35:00": "2027-01-01T14:36:01.164297"
   }
 }
