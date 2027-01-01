@@ -122,7 +122,6 @@
     "paused": false
   },
   "seen": [
-    "2026-12-28 10:59",
     "2026-12-28 11:29",
     "2026-12-28 11:59",
     "2026-12-28 12:29",
@@ -181,7 +180,8 @@
     "2027-01-01 13:29",
     "2027-01-01 13:59",
     "2027-01-01 14:54",
-    "2027-01-01 15:09"
+    "2027-01-01 15:09",
+    "2027-01-01 15:14"
   ],
   "alerts": [
     "2026-12-21pm",
@@ -215,10 +215,11 @@
     "2027-01-01 13:29": "no qualified setup",
     "2027-01-01 13:59": "no qualified setup",
     "2027-01-01 14:54": "no qualified setup",
-    "2027-01-01 15:09": "no qualified setup"
+    "2027-01-01 15:09": "no qualified setup",
+    "2027-01-01 15:14": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2027-01-01 15:11 IST \u00b7 WS connected \u00b7 WS reads Nifty 2 / Bank 0 / derivatives 6 \u00b7 repairs 18 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2027-01-01 15:15 IST \u00b7 WS connected \u00b7 WS reads Nifty 3 / Bank 0 / derivatives 6 \u00b7 repairs 19 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -246,25 +247,26 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 18246,
-    "option": 18623,
-    "spot": 316,
+    "discarded": 18716,
+    "option": 19124,
+    "spot": 324,
     "snap_units": 58,
-    "verified": 3,
+    "verified": 4,
+    "ohl_drift": 1,
     "calibrated": 60,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "15:09",
-      "spot": "15:09"
+      "option": "15:13",
+      "spot": "15:13"
     },
     "reconnects": 0,
     "f1_exchange_intervals": 50,
-    "repairs": 18,
-    "repair_derivative": 18,
+    "repairs": 19,
+    "repair_derivative": 19,
     "exchange_hits": 13,
-    "gap_reads": 16,
-    "ws_99926000": 2,
+    "gap_reads": 17,
+    "ws_99926000": 3,
     "ws_nfo": 6,
     "full": 0,
     "errors": 0
@@ -375,11 +377,11 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 25,
+    "reads": 26,
     "throttles": 0,
     "by_task": {
       "standby": 20,
-      "F1": 5
+      "F1": 6
     },
     "throttled_by_task": {}
   },
