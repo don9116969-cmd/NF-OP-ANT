@@ -203,10 +203,11 @@
     "feedscanNIFTY2026-12-31"
   ],
   "audit": {
-    "2027-01-01 09:29": "no qualified setup"
+    "2027-01-01 09:29": "no qualified setup",
+    "2027-01-01 09:59": "data error"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2027-01-01 09:55 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 3 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2027-01-01 10:00 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 3 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -228,13 +229,14 @@
     "2026-12-28 15:09": "ValueError \u00b7 63100 CE",
     "2026-12-29 09:59": "ConnectionError \u00b7 25600 CE",
     "2026-12-29 13:29": "ConnectionError \u00b7 25200 PE",
-    "2026-12-31 09:29": "ValueError \u00b7 spot"
+    "2026-12-31 09:29": "ValueError \u00b7 spot",
+    "2027-01-01 09:59": "ValueError \u00b7 spot"
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 3581,
-    "option": 4440,
-    "spot": 78,
+    "discarded": 4019,
+    "option": 5059,
+    "spot": 88,
     "snap_units": 15,
     "ohl_drift": 2,
     "mismatch": 2,
@@ -243,13 +245,13 @@
     "spot_ready": false,
     "bank_ready": true,
     "last": {
-      "option": "09:53",
-      "spot": "09:53"
+      "option": "09:58",
+      "spot": "09:58"
     },
     "reconnects": 0,
     "repairs": 3,
     "repair_index": 2,
-    "f1_exchange_intervals": 16,
+    "f1_exchange_intervals": 18,
     "repair_derivative": 1,
     "exchange_hits": 1,
     "gap_reads": 1,
@@ -259,7 +261,7 @@
   "f1": {
     "balance": 329137.38,
     "base": 350000.0,
-    "cursor": "2027-01-01T09:55:00",
+    "cursor": "2027-01-01T10:00:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -356,8 +358,8 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 92.95,
-      "mark": 25365.0,
-      "asof": "2027-01-01 09:55"
+      "mark": 25362.0,
+      "asof": "2027-01-01 10:00"
     }
   },
   "entry_pause": false,
@@ -379,6 +381,7 @@
     "2027-01-01T09:40:00": "2027-01-01T09:41:01.600380",
     "2027-01-01T09:45:00": "2027-01-01T09:45:04.184062",
     "2027-01-01T09:50:00": "2027-01-01T09:50:02.046000",
-    "2027-01-01T09:55:00": "2027-01-01T09:55:03.635555"
+    "2027-01-01T09:55:00": "2027-01-01T09:55:03.635555",
+    "2027-01-01T10:00:00": "2027-01-01T10:00:01.004528"
   }
 }
