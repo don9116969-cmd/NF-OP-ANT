@@ -206,7 +206,7 @@
     "2027-01-01 09:29": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2027-01-01 09:41 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 2 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2027-01-01 09:45 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 3 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -232,30 +232,34 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 2270,
-    "option": 2800,
-    "spot": 50,
+    "discarded": 2657,
+    "option": 3254,
+    "spot": 58,
     "snap_units": 13,
     "ohl_drift": 2,
     "mismatch": 2,
+    "verified": 1,
     "calibrated": 53,
     "spot_ready": false,
     "bank_ready": true,
     "last": {
-      "option": "09:39",
-      "spot": "09:39"
+      "option": "09:43",
+      "spot": "09:43"
     },
     "reconnects": 0,
-    "repairs": 2,
+    "repairs": 3,
     "repair_index": 2,
-    "f1_exchange_intervals": 11,
+    "f1_exchange_intervals": 12,
+    "repair_derivative": 1,
+    "exchange_hits": 1,
+    "gap_reads": 1,
     "full": 0,
     "errors": 0
   },
   "f1": {
     "balance": 329137.38,
     "base": 350000.0,
-    "cursor": "2027-01-01T09:40:00",
+    "cursor": "2027-01-01T09:45:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -352,8 +356,8 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 92.95,
-      "mark": 25310.5,
-      "asof": "2027-01-01 09:40"
+      "mark": 25302.0,
+      "asof": "2027-01-01 09:45"
     }
   },
   "entry_pause": false,
@@ -372,6 +376,7 @@
     "2027-01-01T09:25:00": "2027-01-01T09:26:01.972585",
     "2027-01-01T09:30:00": "2027-01-01T09:31:01.983929",
     "2027-01-01T09:35:00": "2027-01-01T09:35:01.520992",
-    "2027-01-01T09:40:00": "2027-01-01T09:41:01.600380"
+    "2027-01-01T09:40:00": "2027-01-01T09:41:01.600380",
+    "2027-01-01T09:45:00": "2027-01-01T09:45:04.184062"
   }
 }
