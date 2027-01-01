@@ -212,7 +212,7 @@
     "2027-01-01 11:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2027-01-01 12:00 IST \u00b7 WS connected \u00b7 WS reads Nifty 2 / Bank 0 / derivatives 3 \u00b7 repairs 36 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2027-01-01 12:06 IST \u00b7 WS connected \u00b7 WS reads Nifty 3 / Bank 0 / derivatives 3 \u00b7 repairs 36 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -240,9 +240,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 15914,
-    "option": 19256,
-    "spot": 328,
+    "discarded": 16566,
+    "option": 19941,
+    "spot": 340,
     "snap_units": 18,
     "ohl_drift": 32,
     "mismatch": 8,
@@ -251,25 +251,25 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "11:58",
-      "spot": "11:58"
+      "option": "12:04",
+      "spot": "12:04"
     },
     "reconnects": 0,
     "repairs": 36,
     "repair_index": 9,
-    "f1_exchange_intervals": 70,
+    "f1_exchange_intervals": 74,
     "repair_derivative": 27,
     "exchange_hits": 3,
     "gap_reads": 4,
     "ws_nfo": 3,
-    "ws_99926000": 2,
+    "ws_99926000": 3,
     "full": 0,
     "errors": 0
   },
   "f1": {
     "balance": 329137.38,
     "base": 350000.0,
-    "cursor": "2027-01-01T12:00:00",
+    "cursor": "2027-01-01T12:05:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -366,8 +366,8 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 133.75,
-      "mark": 25389.0,
-      "asof": "2027-01-01 12:00"
+      "mark": 25390.5,
+      "asof": "2027-01-01 12:05"
     }
   },
   "entry_pause": false,
@@ -415,6 +415,7 @@
     "2027-01-01T11:45:00": "2027-01-01T11:46:00.677608",
     "2027-01-01T11:50:00": "2027-01-01T11:50:07.789707",
     "2027-01-01T11:55:00": "2027-01-01T11:56:01.751040",
-    "2027-01-01T12:00:00": "2027-01-01T12:00:02.771505"
+    "2027-01-01T12:00:00": "2027-01-01T12:00:02.771505",
+    "2027-01-01T12:05:00": "2027-01-01T12:05:16.631773"
   }
 }
