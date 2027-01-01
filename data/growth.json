@@ -216,7 +216,7 @@
     "2027-01-01 13:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2027-01-01 14:16 IST \u00b7 WS connected \u00b7 WS reads Nifty 2 / Bank 0 / derivatives 2 \u00b7 repairs 11 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2027-01-01 14:20 IST \u00b7 WS connected \u00b7 WS reads Nifty 2 / Bank 0 / derivatives 2 \u00b7 repairs 12 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -244,24 +244,24 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 11730,
-    "option": 12243,
-    "spot": 206,
+    "discarded": 12243,
+    "option": 12657,
+    "spot": 214,
     "snap_units": 58,
     "verified": 3,
     "calibrated": 60,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "14:14",
-      "spot": "14:14"
+      "option": "14:18",
+      "spot": "14:18"
     },
     "reconnects": 0,
-    "f1_exchange_intervals": 28,
-    "repairs": 11,
-    "repair_derivative": 11,
-    "exchange_hits": 6,
-    "gap_reads": 9,
+    "f1_exchange_intervals": 29,
+    "repairs": 12,
+    "repair_derivative": 12,
+    "exchange_hits": 7,
+    "gap_reads": 10,
     "ws_99926000": 2,
     "ws_nfo": 2,
     "full": 0,
