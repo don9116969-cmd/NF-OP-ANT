@@ -200,14 +200,16 @@
     "coverage2026-12-22",
     "feedscanNIFTY2026-12-23",
     "feedscanBN12026-12-28",
-    "feedscanNIFTY2026-12-31"
+    "feedscanNIFTY2026-12-31",
+    "expired2027-01-01 10:29"
   ],
   "audit": {
     "2027-01-01 09:29": "no qualified setup",
-    "2027-01-01 09:59": "no qualified setup"
+    "2027-01-01 09:59": "no qualified setup",
+    "2027-01-01 10:29": "data error"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2027-01-01 10:30 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 1 \u00b7 repairs 10 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2027-01-01 10:31 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 1 \u00b7 repairs 36 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -230,31 +232,32 @@
     "2026-12-29 09:59": "ConnectionError \u00b7 25600 CE",
     "2026-12-29 13:29": "ConnectionError \u00b7 25200 PE",
     "2026-12-31 09:29": "ValueError \u00b7 spot",
-    "2027-01-01 09:59": "ValueError \u00b7 spot"
+    "2027-01-01 09:59": "ValueError \u00b7 spot",
+    "2027-01-01 10:29": "ValueError \u00b7 25050 CE"
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 6843,
-    "option": 8637,
-    "spot": 148,
+    "discarded": 6947,
+    "option": 8748,
+    "spot": 150,
     "snap_units": 18,
-    "ohl_drift": 9,
+    "ohl_drift": 32,
     "mismatch": 8,
-    "verified": 2,
-    "calibrated": 58,
-    "spot_ready": false,
+    "verified": 25,
+    "calibrated": 59,
+    "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "10:28",
-      "spot": "10:28"
+      "option": "10:29",
+      "spot": "10:29"
     },
     "reconnects": 0,
-    "repairs": 10,
-    "repair_index": 8,
-    "f1_exchange_intervals": 33,
-    "repair_derivative": 2,
-    "exchange_hits": 1,
-    "gap_reads": 1,
+    "repairs": 36,
+    "repair_index": 9,
+    "f1_exchange_intervals": 35,
+    "repair_derivative": 27,
+    "exchange_hits": 3,
+    "gap_reads": 4,
     "ws_nfo": 1,
     "full": 0,
     "errors": 0
@@ -365,11 +368,11 @@
   },
   "entry_pause": false,
   "history_requests": {
-    "reads": 9,
+    "reads": 33,
     "throttles": 0,
     "by_task": {
       "warmup": 1,
-      "growth_scan": 7,
+      "growth_scan": 31,
       "F1": 1
     },
     "throttled_by_task": {}
