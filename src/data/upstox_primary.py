@@ -309,6 +309,22 @@ class UpstoxReader:
             return self.reserve.candles(params,oi=True)
         return dict(status=True,data=[dict(time=t,oi=r[5]) for t,r in rows])
 
+    def expired_option_history(self, token, start, end):
+        """Single uncached diagnostic read. Never populate live caches or request orders."""
+        now = self.now()
+        token = str(token)
+        if (start.date()!=now.date() or start>end or end-start>60*MIN
+                or end+2*MIN>now or token in INDEX or token not in self.feed.mapping
+                or self._reserve_only() or self.feed.invalid or self.feed.next_read>time.monotonic()):
+            raise ValueError("expired option history unavailable")
+        key,lot = self.feed.mapping[token]
+        path = f"historical-candle/intraday/{quote(key,safe='')}/minutes/1"
+        raw = self.feed.get(path,2)["candles"]
+        bars = parse(raw, end.date(), lot, False, end+MIN)
+        if end not in bars:
+            raise ValueError("missing original option minute")
+        return {t:tuple(row[:5]) for t,row in bars.items() if start<=t<=end}
+
     def recover_f1_open(self, token, minute):
         """Only the actual current I1 open. Never publish a partial bar to history."""
         now = self.now()

@@ -2,6 +2,8 @@
 from datetime import datetime, time
 import os
 import threading
+import random
+from .history_gate import limited
 import math
 import time as timer
 from .paper_depth import IST
@@ -15,6 +17,7 @@ class AngelReserve:
         self.lock = threading.Lock()
         self.last = 0.
         self.cooldown = 0.
+        self.slow_until = 0.
         self.reads = 0
         self.throttles = self.history_errors = 0
         self.active = False
@@ -60,9 +63,12 @@ class AngelReserve:
 
         # A throttled reserve must not queue a backlog behind the scanner.
         # Preflight can wait, but stop waiting before opening preparations.
-        for attempt in range(3):
+        # Longer backoff is reserved for the isolated after-close failover probe.
+        probe = os.getenv("NFOP_RESERVE_PROBE")=="1" and self.owner.now().time()>=time(15,35)
+        attempts = 4 if probe else 3
+        for attempt in range(attempts):
             if attempt:
-                pause=max((12,35)[attempt-1],self.cooldown-timer.monotonic())
+                pause=max((12,35,75)[attempt-1],self.cooldown-timer.monotonic())
                 if live() or (self.owner.now().time()<time(9,12) and
                               (self.owner.now().replace(hour=9,minute=12,second=0)-self.owner.now()).total_seconds()<=pause):
                     raise ConnectionError("Angel history cooldown")
@@ -73,6 +79,8 @@ class AngelReserve:
                 # Space post-close verification reads independently of live
                 # pacing. Avoid a burst when probing both candle and OI routes.
                 spacing = 8 if self.owner.now().time()>=time(15,35) else 4
+                if probe:
+                    spacing = (25 if timer.monotonic()<self.slow_until else 14)+random.uniform(0,3)
                 timer.sleep(max(0,self.last+(1.05 if live() else spacing)-timer.monotonic()))
                 self.last=timer.monotonic()
                 reason="unavailable"
@@ -81,19 +89,25 @@ class AngelReserve:
                     if result and result.get("status"):
                         break
                     code=str((result or {}).get("errorcode",""))
-                    if code.startswith(("AB","AG")) and code[2:].isdigit() and len(code)<=8:
+                    if limited(code) or limited((result or {}).get("message","")):
+                        reason="AB1021"
+                    elif code.startswith(("AB","AG")) and code[2:].isdigit() and len(code)<=8:
                         reason=code
                 except (DataException, NetworkError, Timeout, ConnectionError) as exc:
                     # The SDK may embed private responses. Retain only the category.
                     reason=type(exc).__name__
-                    if "exceeding access rate" in str(exc).lower():
+                    if limited(exc) or getattr(getattr(exc,"response",None),"status_code",None)==429:
                         reason="AB1021"
                 self.history_errors += 1
                 if reason=="AB1021":
                     self.throttles += 1
-                    self.cooldown=timer.monotonic()+(15 if live() else 60)
+                    delay=15 if live() else 60
+                    if probe:
+                        delay=(70,120,180,180)[attempt]+random.uniform(0,8)
+                        self.slow_until=timer.monotonic()+delay+300
+                    self.cooldown=timer.monotonic()+delay
             print("[Reserve] History unavailable",params["symboltoken"],reason,attempt+1,"OI" if oi else "OHLC",flush=True)
-            if live() or attempt==2:
+            if live() or attempt==attempts-1 or (attempt>=2 and reason!="AB1021"):
                 raise ConnectionError("Angel history transport failed")
         start,end=[datetime.fromisoformat(params[k]) for k in ("fromdate","todate")]
         boundary=self.owner.now().replace(second=0,microsecond=0)

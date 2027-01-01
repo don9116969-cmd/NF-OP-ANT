@@ -129,3 +129,89 @@ class RecoveryTests(unittest.TestCase):
             for failure in ("F1 stale","Telegram polling stale","handover unverified","quotes unconfirmed"):
                 self.assertFalse(scanner_ack([dict(row,description=row["description"]+", "+failure)],receipt,now))
             self.assertIn("growth scans",Nine.coverage(owner,now+timedelta(minutes=30))[1])
+
+    def test_expired_read_does_not_expose_next_candle_or_change_live_cache(self):
+        from src.data.upstox_primary import UpstoxReader
+        from unittest.mock import Mock
+        reader = UpstoxReader.__new__(UpstoxReader)
+        reader.now = lambda: self.at + r.MIN
+        reader.reserve = None
+        reader.cache = {}
+        minute = self.at-r.MIN
+        bars = [[t.isoformat()+"+05:30",80,81,79,80,130,11000] for t in (self.at,minute)]
+        get = Mock(return_value={"candles":bars})
+        reader.feed = NS(get=get,invalid=False,next_read=0,mapping={"48027":("NSE_FO|48027",65)})
+        result = reader.expired_option_history("48027",minute,minute)
+        self.assertEqual(result,{minute:(80,81,79,80,2)})
+        self.assertFalse(reader.cache)
+        reader.now = lambda: self.at + r.MIN-timedelta(microseconds=1)
+        with self.assertRaises(ValueError):
+            reader.expired_option_history("48027",minute,minute)
+        get.assert_called_once()
+
+    def test_late_retry_yields_to_live_work_and_deduplicates(self):
+        from unittest.mock import Mock
+        from threading import Event
+        minute=self.at-r.MIN
+        get=Mock(return_value={minute:(80,81,79,80,2)})
+        owner=NS(primary=NS(expired_option_history=get),stop=Event(),transferring=lambda:False,
+                 futures=NS(lagging=False,job=None),engine=NS(jobs={"entry":1},offers={}))
+        repair=r.HistoryRepair(owner,lambda:self.at+r.MIN+timedelta(seconds=8))
+        with self.assertRaises(ValueError):
+            repair.fetch("1",minute,minute)
+        get.assert_not_called()
+        owner.engine.jobs.clear()
+        source=NS(tape=None,chains={True:{}})
+        replay=r.Growth(source,self.at,True)
+        replay.repair=repair
+        for _ in range(2):
+            self.assertEqual(replay.candles("1",minute,minute)[minute][3],80)
+        with self.assertRaises(ValueError):
+            replay.candles("2",minute,minute)
+        get.assert_called_once_with("1",minute,minute)
+
+    def test_closing_retry_exact_missing_signal_and_conflict(self):
+        from src.reconcile import ReplayFeed
+        from unittest.mock import Mock
+        start,end=self.at-2*r.MIN,self.at-r.MIN
+        a=(80,81,79,80,2)
+        frame=pd.DataFrame([a,a],index=[start,self.at])
+        feed=ReplayFeed(NS(read=None,candles=lambda _:frame,until=123),None)
+        feed._angel=Mock(return_value={start:a,end:a})
+        self.assertEqual(feed.candles("1",start,end),{start:a,end:a})
+        feed._angel.assert_called_once_with("1",start,end,"NFO",123)
+        feed._angel.return_value={start:(81,81,79,80,2),end:a}
+        with self.assertRaisesRegex(ValueError,"conflicting"):
+            feed.candles("1",start,end)
+        feed._angel.return_value={start:a}
+        with self.assertRaisesRegex(ValueError,"missing original"):
+            feed.candles("1",start,end)
+
+    def test_backup_probe_backoff_is_bounded_and_live_does_not_wait(self):
+        from src.data.angel_reserve import AngelReserve
+        from unittest.mock import Mock
+        reserve=AngelReserve(NS(now=lambda:self.at.replace(hour=16)))
+        reserve.ready.set()
+        reserve._read=Mock(return_value=dict(status=False,message="HTTP 429"))
+        params=dict(interval="ONE_MINUTE",exchange="NSE",symboltoken="99926009")
+        elapsed=[1000.]
+        def advance(seconds):
+            elapsed[0]+=seconds
+        with patch.dict("os.environ",NFOP_RESERVE_PROBE="1"),patch(
+                "src.data.angel_reserve.timer.monotonic",side_effect=lambda:elapsed[0]),patch(
+                "src.data.angel_reserve.timer.sleep",side_effect=advance):
+            with self.assertRaises(ConnectionError):
+                reserve.candles(params)
+            self.assertEqual(reserve.throttles,4)
+            self.assertGreaterEqual(elapsed[0],1370)
+            reserve.owner.now=lambda:self.at
+            with self.assertRaisesRegex(ConnectionError,"cooldown"):
+                reserve.candles(params)
+            self.assertEqual(reserve._read.call_count,4)
+
+    def test_growth_reuses_original_strikes_without_consuming_retries(self):
+        end=self.at-r.MIN
+        cache={("NFO","1",end,end):{end:(80,81,79,80,2)}}
+        replay=r.Growth(NS(tape=None,chains={True:{}},cache=cache),self.at,True)
+        replay.repair=NS(fetch=lambda *args:self.fail("unnecessary history request"))
+        self.assertEqual(replay.candles("1",end,end)[end][3],80)

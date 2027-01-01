@@ -1,4 +1,4 @@
-"""Post-deadline signal diagnostics only. No execution callbacks or broker I/O."""
+"""Post-deadline signal diagnostics only. No execution callbacks. Bounded read-only repair."""
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -113,6 +113,39 @@ class Grid(CandleFeed):
         return out
 
 
+class HistoryRepair:
+    """One low-priority read per attempt, retaining only verified results for this shift."""
+    def __init__(self, owner, clock):
+        self.owner, self.clock = owner, clock
+        self.rows = {}
+        self.next_read = datetime.min
+        self.reads = 0
+
+    def fetch(self, token, start, end):
+        key = token,start,end
+        if key in self.rows:
+            return self.rows[key]
+        now = self.clock()
+        owner = self.owner
+        if (not owner.primary or owner.stop.is_set() or owner.transferring()
+                or now < max(self.next_read,end+2*MIN) or now.date()!=end.date()
+                or now.minute%5==0 or not 3<=now.second<50
+                or owner.futures.lagging or owner.futures.job is not None
+                or owner.engine.jobs or owner.engine.offers):
+            raise ValueError("history repair deferred")
+        self.next_read = now+timedelta(seconds=10)
+        self.reads += 1
+        try:
+            data = owner.primary.expired_option_history(token,start,end)
+        except Exception as exc:
+            # Never include network payloads in the archived diagnostics.
+            raise ValueError("history retry failed: "+type(exc).__name__) from None
+        if end not in data or any(not start<=t<=end for t in data):
+            raise ValueError("incomplete historical response")
+        self.rows[key] = data
+        return data
+
+
 class Growth(Feed):
     def __init__(self, source, at, nifty):
         super().__init__(SimpleNamespace(getCandleData=None),
@@ -121,7 +154,7 @@ class Growth(Feed):
         if nifty not in source.chains:
             raise ValueError("no cached universe")
         self.chains = {nifty: dict(source.chains[nifty])}
-        self.fallback = None
+        self.fallback = self.repair = None
 
     def expired(self, end):
         return False
@@ -134,7 +167,7 @@ class Growth(Feed):
             data = self.source.prefix.get((token, start), {}).copy()
             data = {t: row for t, row in data.items() if start <= t <= end}
             left = max(data)+MIN if data else self.at.replace(hour=9, minute=15)
-            if left <= end:
+            if tape and left <= end:
                 for t, *row in tape.stream.lookup(token, left, end) or ():
                     data[t] = tuple(row)
             if token == SPOT and self.fallback and (end not in data or len(data)<3000 or
@@ -143,11 +176,18 @@ class Growth(Feed):
                 return {t:tuple(values) for t,*values in frame[COLUMNS].itertuples(index=False,name=None)
                         if start<=t<=end}
             return data
-        lot = tape.lots[token]
-        rows = tape.stream.lookup(token, start, end)
-        if not rows:
-            raise ValueError("missing option interval")
-        return {t: (o,h,l,c,float(v)/lot) for t,o,h,l,c,v in rows}
+        # Reuse the same exact completed window that the scanner already read.
+        # Replaying the strike ranking must not spend every retry on earlier strikes.
+        cached = getattr(self.source, "cache", {}).get((exchange,token,start,end))
+        if cached and end in cached and cached[end][4]>0:
+            return {t:bar for t,bar in cached.items() if start<=t<=end}
+        lot = tape.lots.get(token) if tape else None
+        rows = tape.stream.lookup(token, start, end) if lot else None
+        if rows:
+            return {t: (o,h,l,c,float(v)/lot) for t,o,h,l,c,v in rows}
+        if self.repair:
+            return self.repair.fetch(token,start,end)
+        raise ValueError("missing option interval")
 
 
 def recover(owner, at, slot):
@@ -174,6 +214,7 @@ def recover(owner, at, slot):
     else:
         history = Growth(owner.engine.feed, at, slot=="NIFTY")
         history.fallback = owner.trader.feed
+        history.repair = getattr(owner, "signal_history", None)
         signal = history._scan(at-MIN, slot)
     return signal["symbol"] if signal else ""
 
@@ -193,11 +234,14 @@ class Recovery:
                 continue
             row = dict(at=key[0], slot=slot, checked=now.isoformat(), execution="expired",
                        attempt=1 if not old else old["attempt"]+1)
+            repair = getattr(owner, "signal_history", None)
+            before = repair.reads if repair else 0
             try:
                 signal = recover(owner, at, slot)
                 row.update(status="signal" if signal else "no signal", signal=signal)
             except Exception as exc:
                 row.update(status="unverified", error=type(exc).__name__+" "+str(exc)[:80])
+            row["history_reads"] = (repair.reads-before) if repair else 0
             with self.path.open("a", encoding="utf8") as f:
                 f.write(json.dumps(row)+"\n")
             self.latest[key] = row
@@ -209,6 +253,7 @@ def watch(owner, clock):
     since = now.replace(hour=9,minute=15,second=0,microsecond=0)
     if owner.trader.receipt.get("previous") and owner.trader.receipt.get("since"):
         since = datetime.fromisoformat(owner.trader.receipt["since"]).replace(second=0,microsecond=0)
+    owner.signal_history = HistoryRepair(owner, clock)
     worker = Recovery(since)
     warned = False
     while not owner.stop.wait(2):

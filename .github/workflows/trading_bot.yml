@@ -248,6 +248,7 @@ jobs:
           PY
 
       - name: Check Angel One standby
+        timeout-minutes: 24
         if: ${{ !cancelled() && inputs.verify_only }}
         env:
           TRADING_MODE: PAPER
@@ -258,7 +259,8 @@ jobs:
           ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD || secrets.ANGEI_PASSWORD }}
           ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
         run: |
-          python - <<'PY'
+          export NFOP_RESERVE_PROBE=1
+          python -u - <<'PY'
           from contextlib import closing
           from datetime import timedelta, time
           from types import SimpleNamespace

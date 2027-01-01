@@ -107,7 +107,18 @@ class ReplayFeed(Feed):
             return {t:r for t,r in self.bank.items() if start<=t<=end}
         else:
             frame = self.history.candles(token)
-        return {t:tuple(map(float,r)) for t,r in zip(frame.loc[start:end].index,frame.loc[start:end].values)}
+        rows = {t:tuple(map(float,r)) for t,r in zip(frame.loc[start:end].index,frame.loc[start:end].values)}
+        if exchange=="NFO" and end not in rows:
+            # A full-day response can end at 15:29 yet lack the exact 10:29
+            # decision candle. Ask again with that minute as the end so the
+            # reader can detect a missing tail and consult the reserve.
+            fresh = self._angel(token,start,end,exchange,self.history.until)
+            if end not in fresh or fresh[end][4]<=0:
+                raise ValueError("missing original option minute")
+            if any(t not in fresh or fresh[t]!=bar for t,bar in rows.items()):
+                raise ValueError("conflicting option history")
+            return fresh
+        return rows
 
 
 def merged(name, today):
@@ -493,7 +504,7 @@ def verify_final_exits(api):
 
 def diagnosis(exc):
     # Only fixed local messages are safe to send. SDK exceptions can contain headers.
-    known = {"bad timestamps","session gap","invalid prices","Missing historical data",
+    known = {"missing original option minute","conflicting option history","bad timestamps","session gap","invalid prices","Missing historical data",
              "Missing signal minute or OI","Session mismatch","roll or previous gap",
              "contract mismatch","F1 liquidity gap","prior close missing","incomplete F1 replay",
              "previous trades unresolved","ledger mismatch","F1 summary mismatch","Missing contract"}
