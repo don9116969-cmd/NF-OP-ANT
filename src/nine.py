@@ -107,6 +107,9 @@ def summary(state,day,command="/status",depth=None,now=None):
                 if event.get("book")=="E" and event["time"][:10]==str(day):
                     lines.append(f"{event['time'][11:16]} {event['slot']} · {str(event.get('reason') or 'unconfirmed')[:70]}")
         if len(lines)==1:lines.append("No records yet")
+        from src.signal_recovery import report as late_checks
+        late = late_checks(day)
+        if late:lines.append(late)
         lines.extend([scans(state,day),f"⚡ F1 through {state['f1'].get('cursor') or 'unconfirmed'} IST"])
         return "\n".join(lines)
     if command=="/health":
@@ -259,6 +262,9 @@ class Nine:
         self.thread.start()
         self.repair_thread=Thread(target=self.repair_history,daemon=True)
         self.repair_thread.start()
+        from src.signal_recovery import watch
+        self.recovery_thread = Thread(target=watch, args=(self, ist_now), daemon=True, name="signal-audit")
+        self.recovery_thread.start()
         if self.primary and getattr(self.primary,"reserve",None):
             Thread(target=self.check_opening,daemon=True,name="opening-cross-check").start()
 
@@ -392,7 +398,14 @@ class Nine:
         audit=self.state["audit"]
         bad=("missed","data error","paused or timed out","awaiting quote")
         done=sum(audit.get(f"{now:%Y-%m-%d} {(555+m)//60:02}:{(555+m)%60:02}","missed") not in bad for m in due)
-        if done<len(due):flags.append("growth scans")
+        if done<len(due):
+            # Keep the day degraded, but identify gaps inherited by a healthy successor.
+            since = self.trader.receipt.get("since") if self.trader.receipt.get("previous") else None
+            start = now.replace(hour=9,minute=15,second=0,microsecond=0)
+            inherited = since and all(
+                start+timedelta(minutes=m+2) <= datetime.fromisoformat(since)
+                for m in due if audit.get(f"{now:%Y-%m-%d} {(555+m)//60:02}:{(555+m)%60:02}","missed") in bad)
+            flags.append("inherited growth scans" if inherited else "growth scans")
         cursor=str(self.state["f1"].get("cursor") or "")[:16]
         if check>=2:
             limit=now.replace(hour=15,minute=25,second=0,microsecond=0)
@@ -432,6 +445,7 @@ class Nine:
         if self.backup:self.backup.close()
         self.thread.join(timeout=12)
         if getattr(self,"repair_thread",None):self.repair_thread.join(timeout=5)
+        if getattr(self,"recovery_thread",None):self.recovery_thread.join(timeout=2)
         if self.publisher:
             self.publisher.join(timeout=90)
             if self.publisher.is_alive():raise RuntimeError("Publisher stalled")

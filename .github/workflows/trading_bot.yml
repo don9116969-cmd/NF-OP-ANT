@@ -355,6 +355,7 @@ jobs:
             data/held_inactive.json
             data/final_e.json
             data/paper_scans.jsonl
+            data/paper_recovery.jsonl
             data/paper_health.json
             data/paper_shift.json
           if-no-files-found: ignore

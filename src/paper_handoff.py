@@ -418,13 +418,17 @@ def scanner_ack(statuses, state, now):
     """A receipt is insufficient. Require the successor's post-transfer poll."""
     context = "paper/scanner/"+state["owner"]
     latest = next((s for s in statuses if s.get("context")==context),None)
-    if not latest or latest.get("state")!="success":
+    if not latest:
         return False
     try:
         stamp,counts,health = latest["description"].split(" ",2)
         poll=datetime.fromisoformat(stamp)
         since=datetime.fromisoformat(state["since"]).replace(second=0,microsecond=0)
-        return (health=="ok" and "~Growth_" in counts and "_F1_" in counts
+        # Only the prior owner's expired scans may coexist with transfer confirmation.
+        # The daily failure status and audit remain visible to the watchdog.
+        confirmed = ((latest.get("state")=="success" and health=="ok") or
+                     (latest.get("state")=="failure" and health=="inherited growth scans"))
+        return (confirmed and "~Growth_" in counts and "_F1_" in counts
                 and since<=poll<=now and (now-poll).total_seconds()<120)
     except (ValueError,KeyError,TypeError):
         return False

@@ -41,3 +41,4 @@ tools/*.png
 *.tmp
 data/held_depth.jsonl
 data/held_inactive.json
+data/paper_recovery.jsonl
