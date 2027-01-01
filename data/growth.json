@@ -219,7 +219,7 @@
     "2027-01-01 15:14": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2027-01-01 15:21 IST \u00b7 WS connected \u00b7 WS reads Nifty 3 / Bank 0 / derivatives 6 \u00b7 repairs 20 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2027-01-01 15:26 IST \u00b7 WS connected \u00b7 WS reads Nifty 3 / Bank 0 / derivatives 7 \u00b7 repairs 20 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -247,9 +247,9 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 19550,
-    "option": 19756,
-    "spot": 336,
+    "discarded": 20168,
+    "option": 20363,
+    "spot": 346,
     "snap_units": 58,
     "verified": 4,
     "ohl_drift": 1,
@@ -257,24 +257,24 @@
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "15:19",
-      "spot": "15:19"
+      "option": "15:24",
+      "spot": "15:24"
     },
     "reconnects": 0,
-    "f1_exchange_intervals": 53,
+    "f1_exchange_intervals": 55,
     "repairs": 20,
     "repair_derivative": 20,
     "exchange_hits": 14,
     "gap_reads": 18,
     "ws_99926000": 3,
-    "ws_nfo": 6,
+    "ws_nfo": 7,
     "full": 0,
     "errors": 0
   },
   "f1": {
     "balance": 329137.38,
     "base": 350000.0,
-    "cursor": "2027-01-01T15:20:00",
+    "cursor": "2027-01-01T15:25:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -371,8 +371,8 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 157.3,
-      "mark": 25405.0,
-      "asof": "2027-01-01 15:20"
+      "mark": 25390.2,
+      "asof": "2027-01-01 15:25"
     }
   },
   "entry_pause": false,
@@ -459,6 +459,7 @@
     "2027-01-01T15:05:00": "2027-01-01T15:06:00.857439",
     "2027-01-01T15:10:00": "2027-01-01T15:11:01.207327",
     "2027-01-01T15:15:00": "2027-01-01T15:16:01.065011",
-    "2027-01-01T15:20:00": "2027-01-01T15:21:01.020935"
+    "2027-01-01T15:20:00": "2027-01-01T15:21:01.020935",
+    "2027-01-01T15:25:00": "2027-01-01T15:26:01.195694"
   }
 }
