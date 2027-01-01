@@ -217,7 +217,7 @@
     "2027-01-01 14:54": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2027-01-01 15:01 IST \u00b7 WS connected \u00b7 WS reads Nifty 2 / Bank 0 / derivatives 5 \u00b7 repairs 17 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2027-01-01 15:06 IST \u00b7 WS connected \u00b7 WS reads Nifty 2 / Bank 0 / derivatives 6 \u00b7 repairs 17 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -245,33 +245,33 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 17090,
-    "option": 17388,
-    "spot": 296,
+    "discarded": 17692,
+    "option": 17982,
+    "spot": 306,
     "snap_units": 58,
     "verified": 3,
     "calibrated": 60,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "14:59",
-      "spot": "14:59"
+      "option": "15:04",
+      "spot": "15:04"
     },
     "reconnects": 0,
-    "f1_exchange_intervals": 46,
+    "f1_exchange_intervals": 48,
     "repairs": 17,
     "repair_derivative": 17,
     "exchange_hits": 12,
     "gap_reads": 15,
     "ws_99926000": 2,
-    "ws_nfo": 5,
+    "ws_nfo": 6,
     "full": 0,
     "errors": 0
   },
   "f1": {
     "balance": 329137.38,
     "base": 350000.0,
-    "cursor": "2027-01-01T15:00:00",
+    "cursor": "2027-01-01T15:05:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -368,8 +368,8 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 157.3,
-      "mark": 25419.0,
-      "asof": "2027-01-01 15:00"
+      "mark": 25410.0,
+      "asof": "2027-01-01 15:05"
     }
   },
   "entry_pause": false,
@@ -452,6 +452,7 @@
     "2027-01-01T14:45:00": "2027-01-01T14:46:00.690288",
     "2027-01-01T14:50:00": "2027-01-01T14:51:01.039770",
     "2027-01-01T14:55:00": "2027-01-01T14:56:00.445954",
-    "2027-01-01T15:00:00": "2027-01-01T15:01:01.039875"
+    "2027-01-01T15:00:00": "2027-01-01T15:01:01.039875",
+    "2027-01-01T15:05:00": "2027-01-01T15:06:00.857439"
   }
 }
