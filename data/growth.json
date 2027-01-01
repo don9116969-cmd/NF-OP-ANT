@@ -122,7 +122,6 @@
     "paused": false
   },
   "seen": [
-    "2026-12-28 09:29",
     "2026-12-28 09:59",
     "2026-12-28 10:29",
     "2026-12-28 10:59",
@@ -181,7 +180,8 @@
     "2027-01-01 11:59",
     "2027-01-01 12:29",
     "2027-01-01 12:59",
-    "2027-01-01 13:29"
+    "2027-01-01 13:29",
+    "2027-01-01 13:59"
   ],
   "alerts": [
     "2026-12-21pm",
@@ -212,10 +212,11 @@
     "2027-01-01 11:59": "no qualified setup",
     "2027-01-01 12:29": "no qualified setup",
     "2027-01-01 12:59": "no qualified setup",
-    "2027-01-01 13:29": "no qualified setup"
+    "2027-01-01 13:29": "no qualified setup",
+    "2027-01-01 13:59": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2027-01-01 13:56 IST \u00b7 WS connected \u00b7 WS reads Nifty 1 / Bank 0 / derivatives 2 \u00b7 repairs 8 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2027-01-01 14:01 IST \u00b7 WS connected \u00b7 WS reads Nifty 2 / Bank 0 / derivatives 2 \u00b7 repairs 9 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -243,25 +244,25 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 9653,
-    "option": 9686,
-    "spot": 166,
+    "discarded": 10174,
+    "option": 10325,
+    "spot": 176,
     "snap_units": 56,
     "verified": 3,
     "calibrated": 58,
     "spot_ready": true,
     "bank_ready": true,
     "last": {
-      "option": "13:54",
-      "spot": "13:54"
+      "option": "13:59",
+      "spot": "13:59"
     },
     "reconnects": 0,
-    "f1_exchange_intervals": 20,
-    "repairs": 8,
-    "repair_derivative": 8,
-    "exchange_hits": 4,
-    "gap_reads": 6,
-    "ws_99926000": 1,
+    "f1_exchange_intervals": 23,
+    "repairs": 9,
+    "repair_derivative": 9,
+    "exchange_hits": 5,
+    "gap_reads": 7,
+    "ws_99926000": 2,
     "ws_nfo": 2,
     "full": 0,
     "errors": 0
@@ -269,7 +270,7 @@
   "f1": {
     "balance": 329137.38,
     "base": 350000.0,
-    "cursor": "2027-01-01T13:55:00",
+    "cursor": "2027-01-01T14:00:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -366,8 +367,8 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 157.3,
-      "mark": 25342.1,
-      "asof": "2027-01-01 13:55"
+      "mark": 25364.8,
+      "asof": "2027-01-01 14:00"
     }
   },
   "entry_pause": false,
@@ -437,6 +438,7 @@
     "2027-01-01T13:40:00": "2027-01-01T13:41:01.015663",
     "2027-01-01T13:45:00": "2027-01-01T13:46:00.912617",
     "2027-01-01T13:50:00": "2027-01-01T13:51:00.970544",
-    "2027-01-01T13:55:00": "2027-01-01T13:56:01.263527"
+    "2027-01-01T13:55:00": "2027-01-01T13:56:01.263527",
+    "2027-01-01T14:00:00": "2027-01-01T14:00:04.924307"
   }
 }
