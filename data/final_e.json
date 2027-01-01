@@ -1,19 +1,15 @@
 {
   "version": 1,
-  "day": "2026-12-31",
+  "day": "2027-01-01",
   "last": -6745.25,
-  "month_base": 0.0,
+  "month_base": -6745.25,
   "week_base": 599.45,
   "week_low": -7344.7,
   "armed": "",
   "trigger": "",
   "restart": "",
-  "seen": [
-    "23bee874d5c942dda9b1a2acf754bfd6",
-    "85287d93d12d467b9d196e3833b136f3",
-    "837caf38a2f141a0ae67351d8f3bf0f4"
-  ],
+  "seen": [],
   "realized": -6745.25,
-  "daily": -3356.68,
-  "updated": "2026-12-31T15:29:05.054908"
+  "daily": 0.0,
+  "updated": "2027-01-01T09:16:05.025537"
 }
