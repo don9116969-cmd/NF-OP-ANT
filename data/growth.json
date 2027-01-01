@@ -206,7 +206,7 @@
     "2027-01-01 09:29": "no qualified setup"
   },
   "initial_start": "2026-12-21T12:13:02.367342",
-  "health": "2027-01-01 09:50 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 3 \u00b7 reconnects 0 \u00b7 FULL errors 0",
+  "health": "2027-01-01 09:55 IST \u00b7 WS connected \u00b7 WS reads Nifty 0 / Bank 0 / derivatives 0 \u00b7 repairs 3 \u00b7 reconnects 0 \u00b7 FULL errors 0",
   "telegram": {
     "polling": true,
     "delivered": true,
@@ -232,24 +232,24 @@
   },
   "handoff": "2026-12-22",
   "feed": {
-    "discarded": 3150,
-    "option": 3816,
-    "spot": 68,
-    "snap_units": 13,
+    "discarded": 3581,
+    "option": 4440,
+    "spot": 78,
+    "snap_units": 15,
     "ohl_drift": 2,
     "mismatch": 2,
     "verified": 1,
-    "calibrated": 53,
+    "calibrated": 55,
     "spot_ready": false,
     "bank_ready": true,
     "last": {
-      "option": "09:48",
-      "spot": "09:48"
+      "option": "09:53",
+      "spot": "09:53"
     },
     "reconnects": 0,
     "repairs": 3,
     "repair_index": 2,
-    "f1_exchange_intervals": 14,
+    "f1_exchange_intervals": 16,
     "repair_derivative": 1,
     "exchange_hits": 1,
     "gap_reads": 1,
@@ -259,7 +259,7 @@
   "f1": {
     "balance": 329137.38,
     "base": 350000.0,
-    "cursor": "2027-01-01T09:50:00",
+    "cursor": "2027-01-01T09:55:00",
     "history": [
       {
         "exit": "2026-12-11",
@@ -356,8 +356,8 @@
       "cost": 165000.0,
       "stop_stage": "ATR",
       "peak_pts": 92.95,
-      "mark": 25332.5,
-      "asof": "2027-01-01 09:50"
+      "mark": 25365.0,
+      "asof": "2027-01-01 09:55"
     }
   },
   "entry_pause": false,
@@ -378,6 +378,7 @@
     "2027-01-01T09:35:00": "2027-01-01T09:35:01.520992",
     "2027-01-01T09:40:00": "2027-01-01T09:41:01.600380",
     "2027-01-01T09:45:00": "2027-01-01T09:45:04.184062",
-    "2027-01-01T09:50:00": "2027-01-01T09:50:02.046000"
+    "2027-01-01T09:50:00": "2027-01-01T09:50:02.046000",
+    "2027-01-01T09:55:00": "2027-01-01T09:55:03.635555"
   }
 }
